@@ -74,7 +74,16 @@ export type Entry =
 	/** `mark`: history length before this message, so Retry can rewind to it. */
 	| { kind: 'you'; text: string; mark?: number }
 	/** `usage`: tokens and cost of the run this reply ended (live sessions only). */
-	| { kind: 'ai'; text: string; streaming: boolean; usage?: UsageRecord }
+	| {
+			kind: 'ai';
+			text: string;
+			streaming: boolean;
+			usage?: UsageRecord;
+			/** The model's streamed reasoning, shown folded; not saved with the session. */
+			reasoning?: string;
+			/** How long it reasoned before answering (set once the answer starts). */
+			thoughtMs?: number;
+	  }
 	| {
 			kind: 'tool';
 			/** The model's call id (live sessions only). */
@@ -811,13 +820,29 @@ class HarnessState {
 		// Stream batching: one DOM update per frame, not per token.
 		let current: Extract<Entry, { kind: 'ai' }> | null = null;
 		let pending = '';
+		let pendingThought = '';
+		/** When the current request's reasoning began (0 = none yet). */
+		let thinkStart = 0;
 		let frame = 0;
 		const flush = () => {
 			frame = 0;
+			if (current && pendingThought) current.reasoning = (current.reasoning ?? '') + pendingThought;
 			if (current && pending) current.text += pending;
 			pending = '';
+			pendingThought = '';
+		};
+		/** Fixes the reasoning time once the answer (or the step) starts. */
+		const endThinking = () => {
+			if (current && thinkStart && current.thoughtMs === undefined)
+				current.thoughtMs = Date.now() - thinkStart;
+		};
+		/** An entry with neither answer nor reasoning is dropped (a tools-only step). */
+		const settleAi = (c: Extract<Entry, { kind: 'ai' }>) => {
+			c.streaming = false;
+			if (!c.text.trim() && !c.reasoning?.trim()) tab.entries.splice(tab.entries.indexOf(c), 1);
 		};
 		const startAi = () => {
+			thinkStart = 0;
 			tab.entries.push({ kind: 'ai', text: '', streaming: true });
 			current = tab.entries[tab.entries.length - 1] as Extract<Entry, { kind: 'ai' }>;
 		};
@@ -964,18 +989,28 @@ class HarnessState {
 				onDelta: (t) => {
 					// A request that outlives Stop may still stream a little.
 					if (signal.aborted) return;
+					endThinking();
 					pending += t;
+					if (!frame) frame = requestAnimationFrame(flush);
+				},
+				onReasoning: (t) => {
+					if (signal.aborted) return;
+					thinkStart ||= Date.now();
+					pendingThought += t;
 					if (!frame) frame = requestAnimationFrame(flush);
 				},
 				onAssistant: (content) => {
 					cancelAnimationFrame(frame);
+					if (current && pendingThought)
+						current.reasoning = (current.reasoning ?? '') + pendingThought;
 					frame = 0;
+					endThinking();
 					if (current) {
 						current.text = content;
-						current.streaming = false;
-						if (!content.trim()) tab.entries.splice(tab.entries.indexOf(current), 1);
+						settleAi(current);
 					}
 					pending = '';
+					pendingThought = '';
 					current = null;
 					settled = tab.entries.length;
 					tab.scheduleSave();
@@ -1011,8 +1046,8 @@ class HarnessState {
 			cancelAnimationFrame(frame);
 			const c = current as Extract<Entry, { kind: 'ai' }> | null;
 			if (c) {
-				c.streaming = false;
-				if (!c.text.trim()) tab.entries.splice(tab.entries.indexOf(c), 1);
+				endThinking();
+				settleAi(c);
 			}
 			// Keep what finished (answers, tool results) so Retry carries on from there.
 			if (messages) tab.history = messages.slice(1);

@@ -134,6 +134,16 @@ function fakeApi(): void {
 			return say(
 				'# Title\n\n- **bold** item\n- [link](https://example.com)\n\n```json\n{"a": 1}\n```\n\n<img src=x onerror="window.__xss=1">'
 			);
+		// "think?" → streamed reasoning before the answer (DeepSeek's reasoning_content).
+		if (last.role === 'user' && last.content.includes('think?'))
+			return [
+				{ choices: [{ delta: { reasoning_content: 'Weighing the plan ' } }] },
+				{ choices: [{ delta: { reasoning_content: 'step by step.' } }] },
+				{ choices: [{ delta: { content: 'Answer after thinking' } }] }
+			]
+				.map((c) => `data: ${JSON.stringify(c)}\n\n`)
+				.join('')
+				.concat('data: [DONE]\n\n');
 		// "long?" → a reply long enough to scroll.
 		if (last.role === 'user' && last.content.includes('long?'))
 			return say(Array.from({ length: 80 }, (_, i) => `line ${i + 1}`).join('\n\n'));

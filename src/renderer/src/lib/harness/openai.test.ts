@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chatCompletion, completionsUrl, listModels } from './openai';
+import { chatCompletion, createAccumulator, completionsUrl, listModels } from './openai';
 import { OPENCODE, currentBaseUrl, type Http, type ProviderProfile } from './types';
 
 const profile: ProviderProfile = {
@@ -264,5 +264,22 @@ describe('chatCompletion usage', () => {
 		await chatCompletion(http, { profile: p, apiKey: null, messages: [] });
 		expect(sent.map((b) => 'stream_options' in b)).toEqual([true, false, false]);
 		expect('usage' in sent[1]).toBe(false);
+	});
+});
+
+describe('reasoning deltas', () => {
+	it('streams reasoning_content / reasoning apart from the reply', () => {
+		const text: string[] = [];
+		const thought: string[] = [];
+		const acc = createAccumulator(
+			(t) => text.push(t),
+			(t) => thought.push(t)
+		);
+		acc.push(JSON.stringify({ choices: [{ delta: { reasoning_content: 'Let me ' } }] }));
+		acc.push(JSON.stringify({ choices: [{ delta: { reasoning: 'think.' } }] }));
+		acc.push(JSON.stringify({ choices: [{ delta: { content: 'Hi' }, finish_reason: 'stop' }] }));
+		expect(thought.join('')).toBe('Let me think.');
+		expect(text.join('')).toBe('Hi');
+		expect(acc.result().content).toBe('Hi');
 	});
 });

@@ -31,6 +31,8 @@ export interface CompletionRequest {
 	tools?: ToolDef[];
 	/** Each text delta as it arrives (once, whole, on non-streaming hosts). */
 	onDelta?: (text: string) => void;
+	/** Each reasoning ("thinking") delta, for models that stream it. Never sent back. */
+	onReasoning?: (text: string) => void;
 	signal?: AbortSignal;
 	/** A stable id for the chat (OpenCode routes and caches by it; Go refuses requests without). */
 	session?: string;

@@ -30,6 +30,7 @@
 	import UsagePanel from './UsagePanel.svelte';
 	import QuestionPanel from './QuestionPanel.svelte';
 	import ToolRow from './ToolRow.svelte';
+	import Thinking from './Thinking.svelte';
 	import DiffView from '../DiffView.svelte';
 	import Icon from '../Icon.svelte';
 	import ActionMenu, { type MenuItem } from '../ActionMenu.svelte';
@@ -359,8 +360,21 @@
 
 	const lastAi = $derived.by(() => {
 		if (!tab) return -1;
-		for (let i = tab.entries.length - 1; i >= 0; i--) if (tab.entries[i].kind === 'ai') return i;
+		for (let i = tab.entries.length - 1; i >= 0; i--) {
+			const e = tab.entries[i];
+			if (e.kind === 'ai' && e.text.trim()) return i;
+		}
 		return -1;
+	});
+	/**
+	 * One "working" label from Send until something shows: hidden while a
+	 * reply or its reasoning streams, a tool row spins, or a card waits on you.
+	 */
+	const waiting = $derived.by(() => {
+		if (!tab?.running || tab.question || tab.approval) return false;
+		const last = tab.entries[tab.entries.length - 1];
+		if (last?.kind === 'ai') return !last.text && !last.reasoning;
+		return !(last?.kind === 'tool' && last.result === null);
 	});
 	/** Index of the newest entry; Retry lives on the last error / stop / reply. */
 	const lastIndex = $derived(tab ? tab.entries.length - 1 : -1);
@@ -871,56 +885,66 @@
 					{#if e.kind === 'you'}
 						<div class="msg you" dir="auto"><span class="pre">{e.text}</span></div>
 					{:else if e.kind === 'ai'}
-						<div class={['msg ai', { streaming: e.streaming }]}>
-							<Markdown text={e.text} />
-							{#if e.streaming}<span class="caret" aria-hidden="true"></span>{/if}
-							{#if e.usage && !e.streaming}
-								<div
-									class="usage"
-									title={recordCost(e.usage, priced(e.usage.provider, e.usage.model)) === null
-										? 'Tokens of this reply (tool steps included). models.dev lists no price for this model: add one under Settings → Advanced → AI & BYOK to see the cost.'
-										: 'Tokens and cost of this reply, tool steps included'}
-								>
-									{replyUsage(e.usage)}
-								</div>
-							{/if}
-							{#if !e.streaming && e.text.trim()}
-								<div class={['acts', { show: i === lastAi }]}>
-									<button
-										class="primary"
-										disabled={primary !== 'copy' && primary !== 'new' && !hasNote}
-										onclick={() => act(e, primary)}
+						<!-- Nothing back yet: the waiting label below stands in, so it never swaps looks. -->
+						{#if !e.streaming || e.text || e.reasoning}
+							<div class={['msg ai', { streaming: e.streaming }]}>
+								{#if e.reasoning}
+									<Thinking
+										text={e.reasoning}
+										active={e.streaming && !e.text}
+										thoughtMs={e.thoughtMs}
+									/>
+								{/if}
+								{#if e.text}<Markdown text={e.text} />{/if}
+								{#if e.streaming && e.text}<span class="caret" aria-hidden="true"></span>{/if}
+								{#if e.usage && !e.streaming}
+									<div
+										class="usage"
+										title={recordCost(e.usage, priced(e.usage.provider, e.usage.model)) === null
+											? 'Tokens of this reply (tool steps included). models.dev lists no price for this model: add one under Settings → Advanced → AI & BYOK to see the cost.'
+											: 'Tokens and cost of this reply, tool steps included'}
 									>
-										<Icon
-											name={primary === 'copy' ? 'copy' : primary === 'new' ? 'note' : 'insert'}
-											size={13}
-										/>
-										{ACT_LABEL[primary]}
-									</button>
-									{#if phone}
+										{replyUsage(e.usage)}
+									</div>
+								{/if}
+								{#if !e.streaming && e.text.trim()}
+									<div class={['acts', { show: i === lastAi }]}>
 										<button
-											aria-label="More actions"
-											aria-haspopup="menu"
-											onclick={(ev) => openActs(ev, e, i === lastIndex)}
+											class="primary"
+											disabled={primary !== 'copy' && primary !== 'new' && !hasNote}
+											onclick={() => act(e, primary)}
 										>
-											<Icon name="more" size={15} />
+											<Icon
+												name={primary === 'copy' ? 'copy' : primary === 'new' ? 'note' : 'insert'}
+												size={13}
+											/>
+											{ACT_LABEL[primary]}
 										</button>
-									{:else}
-										{#each (['copy', 'insert', 'append', 'new'] as const).filter((m) => m !== primary) as m (m)}
+										{#if phone}
 											<button
-												disabled={(m === 'insert' || m === 'append') && !hasNote}
-												onclick={() => act(e, m)}>{ACT_LABEL[m]}</button
+												aria-label="More actions"
+												aria-haspopup="menu"
+												onclick={(ev) => openActs(ev, e, i === lastIndex)}
 											>
-										{/each}
-										{#if i === lastIndex && !tab.running}
-											<button title="Run the last message again" onclick={retry}>
-												<Icon name="retry" size={13} /> Retry
+												<Icon name="more" size={15} />
 											</button>
+										{:else}
+											{#each (['copy', 'insert', 'append', 'new'] as const).filter((m) => m !== primary) as m (m)}
+												<button
+													disabled={(m === 'insert' || m === 'append') && !hasNote}
+													onclick={() => act(e, m)}>{ACT_LABEL[m]}</button
+												>
+											{/each}
+											{#if i === lastIndex && !tab.running}
+												<button title="Run the last message again" onclick={retry}>
+													<Icon name="retry" size={13} /> Retry
+												</button>
+											{/if}
 										{/if}
-									{/if}
-								</div>
-							{/if}
-						</div>
+									</div>
+								{/if}
+							</div>
+						{/if}
 					{:else if e.kind === 'tool'}
 						<ToolRow entry={e} running={tab.running} />
 					{:else if e.kind === 'error'}
@@ -953,10 +977,8 @@
 					{/if}
 				{/each}
 
-				{#if tab.running && !tab.question && !tab.approval && tab.entries[tab.entries.length - 1]?.kind !== 'ai'}
-					<div class="thinking" role="status">
-						<span class="spinner"></span> thinking<span class="dots"></span>
-					</div>
+				{#if waiting}
+					<Thinking />
 				{/if}
 			</div>
 			{#if !pinned && tab.entries.length}
@@ -1698,26 +1720,6 @@
 	.chip-btn.danger {
 		color: var(--danger);
 	}
-	.thinking {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-		font-family: var(--font-mono);
-		font-size: 11.5px;
-		color: var(--text-faint);
-	}
-	.spinner {
-		width: 12px;
-		height: 12px;
-		border-radius: 50%;
-		border: 2px solid var(--accent-soft);
-		border-top-color: var(--accent);
-		animation: spin var(--dur-spin) linear infinite;
-	}
-	.dots::after {
-		content: '';
-		animation: dots 1.2s steps(4) infinite;
-	}
 	.jump {
 		position: absolute;
 		bottom: 10px;
@@ -2065,25 +2067,6 @@
 	@keyframes pulse {
 		50% {
 			opacity: 0.3;
-		}
-	}
-	@keyframes spin {
-		to {
-			transform: rotate(360deg);
-		}
-	}
-	@keyframes dots {
-		0% {
-			content: '';
-		}
-		25% {
-			content: '.';
-		}
-		50% {
-			content: '..';
-		}
-		75% {
-			content: '...';
 		}
 	}
 </style>

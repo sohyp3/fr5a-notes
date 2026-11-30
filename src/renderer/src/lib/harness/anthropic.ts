@@ -82,7 +82,10 @@ const STOP: Record<string, string> = {
 };
 
 /** Merges the event stream (`message_start` … `message_stop`) or a whole JSON message. */
-export function createMessagesAccumulator(onDelta?: (text: string) => void) {
+export function createMessagesAccumulator(
+	onDelta?: (text: string) => void,
+	onReasoning?: (text: string) => void
+) {
 	let content = '';
 	let stop: string | null = null;
 	let usage: Usage | null = null;
@@ -111,7 +114,13 @@ export function createMessagesAccumulator(onDelta?: (text: string) => void) {
 		index?: number;
 		message?: { usage?: Record<string, unknown> };
 		content_block?: { type?: string; id?: string; name?: string; input?: unknown; text?: string };
-		delta?: { type?: string; text?: string; partial_json?: string; stop_reason?: string };
+		delta?: {
+			type?: string;
+			text?: string;
+			thinking?: string;
+			partial_json?: string;
+			stop_reason?: string;
+		};
 		usage?: Record<string, unknown>;
 		error?: { message?: string };
 		content?: { type?: string; id?: string; name?: string; input?: unknown; text?: string }[];
@@ -145,6 +154,7 @@ export function createMessagesAccumulator(onDelta?: (text: string) => void) {
 				case 'content_block_delta': {
 					const d = e.delta;
 					if (d?.type === 'text_delta') text(d.text);
+					else if (d?.type === 'thinking_delta' && d.thinking) onReasoning?.(d.thinking);
 					else if (d?.type === 'input_json_delta') {
 						const call = calls.get(e.index ?? -1);
 						if (call) call.arguments += d.partial_json ?? '';
@@ -225,7 +235,7 @@ export async function messagesCompletion(
 		headers['x-api-key'] = req.apiKey;
 		headers.Authorization = `Bearer ${req.apiKey}`;
 	}
-	const acc = createMessagesAccumulator(req.onDelta);
+	const acc = createMessagesAccumulator(req.onDelta, req.onReasoning);
 	await postStream(
 		http,
 		req,

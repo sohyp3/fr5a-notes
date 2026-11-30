@@ -30,6 +30,7 @@
 	--press-icon: 0.94; /* :active scale of icon buttons */
 	--press-wide: 0.985; /* :active scale of wide rows / cards (a 0.97 row jumps) */
 	--dur-spin: 800ms; /* one turn of every loading spinner */
+	--dur-shimmer: 1.8s; /* one sweep of the AI pane's Thinking label */
 
 	/* Buttons: one scale. Dialog / sheet / overlay actions and overlay header icon
 	   buttons are --btn-h; buttons inside settings-style rows sit beside 32px
@@ -1131,11 +1132,18 @@ html.md-image-dragging * {
 	.body,
 	.content,
 	.editor-wrap,
+	.extension-views,
+	.extension-views .standard,
 	.editor-pane,
 	.editor-body,
-	.scroll {
+	.scroll,
+	.scroll .mount {
 		display: block !important;
 		position: static !important;
+		/* .scroll is size-contained on screen (pane slides): in print it
+		   would measure 0 tall and the note would vanish. */
+		contain: none !important;
+		transform: none !important;
 		width: auto !important;
 		height: auto !important;
 		min-height: 0 !important;
@@ -1147,6 +1155,7 @@ html.md-image-dragging * {
 	}
 
 	.titlebar,
+	.extension-views > nav,
 	.sidebar-wrap,
 	.list-wrap,
 	.harness-wrap,

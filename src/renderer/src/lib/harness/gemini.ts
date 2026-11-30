@@ -116,7 +116,10 @@ export function geminiSchema(schema: unknown): unknown {
 const FINISH: Record<string, string> = { STOP: 'stop', MAX_TOKENS: 'length' };
 
 /** Merges streamed `GenerateContentResponse` chunks (or one whole response). */
-export function createGeminiAccumulator(onDelta?: (text: string) => void) {
+export function createGeminiAccumulator(
+	onDelta?: (text: string) => void,
+	onReasoning?: (text: string) => void
+) {
 	let content = '';
 	let finish: string | null = null;
 	let usage: Usage | null = null;
@@ -146,7 +149,11 @@ export function createGeminiAccumulator(onDelta?: (text: string) => void) {
 			if (c.promptFeedback?.blockReason) finish = c.promptFeedback.blockReason;
 			const cand = c.candidates?.[0];
 			for (const p of cand?.content?.parts ?? []) {
-				if (p.thought) continue;
+				if (p.thought) {
+					// Thought summaries (only sent when asked for); never part of the reply.
+					if (p.text) onReasoning?.(p.text);
+					continue;
+				}
 				if (p.functionCall?.name)
 					calls.push({
 						id: p.functionCall.id || `call_${calls.length}`,
@@ -204,7 +211,7 @@ export async function geminiCompletion(
 	}
 	const model = encodeURIComponent(profile.model.replace(/^models\//, ''));
 	const url = `${apiBase(profile.baseUrl)}/models/${model}:streamGenerateContent?alt=sse`;
-	const acc = createGeminiAccumulator(req.onDelta);
+	const acc = createGeminiAccumulator(req.onDelta, req.onReasoning);
 	await postStream(http, req, { url, headers, body }, acc.push);
 	return acc.result();
 }

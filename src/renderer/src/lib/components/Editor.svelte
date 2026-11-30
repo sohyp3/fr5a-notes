@@ -373,13 +373,27 @@
 
 	async function exportPdf(): Promise<void> {
 		if (!app.activeId || !platform.exportPdf) return;
+		// Print the note as view mode shows it: tables and pictures rendered, no
+		// syntax revealed around the caret. Android's print sheet lays the page
+		// out later, while you pick options, so there the note stays in view mode.
+		const ed = app.editor;
+		const hadFocus = !!ed?.isFocused;
+		const restore = !isMobile && !!ed?.isEditable;
+		if (isMobile) app.setEditing(false);
+		else if (restore) ed?.setEditable(false);
 		try {
 			await app.flush();
+			await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 			const result = await platform.exportPdf(app.activeId);
 			if (result === 'saved') app.notify('ok', 'PDF exported');
 			else if (result === 'opened') app.notify('ok', 'Choose “Save as PDF” in the print dialog');
 		} catch (err) {
 			app.notify('error', `Couldn’t export PDF: ${err instanceof Error ? err.message : err}`);
+		} finally {
+			if (restore && app.editor === ed && !ed.isDestroyed) {
+				ed.setEditable(true);
+				if (hadFocus) ed.commands.focus();
+			}
 		}
 	}
 
@@ -408,6 +422,12 @@
 		];
 	});
 
+	const exportItem: MenuItem = {
+		label: 'Export as PDF…',
+		icon: 'exportPdf',
+		action: () => void exportPdf()
+	};
+
 	/** Rename / move / AI privacy / encryption of the open note (crumb menu; also in ⋯ on phones). */
 	const fileItems = $derived.by((): MenuItem[] => {
 		const n = activeMeta;
@@ -417,13 +437,7 @@
 			{ label: 'Rename…', icon: 'rename', action: () => void app.renameNote(n.id) },
 			{ label: 'Move to…', icon: 'move', action: () => app.openMove('note', n.id) }
 		];
-		if (platform.exportPdf)
-			items.push({
-				label: 'Export as PDF…',
-				icon: 'exportPdf',
-				divider: true,
-				action: () => void exportPdf()
-			});
+		if (platform.exportPdf) items.push({ ...exportItem, divider: true });
 		if (app.settings.ai)
 			items.push({
 				label: hiddenAi ? 'Let cloud AI read' : 'Hide from cloud AI',
@@ -700,11 +714,15 @@
 		return t ? 44 : 30;
 	}
 
+	/** Export sits in ⋯ too where the file actions are behind the crumb (easy to miss there). */
+	const exportInMore = $derived(!compact && !!platform.exportPdf && !!activeMeta);
+
 	/** How many of `wanted` fit; beside the crumb, which keeps room for the file name. */
 	const fit = $derived.by(() => {
 		if (!headW) return wanted.length;
 		const budget = compact ? headW - 16 : headW - 34 - 12 - (app.touch ? 160 : 120);
-		const menu = (compact && fileItems.length > 0) || insertInMore || noteMenu.length > 0;
+		const menu =
+			(compact && fileItems.length > 0) || insertInMore || noteMenu.length > 0 || exportInMore;
 		return fitBar(wanted.map(barWidth), budget, app.touch ? 44 : 30, 4, menu);
 	});
 	const onBar = $derived(wanted.slice(0, fit));
@@ -726,6 +744,7 @@
 		);
 		const notes = NOTE_ITEMS.filter((id) => noteMenu.includes(id) || folded.includes(id));
 		groups.push(notes.filter((id) => id !== 'trash').map(noteRow));
+		if (exportInMore) groups.push([exportItem]);
 		if (notes.includes('trash')) groups.push([noteRow('trash')]);
 		return groups
 			.filter((g) => g.length)

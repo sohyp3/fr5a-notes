@@ -12,6 +12,8 @@ import type { ChatMessage, ProviderProfile, ToolCall } from './types';
 export interface LoopEvents {
 	/** Streamed assistant text. */
 	onDelta?(text: string): void;
+	/** Streamed reasoning ("thinking"), shown but never kept in the history. */
+	onReasoning?(text: string): void;
 	/** A finished assistant message (text may be empty when it only calls tools). */
 	onAssistant?(content: string, calls: ToolCall[]): void;
 	onToolStart?(call: ToolCall): void;
@@ -116,6 +118,7 @@ export async function runLoop(o: LoopOptions): Promise<'done' | 'max-steps'> {
 				messages: fitHistory(o.messages, budget),
 				tools: defs,
 				onDelta: o.onDelta,
+				onReasoning: o.onReasoning,
 				signal: o.signal
 			}),
 			o.signal

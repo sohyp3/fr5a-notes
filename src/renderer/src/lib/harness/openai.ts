@@ -51,7 +51,10 @@ function wireMessages(messages: ChatMessage[]): unknown[] {
 }
 
 /** Merges streamed deltas (text + tool-call fragments keyed by index). */
-export function createAccumulator(onDelta?: (text: string) => void) {
+export function createAccumulator(
+	onDelta?: (text: string) => void,
+	onReasoning?: (text: string) => void
+) {
 	let content = '';
 	let finishReason: string | null = null;
 	let usage: Usage | null = null;
@@ -59,6 +62,10 @@ export function createAccumulator(onDelta?: (text: string) => void) {
 
 	type Delta = {
 		content?: string | null;
+		/** DeepSeek, vLLM, many gateways. */
+		reasoning_content?: string | null;
+		/** OpenRouter, Ollama. */
+		reasoning?: string | null;
 		tool_calls?: {
 			index?: number;
 			id?: string;
@@ -68,6 +75,8 @@ export function createAccumulator(onDelta?: (text: string) => void) {
 
 	function choice(c: { delta?: Delta; message?: Delta; finish_reason?: string | null }) {
 		const d = c.delta ?? c.message ?? {};
+		const thought = d.reasoning_content || d.reasoning;
+		if (typeof thought === 'string' && thought) onReasoning?.(thought);
 		if (d.content) {
 			content += d.content;
 			onDelta?.(d.content);
@@ -245,7 +254,7 @@ async function complete(
 	if (req.tools?.length && profile.tools) {
 		body.tools = req.tools.map((t) => ({ type: 'function', function: t }));
 	}
-	const acc = createAccumulator(req.onDelta);
+	const acc = createAccumulator(req.onDelta, req.onReasoning);
 	await postStream(http, req, { url: completionsUrl(profile.baseUrl), headers, body }, acc.push);
 	return acc.result();
 }

@@ -313,11 +313,19 @@ function registerIpc(): void {
 		const output = picked.filePath.toLowerCase().endsWith('.pdf')
 			? picked.filePath
 			: `${picked.filePath}.pdf`;
-		const pdf = await mainWindow.webContents.printToPDF({
-			printBackground: true,
-			preferCSSPageSize: true,
-			pageSize: 'A4'
-		});
+		// The window's own background (beige) would paint every page's margins.
+		const bg = mainWindow.getBackgroundColor();
+		mainWindow.setBackgroundColor('#ffffff');
+		let pdf: Buffer;
+		try {
+			pdf = await mainWindow.webContents.printToPDF({
+				printBackground: true,
+				preferCSSPageSize: true,
+				pageSize: 'A4'
+			});
+		} finally {
+			mainWindow.setBackgroundColor(bg);
+		}
 		await fs.writeFile(output, pdf);
 		return 'saved';
 	});

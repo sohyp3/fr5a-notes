@@ -933,9 +933,12 @@ test('AI harness: Stop ends a run whose request never answers', async ({ page })
 	const input = harness.locator('textarea');
 	await input.fill('hang?');
 	await input.press('Enter');
-	await expect(harness.locator('.msg.ai.streaming')).toBeVisible();
+	// Nothing back yet: one Thinking label, no empty reply bubble.
+	await expect(harness.locator('.thinking')).toHaveText('Thinking');
+	await expect(harness.locator('.msg.ai')).toHaveCount(0);
 	await harness.getByRole('button', { name: 'Stop' }).tap();
 	await expect(harness.locator('.note.stopped')).toBeVisible();
+	await expect(harness.locator('.thinking')).toHaveCount(0);
 	await expect(harness.getByRole('button', { name: 'Send' })).toBeVisible();
 });
 
@@ -995,6 +998,24 @@ test('AI harness: replies render Markdown and JSON, never raw HTML', async ({ pa
 	expect(
 		await page.evaluate(() => (window as unknown as { __xss?: number }).__xss)
 	).toBeUndefined();
+});
+
+test('AI harness: reasoning folds into a Thought block above the answer', async ({ page }) => {
+	await openPlan(page);
+	const harness = await openHarness(page);
+	const input = harness.locator('textarea');
+	await input.fill('think?');
+	await input.press('Enter');
+	const reply = harness.locator('.msg.ai').last();
+	await expect(reply.locator('.md')).toHaveText('Answer after thinking');
+	const head = reply.locator('.reasoning .head');
+	await expect(head).toHaveText(/Thought/);
+	await expect(head).toHaveAttribute('aria-expanded', 'false');
+	await expect(reply.locator('.reasoning .body')).toHaveCount(0);
+	await head.click();
+	await expect(reply.locator('.reasoning .body')).toHaveText('Weighing the plan step by step.');
+	// The reasoning never goes back to the model, nor into the copied reply.
+	await expect(harness.getByRole('status')).toHaveCount(0);
 });
 
 test('AI harness: a dropped connection can be retried', async ({ page }) => {
@@ -2787,9 +2808,11 @@ test('desktop: toolbar buttons move between the bar and its menu', async ({ brow
 	await openHello(page);
 	const head = page.locator('.editor-head');
 	const more = head.getByRole('button', { name: 'More actions' });
-	// Every button fits the bar by default: no ⋯.
+	// Every button fits the bar by default: ⋯ holds only Export as PDF and Customize.
 	await expect(head.getByRole('button', { name: 'Toggle pin' })).toBeVisible();
-	await expect(more).toHaveCount(0);
+	await more.click();
+	await expect(page.getByRole('menuitem')).toHaveText(['Export as PDF…', 'Customize toolbar…']);
+	await page.keyboard.press('Escape');
 
 	// Right-click a button to move it into ⋯, where it still works.
 	await head.getByRole('button', { name: 'Toggle pin' }).click({ button: 'right' });
@@ -2827,7 +2850,9 @@ test('desktop: toolbar buttons move between the bar and its menu', async ({ brow
 	await expect(head.getByRole('button', { name: 'Toggle pin' })).toBeVisible();
 	await expect(head.getByRole('button', { name: 'Insert', exact: true })).toBeVisible();
 	await expect(head.getByRole('button', { name: 'Highlight', exact: true })).toHaveCount(0);
-	await expect(more).toHaveCount(0);
+	await more.click();
+	await expect(page.getByRole('menuitem')).toHaveText(['Export as PDF…', 'Customize toolbar…']);
+	await page.keyboard.press('Escape');
 	await ctx.close();
 });
 
