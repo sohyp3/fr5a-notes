@@ -2,6 +2,7 @@
 	import { getAppState } from '../stores/app.svelte';
 	import ActionMenu, { type MenuItem } from './ActionMenu.svelte';
 	import type { NoteMeta } from '../../../../shared/types';
+	import { isCsvPath } from '../../../../shared/paths';
 
 	const app = getAppState();
 
@@ -46,21 +47,31 @@
 					}
 				}
 			];
+		// A CSV note has no metadata lines: no pin, lock, AI marker or encryption.
+		const csv = isCsvPath(n.id);
 		return [
 			{ label: 'Open', icon: 'note', action: () => void app.openNote(n.id) },
-			{ label: n.pinned ? 'Unpin' : 'Pin', icon: 'pin', action: () => void app.togglePin(n.id) },
-			{
-				label: n.locked ? 'Unlock' : 'Lock',
-				icon: n.locked ? 'unlock' : 'lock',
-				action: () => void app.toggleLock(n.id)
-			},
+			...(csv
+				? []
+				: [
+						{
+							label: n.pinned ? 'Unpin' : 'Pin',
+							icon: 'pin',
+							action: () => void app.togglePin(n.id)
+						} as MenuItem,
+						{
+							label: n.locked ? 'Unlock' : 'Lock',
+							icon: n.locked ? 'unlock' : 'lock',
+							action: () => void app.toggleLock(n.id)
+						} as MenuItem
+					]),
 			{ label: 'Rename…', icon: 'rename', action: () => void app.renameNote(n.id) },
 			{ label: 'Move to…', icon: 'move', action: () => app.openMove('note', n.id) },
 			...(app.changeFor(n.id)
 				? [{ label: 'Show changes', icon: 'diff', action: () => app.showChanges(n.id) } as MenuItem]
 				: []),
-			...(app.settings.ai ? [hideItem(n)] : []),
-			...(app.vault
+			...(app.settings.ai && !csv ? [hideItem(n)] : []),
+			...(app.vault && !csv
 				? [
 						{
 							label: n.encrypted ? 'Remove encryption' : 'Encrypt',

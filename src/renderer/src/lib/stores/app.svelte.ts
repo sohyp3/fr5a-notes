@@ -28,6 +28,7 @@ import {
 	baseOf,
 	cleanName,
 	isAppNotePath,
+	isCsvPath,
 	isImagePath,
 	joinPath,
 	noteStem,
@@ -1364,6 +1365,8 @@ class AppState {
 	 * save, which the flush writes after any write in flight.
 	 */
 	private async rewriteMeta(id: string, edit: (text: string) => string): Promise<boolean> {
+		// A CSV note has no metadata lines: a comment would be a table row.
+		if (isCsvPath(id)) return false;
 		const ed = this.editor;
 		if (id === this.activeId && ed && !this.draft) {
 			const text = docToText(ed);
@@ -1434,6 +1437,10 @@ class AppState {
 	 * header, so every indexer still sees it. False when refused or it failed.
 	 */
 	async hideFromAi(id: string, quiet = false): Promise<boolean> {
+		if (isCsvPath(id)) {
+			if (!quiet) this.notify('error', 'CSV files can’t be hidden from AI or encrypted');
+			return false;
+		}
 		const blocked = this.aiHideBlocked();
 		if (blocked) {
 			void this.askEncryptionSetup(blocked);
@@ -1480,7 +1487,7 @@ class AppState {
 		if (!ai.config.localOnlyFolders.includes(path)) ai.setFolderHidden(path, true);
 		await this.flush();
 		// The root ('', "Everything" in Settings → AI) holds every note.
-		const notes = path ? this.notesUnder(path) : this.notes;
+		const notes = path ? this.notesUnder(path) : this.notes.filter((n) => !isCsvPath(n.id));
 		let failed = 0;
 		for (const n of notes) {
 			try {
@@ -1653,6 +1660,10 @@ class AppState {
 	async setEncrypted(id: string, on: boolean): Promise<void> {
 		const v = this.vault;
 		if (!v) return;
+		if (on && isCsvPath(id)) {
+			this.notify('error', 'CSV files can’t be encrypted');
+			return;
+		}
 		if (!v.hasKey) {
 			this.notify('error', 'Create or import a key first.');
 			this.openSettings('encryption');
@@ -1680,6 +1691,7 @@ class AppState {
 
 	/** Rewrite a note encrypted (public key only) or as plain text (needs the unlocked key). */
 	private async convertNote(id: string, on: boolean, v: Vault): Promise<void> {
+		if (on && isCsvPath(id)) throw new Error('CSV files can’t be encrypted.');
 		const text = await platform.readNote(id); // plain as it is, or decrypted
 		if (on) await platform.writeNote(id, await v.encrypt(text));
 		else await hostPlatform.writeNote(id, text);
@@ -1699,9 +1711,9 @@ class AppState {
 		return failed;
 	}
 
-	/** Notes in folder `path` and below. */
+	/** Notes in folder `path` and below that can carry metadata and encryption (not CSV files). */
 	private notesUnder(path: string): NoteMeta[] {
-		return path ? this.notes.filter((n) => n.id.startsWith(`${path}/`)) : [];
+		return path ? this.notes.filter((n) => n.id.startsWith(`${path}/`) && !isCsvPath(n.id)) : [];
 	}
 
 	/**
@@ -1941,7 +1953,12 @@ class AppState {
 		if (note && !(await this.keepsPrivacy(note.title, note.aiLocal ? null : id, to))) return;
 		// Into a folder whose notes are all encrypted: this one is encrypted too.
 		const v = this.vault;
-		const seal = !!v?.hasKey && !!note && !note.encrypted && this.folderEncrypted(parentOf(to));
+		const seal =
+			!!v?.hasKey &&
+			!!note &&
+			!note.encrypted &&
+			!isCsvPath(id) &&
+			this.folderEncrypted(parentOf(to));
 		if (id === this.activeId) await this.flush();
 		const next = await this.runMove(() => platform.moveNote(id, to));
 		if (next === null) return;
@@ -2317,6 +2334,21 @@ class AppState {
 		this.saving = true;
 		if (this.saveTimer) clearTimeout(this.saveTimer);
 		this.saveTimer = setTimeout(() => this.flush(), saveDebounce());
+	}
+
+	/**
+	 * Replace the open note's whole text from another view of it (an
+	 * extension tab such as the CSV grid). The hidden editor takes the new
+	 * lines, so the Note tab shows them, and the save is queued for the current
+	 * editor session (debounced like typing) with `text` exactly as given, line
+	 * endings included. Ignored for drafts and when no note is open.
+	 */
+	replaceActiveContent(text: string): void {
+		if (!this.activeId || this.draft) return;
+		const ed = this.editor;
+		if (ed && !ed.isDestroyed && docToText(ed) !== text.replace(/\r\n?/g, '\n'))
+			replaceLines(ed, text); // its update queues the LF text; the line below replaces it
+		this.queueSave(text, this.editorSession);
 	}
 
 	/** Other writers' pending saves (an open mind map), flushed with the note's on leave. */

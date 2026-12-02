@@ -68,7 +68,9 @@
 		"d3-force": "3.0.0",
 		"electron-store": "^11.0.2",
 		"isomorphic-git": "^1.42.3",
-		"openpgp": "^6.3.2"
+		"jspreadsheet-ce": "5.0.4",
+		"openpgp": "^6.3.2",
+		"papaparse": "5.5.3"
 	},
 	"devDependencies": {
 		"@capacitor/cli": "^8.5.2",
@@ -79,6 +81,7 @@
 		"@types/better-sqlite3": "^7.6.13",
 		"@types/d3-force": "3.0.10",
 		"@types/node": "^22",
+		"@types/papaparse": "5.5.2",
 		"@vitejs/plugin-legacy": "^8.2.3",
 		"core-js": "^3.50.0",
 		"electron": "^43.1.1",

@@ -37,6 +37,8 @@ import {
 	isAppNotePath,
 	isAssetPathAllowed,
 	isHiddenPath,
+	isCsvPath,
+	isNotePath,
 	isScannedPath,
 	noteExt,
 	noteFileStem,
@@ -49,6 +51,7 @@ import {
 } from '../../../../shared/storageMigration';
 import type { PlatformApi } from './types';
 import { noteSnippet } from '../../../../shared/snippet';
+import { csvSnippet } from '../../../../shared/csvMeta';
 import { isEncryptedNote } from '../../../../shared/encrypted';
 import { markdownBody } from '../../../../shared/frontmatter';
 
@@ -75,7 +78,6 @@ export const NOTES_ROOT = 'notes';
 const TRASH_DIR = '.fr5a_trash';
 /** Hidden app folder (sessions, skills, images, maps); the walk only enters its `chats/`. */
 const META_DIR = APP_DIR;
-const MD_EXT = new Set(['.md', '.markdown', '.mdown', '.txt']);
 const STATE_PREFIX = 'fr5a:';
 const CHANGE_DEBOUNCE = 120;
 
@@ -111,7 +113,7 @@ function join(...parts: string[]): string {
 }
 
 function isNote(p: string): boolean {
-	return MD_EXT.has(extname(p).toLowerCase());
+	return isNotePath(p);
 }
 
 const LOCKED_RE = /^\s*<!--\s*locked:\s*true\s*-->\s*$/im;
@@ -130,6 +132,20 @@ export function safeSubdir(folder: string): string {
 
 /** Derive list metadata from a note's raw contents (same rules as desktop). */
 export function buildMeta(id: string, absPath: string, raw: string, mtime: number): NoteMeta {
+	// CSV: table text, no metadata comments, tags or encryption (shared/csvMeta.ts).
+	if (isCsvPath(id))
+		return {
+			id,
+			absPath,
+			title: basename(id, extname(id)),
+			snippet: csvSnippet(raw),
+			mtime,
+			tags: [],
+			pinned: false,
+			locked: false,
+			aiLocal: false,
+			encrypted: false
+		};
 	const pinned = /^\s*<!--\s*pinned:\s*true\s*-->\s*$/im.test(raw);
 	const locked = LOCKED_RE.test(raw);
 	const aiLocal = AI_LOCAL_RE.test(raw);

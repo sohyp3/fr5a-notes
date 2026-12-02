@@ -10,18 +10,19 @@ import {
 	isAppAssetPath,
 	isAssetPathAllowed,
 	isHiddenPath,
+	isCsvPath,
+	isNotePath,
 	isScannedPath,
 	noteExt,
 	noteFileStem,
 	noteMoveError
 } from '../shared/paths';
 import { noteSnippet } from '../shared/snippet';
+import { csvSnippet } from '../shared/csvMeta';
 import { isEncryptedNote } from '../shared/encrypted';
 import { markdownBody } from '../shared/frontmatter';
 import type { StoragePlan, StorageResult } from '../shared/storageMigration';
 import { applyStorageMigration } from './storageMigration';
-
-const MD_EXT = new Set(['.md', '.markdown', '.mdown', '.txt']);
 
 /** Hidden folder (at the workspace root) that holds soft-deleted notes. */
 const TRASH_DIR = '.fr5a_trash';
@@ -54,11 +55,25 @@ export class FileService {
 	}
 
 	private isNote(p: string): boolean {
-		return MD_EXT.has(path.extname(p).toLowerCase());
+		return isNotePath(p);
 	}
 
 	/** Derive metadata from a file's raw contents. */
 	private buildMeta(absPath: string, raw: string, mtime: number): NoteMeta {
+		// CSV: table text, no metadata comments, tags or encryption (shared/csvMeta.ts).
+		if (isCsvPath(absPath))
+			return {
+				id: this.toId(absPath),
+				absPath,
+				title: path.basename(absPath, path.extname(absPath)),
+				snippet: csvSnippet(raw),
+				mtime,
+				tags: [],
+				pinned: false,
+				locked: false,
+				aiLocal: false,
+				encrypted: false
+			};
 		const pinned = /^\s*<!--\s*pinned:\s*true\s*-->\s*$/im.test(raw);
 		const locked = /^\s*<!--\s*locked:\s*true\s*-->\s*$/im.test(raw);
 		const aiLocal = /^\s*<!--\s*ai:\s*local\s*-->\s*$/im.test(raw);

@@ -18,7 +18,7 @@
 			id
 				.split('/')
 				.pop()!
-				.replace(/\.(md|markdown|txt)$/i, '')
+				.replace(/\.(md|markdown|txt|csv)$/i, '')
 		);
 	}
 

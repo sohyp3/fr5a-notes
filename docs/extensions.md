@@ -1,6 +1,6 @@
 # Extending fr5a
 
-The extension API is for **trusted, bundled TypeScript/Svelte code**, registered before the app mounts in `src/renderer/src/lib/extensions/setup.ts`. It is not a marketplace, executable Markdown loader, sandbox or installation UI. The only ones shipped are the Labs office formats (`lib/office/`, e.g. Marp slides).
+The extension API is for **trusted, bundled TypeScript/Svelte code**, registered before the app mounts in `src/renderer/src/lib/extensions/setup.ts`. It is not a marketplace, executable Markdown loader, sandbox or installation UI. The only ones shipped are the Labs office formats (`lib/office/`: Marp slides, the CSV grid).
 
 `AppExtension` and `ExtensionRegistry` live in `extensions/registry.ts`. Import your extension and call `extensions.register(extension)` in `setupExtensions()`. Keep the returned function to unregister it; it removes contributions and calls the activation cleanup once. Activation must clean up its own work if it throws. Contribution IDs must be unique within their category across all registered extensions; tool names cannot shadow built-in tools. Treat registered contribution objects as immutable.
 
@@ -32,6 +32,8 @@ export const example: AppExtension = {
 ```
 
 The Svelte component receives a reactive `document` prop. Tabs appear beside the built-in Note view only for matching open notes. A tab with no `documentTypes` appears for every saved note. Components can implement charts, controls or further views; component render failures have a retry boundary. Switching notes returns to Note. The original editor remains mounted to retain undo state. These view props are read-only; writes must deliberately use the app's existing save/review APIs rather than altering the prop.
+
+A tab that edits the whole note (the CSV grid) calls `getAppState().replaceActiveContent(text)`: the hidden editor takes the new lines (so the Note view shows them; not in its undo history) and the save is queued for the current editor session, debounced like typing, with `text` written exactly as given (line endings included). It is ignored for drafts and when no note is open. Read `document.content` once when the tab mounts (`untrack`): it follows the saved file, so it changes again after each of the tab's own saves.
 
 Predicates can recognize another filename suffix, but the host currently indexes Markdown notes. Recognizing an extension does **not** add arbitrary file formats to the filesystem index. A binary or external account format needs a dedicated platform/indexer adapter and an explicit storage design.
 

@@ -1,5 +1,5 @@
 {
-	"format": 1,
+	"format": 2,
 	"localOnlyFolders": ["Private"],
 	"files": {
 		"Plain.md": { "kind": "note", "title": "Plain note", "tags": ["simple"], "pinned": false, "locked": false, "aiLocal": false, "encrypted": false, "links": [], "agentReadable": true },
@@ -18,6 +18,8 @@
 		"Table.md": { "kind": "note", "title": "Table and dividers", "tags": [], "pinned": false, "locked": false, "aiLocal": false, "encrypted": false, "links": [], "agentReadable": true },
 		"Rules/Not frontmatter.md": { "kind": "note", "title": "---", "tags": [], "pinned": false, "locked": false, "aiLocal": false, "encrypted": false, "links": [], "agentReadable": true },
 		"Rules/Quirk_pin.md": { "kind": "note", "title": "Pin marker deep in the body", "tags": [], "pinned": true, "locked": false, "aiLocal": false, "encrypted": false, "links": [], "agentReadable": true },
+		"Budget.csv": { "kind": "note", "title": "Budget", "tags": [], "pinned": false, "locked": false, "aiLocal": false, "encrypted": false, "links": [], "agentReadable": true },
+		"Private/Accounts.csv": { "kind": "note", "title": "Accounts", "tags": [], "pinned": false, "locked": false, "aiLocal": false, "encrypted": false, "links": [], "agentReadable": false },
 		"Notes.txt": { "kind": "note", "title": "Plain text note", "tags": ["txt"], "pinned": false, "locked": false, "aiLocal": false, "encrypted": false, "links": [], "agentReadable": true },
 		".fr5a/chats/Ask_about_Atlas.md": { "kind": "chat", "title": "Ask about Atlas", "tags": ["work"], "pinned": false, "locked": false, "aiLocal": false, "encrypted": false, "links": [], "agentReadable": true },
 		".fr5a/chats/Local_chat.md": { "kind": "chat", "title": "Local chat", "tags": [], "pinned": false, "locked": false, "aiLocal": true, "encrypted": false, "links": [], "agentReadable": false },

@@ -4,7 +4,21 @@
  * rules can't drift. Paths are workspace-relative with `/` separators.
  */
 
-const NOTE_EXT = /\.(md|markdown|mdown|txt)$/i;
+const NOTE_EXT = /\.(md|markdown|mdown|txt|csv)$/i;
+
+/** Workspace files listed as notes: Markdown, text and CSV (any case). */
+export function isNotePath(p: string): boolean {
+	return NOTE_EXT.test(p);
+}
+
+/**
+ * A CSV note: plain table text, never Markdown. It has no metadata comments,
+ * tags or encryption (a comment line would be a row), so pin / direction /
+ * lock / hide-from-AI / encrypt don't apply to it.
+ */
+export function isCsvPath(p: string): boolean {
+	return /\.csv$/i.test(p);
+}
 
 export function parentOf(p: string): string {
 	const i = p.lastIndexOf('/');
@@ -106,7 +120,7 @@ export function noteMoveError(id: string, to: string): string | null {
 	// Saved AI chats (`.fr5a/chats/`) are notes too: they may move in and out.
 	const hidden = (p: string) => isHiddenPath(p) && !isAppNotePath(p);
 	if (hidden(id) || hidden(to)) return 'Notes can’t move into hidden folders.';
-	if (!noteExt(to)) return 'Notes keep a Markdown or text extension.';
+	if (!noteExt(to)) return 'Notes keep a Markdown, text or CSV extension.';
 	return null;
 }
 

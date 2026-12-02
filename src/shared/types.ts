@@ -122,9 +122,9 @@ export interface GitChange {
 	after: string | null;
 }
 
-/** Note files git status looks at: Markdown / text outside dot-folders, plus saved chats (`.fr5a/chats/`). */
+/** Note files git status looks at: Markdown / text / CSV outside dot-folders, plus saved chats (`.fr5a/chats/`). */
 export function isTrackedNote(path: string): boolean {
-	return /\.(md|markdown|txt)$/i.test(path) && (!isHiddenPath(path) || isAppNotePath(path));
+	return /\.(md|markdown|txt|csv)$/i.test(path) && (!isHiddenPath(path) || isAppNotePath(path));
 }
 
 /** Files shown in Changes; does not grant note indexing or destructive note operations. */

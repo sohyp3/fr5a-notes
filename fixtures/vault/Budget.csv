@@ -1,0 +1,6 @@
+Item,Qty,Price
+Apples,3,1.50
+"Pears, green",2,0.80
+Total,=SUM(B2:B3),
+'=not a formula,#nottag,
+<!-- pinned: true -->,,

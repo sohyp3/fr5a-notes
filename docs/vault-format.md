@@ -1,7 +1,7 @@
 # fr5a vault format
 
 ```
-format: 1
+format: 2
 ```
 
 An fr5a vault is a folder of plain files, usually a git repository. The app has no database of
@@ -19,8 +19,22 @@ changes, both sides fail until both are fixed (see section 10).
 
 ## 1. Files and folders
 
-- A **note** is a file whose name ends in `.md`, `.markdown`, `.mdown` or `.txt` (any case),
-  UTF-8 text. Its **id** is its vault path, e.g. `Projects/Spec.md`.
+- A **note** is a file whose name ends in `.md`, `.markdown`, `.mdown`, `.txt` or `.csv` (any
+  case), UTF-8 text. Its **id** is its vault path, e.g. `Projects/Spec.md`.
+- A **CSV note** (`.csv`) is table text, never Markdown (since format 2):
+  - its title is the file name without the extension; its snippet is the first row's non-empty
+    cells joined by `·`. Readers MUST NOT read frontmatter, metadata comments (section 2),
+    tags or note links from it: `<!-- pinned: true -->` or `#tag` in a cell is cell text;
+  - so it is never pinned, locked, marked `ai: local` or encrypted, and writers MUST NOT add
+    metadata lines to it or encrypt it (a comment line would be a table row);
+  - the delimiter is the one the first line uses most out of `,` `;` and tab (outside quotes;
+    `,` when none). Quoting is RFC 4180 (`"a, b"`, `""` for a quote). Writers keep the
+    delimiter, the line ending (CRLF or LF) and whether the file ends with a line break, and
+    quote a cell only when it holds the delimiter, a quote or a line break;
+  - a cell whose text starts with `=` is a **formula** in Excel syntax (`=SUM(B2:B9)`), stored as
+    that text. A literal text cell starting with `=` is written with a leading `'`
+    (`'=not a formula`), the spreadsheet convention. The app keeps and shows formulas as text
+    and never evaluates them; other readers (LibreOffice, the server) MAY.
 - Readers MUST skip every path with a segment starting with `.` (dot-folders such as `.git`,
   `.fr5a`, `.obsidian`) and every `node_modules` folder, **except** saved chats in `.fr5a/chats/`
   (section 8), which are notes.
@@ -47,6 +61,7 @@ Example (`fixtures/vault/`):
 ```
 Plain.md                         note
 Notes.txt                        note
+Budget.csv                       CSV note
 .fr5a/chats/Ask_about_Atlas.md   saved chat (a note)
 .fr5a/maps/Plan.canvas           mind map
 .fr5a/sessions/device/….md       ignored (device-only)
@@ -89,6 +104,8 @@ owner: me
 <!-- pinned: true -->
 # Title here
 ```
+
+CSV notes follow section 1 instead (fixtures: `Budget.csv`, `Private/Accounts.csv`).
 
 Fixtures: `Plain.md`, `Frontmatter.md`, `RTL.md`, `Pinned_locked.md`, `Notes.txt`,
 `Rules/Not frontmatter.md`, `Rules/Quirk_pin.md`, `Highlights.md` (a comment line above the
@@ -174,15 +191,21 @@ so a server can't read it whatever it knows of the device settings:
   created in or moved into it later get the marker and are encrypted too;
 - un-hiding drops the marker but leaves the note encrypted.
 
+CSV notes (section 1) can't carry the marker or be encrypted, so they are the exception: a CSV
+note in a folder hidden from AI is hidden only on the devices that hold that folder list (see
+Known quirks).
+
 Older vaults may still hold plain notes carrying the marker, or plain notes in a listed folder.
 Readers MUST still skip any note carrying the marker even when it is plain.
 
 A note is **agent-readable** when it is a note or saved chat (section 1), not encrypted, not
-hidden from AI, not in the trash and not under `.fr5a/sessions/device/`.
+hidden from AI, not in the trash and not under `.fr5a/sessions/device/`. A server that knows the
+device's folder list MUST apply it to CSV notes too.
 
 Fixtures: `Marked_local.md` (marker on a plain note), `Private/Diary.md` (in a hidden folder,
 encrypted), `.fr5a/chats/Local_chat.md`. The fixture's folder list is
-`fixtures/vault.expected.json` → `localOnlyFolders`.
+`fixtures/vault.expected.json` → `localOnlyFolders`. `Private/Accounts.csv`: a CSV note in that
+folder, plain and unmarked (its `<!-- ai: local -->` cell is text), hidden only by the list.
 
 ## 6. Markdown extensions
 
@@ -283,7 +306,7 @@ Any writer that isn't the app (the agent server first of all):
 
 ## 10. Versioning
 
-This is `format: 1`. Any change to a rule above bumps the number, and the fixtures and
+This is `format: 2`. Format 2 added CSV notes (section 1). Any change to a rule above bumps the number, and the fixtures and
 `fixtures/vault.expected.json` (its `format` field) change in the same commit. Readers SHOULD
 refuse a format number they don't know.
 
@@ -315,5 +338,8 @@ What the code does today, written down rather than changed:
   restore gets ` 2`.
 - **The hidden-from-AI folder list is per device.** Until a note in such a folder is encrypted,
   only the devices that know the list treat it as hidden.
+- **CSV notes stay plain in hidden folders.** A `.csv` can't carry `<!-- ai: local -->` or be
+  encrypted, so hiding a folder from AI leaves its CSV notes plain and unmarked: they are hidden
+  only where the folder list exists. Fixture: `Private/Accounts.csv`.
 - **Rules without a fixture file.** A nested repo needs a `.git` folder, which git can't commit,
   and hidden folders and the hidden-from-AI folder list live in device settings, not files.

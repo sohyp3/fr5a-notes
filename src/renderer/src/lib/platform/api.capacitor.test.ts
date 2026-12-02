@@ -231,6 +231,18 @@ describe('pure helpers', () => {
 		});
 	});
 
+	it('buildMeta reads a .csv as table text: file-name title, first-row snippet, no tags', () => {
+		const raw = '<!-- ai: local -->;"a;b";#tag\r\n1;2;3\r\n';
+		expect(buildMeta('dir/Sheet.CSV', '', raw, 0)).toMatchObject({
+			title: 'Sheet',
+			snippet: '<!-- ai: local --> · a;b · #tag',
+			tags: [],
+			pinned: false,
+			aiLocal: false,
+			encrypted: false
+		});
+	});
+
 	it('buildMeta keeps YAML frontmatter out of ordinary metadata', () => {
 		const raw =
 			'---\nconfig:\n  label: Config title\n  tags: [private/yaml]\n---\n# Visible note\n\nBody #public\n';

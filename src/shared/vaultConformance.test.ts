@@ -117,9 +117,9 @@ afterAll(async () => {
 const entries = () => Object.entries(expected.files);
 const readable = (kind: Kind) => kind === 'note' || kind === 'chat';
 
-describe('vault rulebook conformance (format 1)', () => {
-	it('is format 1 and lists every fixture file exactly once', async () => {
-		expect(expected.format).toBe(1);
+describe('vault rulebook conformance (format 2)', () => {
+	it('is format 2 and lists every fixture file exactly once', async () => {
+		expect(expected.format).toBe(2);
 		expect(Object.keys(expected.files).sort()).toEqual(await filesUnder(VAULT));
 	});
 

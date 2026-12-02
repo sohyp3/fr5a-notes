@@ -60,6 +60,8 @@ import Pilcrow from '@lucide/svelte/icons/pilcrow';
 import Pin from '@lucide/svelte/icons/pin';
 import Plus from '@lucide/svelte/icons/plus';
 import Presentation from '@lucide/svelte/icons/presentation';
+import BetweenHorizontalEnd from '@lucide/svelte/icons/between-horizontal-end';
+import BetweenVerticalEnd from '@lucide/svelte/icons/between-vertical-end';
 import MessagesSquare from '@lucide/svelte/icons/messages-square';
 import ReceiptText from '@lucide/svelte/icons/receipt-text';
 import RefreshCw from '@lucide/svelte/icons/refresh-cw';
@@ -179,7 +181,10 @@ export const ICONS = {
 	shield: Shield,
 	key: KeyRound,
 	// slides
-	present: Presentation
+	present: Presentation,
+	// CSV grid
+	addRow: BetweenHorizontalEnd,
+	addColumn: BetweenVerticalEnd
 } as const satisfies Record<string, Component>;
 
 export type IconName = keyof typeof ICONS;

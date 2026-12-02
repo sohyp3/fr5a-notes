@@ -178,7 +178,7 @@
 
 	/** Default stash message: the notes' names. */
 	function names(paths: string[]): string {
-		const n = paths.map((p) => split(p).name.replace(/\.(md|markdown|txt)$/i, ''));
+		const n = paths.map((p) => split(p).name.replace(/\.(md|markdown|txt|csv)$/i, ''));
 		return n.length <= 2 ? n.join(', ') : `${n.slice(0, 2).join(', ')} +${n.length - 2} more`;
 	}
 

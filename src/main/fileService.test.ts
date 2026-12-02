@@ -69,6 +69,19 @@ describe('FileService move / rename', () => {
 		expect(notes.get('c.md')?.encrypted).toBe(false);
 	});
 
+	it('lists a .csv file as a note: file-name title, first-row snippet, no tags or metadata', async () => {
+		await svc.write('Budget.csv', '<!-- pinned: true -->,"Item, name",#tag\n=SUM(A1:A2),2,3\n');
+		expect(notes.get('Budget.csv')).toMatchObject({
+			title: 'Budget',
+			snippet: '<!-- pinned: true --> · Item, name · #tag',
+			tags: [],
+			pinned: false,
+			locked: false,
+			aiLocal: false,
+			encrypted: false
+		});
+	});
+
 	it('keeps YAML frontmatter out of the title, snippet and tags', async () => {
 		await svc.write(
 			'atlas.md',

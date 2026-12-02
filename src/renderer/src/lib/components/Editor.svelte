@@ -44,6 +44,7 @@
 	import Icon from './Icon.svelte';
 	import { isMobile, platform } from '../platform';
 	import { ms } from '../motion';
+	import { isCsvPath } from '../../../../shared/paths';
 	import type { IconName } from '../icons';
 	import {
 		BAR_LABELS,
@@ -121,6 +122,8 @@
 	const highlights = $derived(app.settings.highlights);
 	const noteLinks = $derived(app.settings.linkedNotes);
 	const activeMeta = $derived(app.notes.find((n) => n.id === app.activeId));
+	/** A CSV note: table text, so no pin / direction / lock / AI marker / encryption. */
+	const csv = $derived(!!app.activeId && isCsvPath(app.activeId));
 	// Locked notes are read-only. Fall back to the buffer so the badge is right
 	// even before the index round-trips.
 	const locked = $derived(activeMeta?.locked ?? detectLocked(app.activeContent));
@@ -408,7 +411,7 @@
 
 	/** Encrypt / decrypt the open note; a draft is marked to be saved encrypted. */
 	const encryptItem = $derived.by((): MenuItem[] => {
-		if (!app.vault || (!activeMeta && !app.draft)) return [];
+		if (!app.vault || (!activeMeta && !app.draft) || csv) return [];
 		const on = app.activeEncrypted;
 		return [
 			{
@@ -438,7 +441,7 @@
 			{ label: 'Move to…', icon: 'move', action: () => app.openMove('note', n.id) }
 		];
 		if (platform.exportPdf) items.push({ ...exportItem, divider: true });
-		if (app.settings.ai)
+		if (app.settings.ai && !csv)
 			items.push({
 				label: !hiddenAi
 					? 'Hide from AI (encrypts)'
@@ -690,7 +693,14 @@
 	// --- the bar: what sits in it, what waits in ⋯ (Settings → Toolbar) ----------
 
 	const noteApplies = (id: NoteItem): boolean =>
-		id === 'edit' ? !locked : id === 'ai' ? app.settings.ai : id === 'trash' ? !!activeMeta : true;
+		id === 'edit'
+			? !locked
+			: id === 'ai'
+				? app.settings.ai
+				: id === 'trash'
+					? !!activeMeta
+					: // A CSV note has no metadata lines to write.
+						!(csv && (id === 'pin' || id === 'dir' || id === 'lock'));
 
 	/** Buttons placed in the bar, in order. Touch keeps insert actions in the formatting toolbar. */
 	const wanted = $derived.by((): BarItem[] => {
