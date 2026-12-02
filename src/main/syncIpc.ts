@@ -1,4 +1,4 @@
-import { GitSyncError } from './gitSync';
+import { basicAuth, createGitSync, GitSyncError } from './gitSync';
 import {
 	workspaceRevert,
 	workspaceStash,
@@ -6,7 +6,7 @@ import {
 	workspaceStashDrop,
 	workspaceStashes
 } from './gitStash';
-import { addRepo, findNestedRepos, listRepos, workspaceSync } from './repos';
+import { addRepo, findNestedRepos, ignoreNested, listRepos, URL_RE, workspaceSync } from './repos';
 import { Channels } from '../shared/types';
 import type {
 	ConflictFile,
@@ -38,7 +38,14 @@ export interface SyncIpcDeps {
 	closeConflicts(): void;
 	/** Move a note to the trash (reverting a note the last commit doesn't have). */
 	trash(id: string): Promise<void>;
+	/** The root repo's sync token (`syncSetup`), kept in secure storage; null = system credentials. */
+	getToken(): string | null | Promise<string | null>;
+	/** Save the token, or delete it with null. */
+	setToken(token: string | null): void | Promise<void>;
 }
+
+/** Secret name of the root repo's sync token. */
+export const SYNC_TOKEN = 'sync:token';
 
 export function registerSyncHandlers(ipc: IpcLike, deps: SyncIpcDeps) {
 	let busy = false;
@@ -76,8 +83,14 @@ export function registerSyncHandlers(ipc: IpcLike, deps: SyncIpcDeps) {
 		}
 	}
 
+	// The token goes to git per command as a header, never into `.git/config`.
+	const getAuthHeader = async () => {
+		const token = await deps.getToken();
+		return token ? basicAuth(token) : null;
+	};
+
 	// The root repo plus any nested repos (each with its own remote).
-	const sync = () => workspaceSync(deps.getRoot()!);
+	const sync = () => workspaceSync(deps.getRoot()!, { getAuthHeader });
 
 	const pull = () => guarded(async () => (await sync()).pull());
 	const push = () => guarded(async () => (await sync()).push());
@@ -94,6 +107,32 @@ export function registerSyncHandlers(ipc: IpcLike, deps: SyncIpcDeps) {
 	ipc.handle(Channels.syncAddRepo, (_e, folder: string, url: string) =>
 		guarded(() => addRepo(deps.getRoot()!, folder, url))
 	);
+	// First-run setup from a URL + token (the hosted vault): clone, or connect the
+	// folder in place, then pull. A repo that already syncs elsewhere is refused.
+	ipc.handle(Channels.syncSetup, async (_e, url: string, token: string) => {
+		const remote = String(url ?? '').trim();
+		if (!URL_RE.test(remote))
+			return {
+				ok: false,
+				error: { code: 'no-remote', message: 'Use an https:// or SSH clone URL.' }
+			} satisfies SyncResponse;
+		if (deps.getRoot() && String(token ?? '').trim()) await deps.setToken(token.trim());
+		return guarded(async () => {
+			const root = deps.getRoot()!;
+			const git = createGitSync(root, { getAuthHeader });
+			await git.connect(remote);
+			await ignoreNested(root, await findNestedRepos(root));
+			return git.pull({ allowUnrelated: true });
+		});
+	});
+	ipc.handle(Channels.syncStatus, async () => {
+		const root = deps.getRoot();
+		return {
+			remote: root ? await createGitSync(root).remoteUrl() : null,
+			hasToken: !!(await deps.getToken())
+		};
+	});
+	ipc.handle(Channels.syncForgetToken, () => deps.setToken(null));
 	// Stash / revert (Changes view): one git op at a time, sharing the sync lock.
 	async function exclusive(
 		op: (root: string, nested: string[]) => Promise<string[] | void>

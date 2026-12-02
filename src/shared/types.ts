@@ -200,6 +200,10 @@ export const Channels = {
 	/** Workspace repos (root + nested) and their remotes. */
 	syncRepos: 'sync:repos',
 	syncAddRepo: 'sync:addRepo',
+	/** First-run connect to a URL + token; the root repo's status; forget the token. */
+	syncSetup: 'sync:setup',
+	syncStatus: 'sync:status',
+	syncForgetToken: 'sync:forgetToken',
 	/** Notes changed since the last commit (git status + committed text). */
 	gitChanges: 'git:changes',
 	// Stash changed notes, list / apply / drop stashes, revert notes to the last commit.

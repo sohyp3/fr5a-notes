@@ -9,7 +9,7 @@ import { FileService } from './fileService';
 import { isAppNotePath } from '../shared/paths';
 import type { StoragePlan } from '../shared/storageMigration';
 import { buildTagTree } from './tags';
-import { registerSyncHandlers } from './syncIpc';
+import { registerSyncHandlers, SYNC_TOKEN } from './syncIpc';
 import { createHttp } from './http';
 import { createSecrets } from './secrets';
 import { deleteMeta, listMeta, readMeta, writeMeta } from './metaFiles';
@@ -416,7 +416,9 @@ function registerIpc(): void {
 		closeConflicts: closeConflictWindow,
 		trash: async (id) => {
 			await fileService?.delete(id);
-		}
+		},
+		getToken: () => secrets.get(SYNC_TOKEN),
+		setToken: (token) => secrets.set(SYNC_TOKEN, token)
 	});
 
 	// Frameless window controls.

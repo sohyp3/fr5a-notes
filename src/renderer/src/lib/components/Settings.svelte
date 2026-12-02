@@ -255,7 +255,7 @@
 										>{app.workspace ?? 'Not set'}</span
 									>
 								</div>
-								{#if !platform.syncSetup}
+								{#if !isMobile}
 									<button class="btn" onclick={() => app.pickWorkspace()}>Change…</button>
 								{/if}
 							</div>
@@ -612,7 +612,7 @@
 						{:else if app.settingsAdvancedSection === 'sync'}
 							{#if platform.syncSetup}<GitSetup />{/if}
 							{#if platform.syncRepos}<SyncRepos />{/if}
-							{#if !platform.syncSetup}
+							{#if !isMobile}
 								<section class="group">
 									<h3>How sync works</h3>
 									<p class="prose">

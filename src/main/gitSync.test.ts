@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createGitSync, GitSyncError } from './gitSync';
+import { authEnv, basicAuth, createGitSync, GitSyncError } from './gitSync';
 
 // Integration tests: a temp bare repo acting as the remote, and two clones (A, B)
 // acting as two machines syncing the same notes folder.
@@ -377,5 +377,36 @@ describe('gitSync', () => {
 		const solo = path.join(tmp, `solo${n}`);
 		git(tmp, 'init', '--quiet', solo);
 		await expect(createGitSync(solo).pull()).rejects.toMatchObject({ code: 'no-remote' });
+	});
+});
+
+describe('auth header env', () => {
+	it('adds http.extraHeader as the first config entry', () => {
+		expect(authEnv(basicAuth('tok'), {})).toEqual({
+			GIT_CONFIG_COUNT: '1',
+			GIT_CONFIG_KEY_0: 'http.extraHeader',
+			GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from('x-access-token:tok').toString('base64')}`
+		});
+	});
+
+	it('appends after config entries already in the env', () => {
+		const env = authEnv('Basic abc', {
+			GIT_CONFIG_COUNT: '2',
+			GIT_CONFIG_KEY_0: 'a.b',
+			GIT_CONFIG_VALUE_0: '1',
+			GIT_CONFIG_KEY_1: 'c.d',
+			GIT_CONFIG_VALUE_1: '2'
+		});
+		expect(env).toEqual({
+			GIT_CONFIG_COUNT: '3',
+			GIT_CONFIG_KEY_2: 'http.extraHeader',
+			GIT_CONFIG_VALUE_2: 'Authorization: Basic abc'
+		});
+	});
+
+	it('leaves remote commands alone without a token (system credentials)', async () => {
+		const sync = createGitSync(a, { getAuthHeader: () => null });
+		write(a, 'x.md', '# X\n');
+		expect(await sync.push()).toEqual({ status: 'ok' });
 	});
 });

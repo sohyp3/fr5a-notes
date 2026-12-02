@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
-import { classify, createGitSync, GitSyncError } from './gitSync';
+import { classify, createGitSync, GitSyncError, type GitSyncOptions } from './gitSync';
 import {
 	createMultiSync,
 	isReadOnlyRepo,
@@ -65,12 +65,13 @@ export async function ignoreNested(root: string, nested: string[]): Promise<void
 	}
 }
 
-export async function workspaceSync(root: string) {
+/** `rootAuth`: the sync token's header (`syncSetup`), for the root repo only. */
+export async function workspaceSync(root: string, rootAuth: GitSyncOptions = {}) {
 	const nested = await findNestedRepos(root);
 	await ignoreNested(root, nested);
 	const repos = syncOrder(['', ...nested]).map((rel) => ({
 		rel,
-		sync: createGitSync(rel ? path.join(root, rel) : root),
+		sync: createGitSync(rel ? path.join(root, rel) : root, rel ? {} : rootAuth),
 		readOnly: isReadOnlyRepo(rel)
 	}));
 	return createMultiSync(repos, (code, message) => new GitSyncError(code, message));
@@ -148,7 +149,7 @@ async function localConfig(root: string): Promise<[string, string][]> {
 }
 
 /** Remote URLs the app can sync with (system git: https, SSH, or a local file:// repo). */
-const URL_RE = /^(https?:\/\/|ssh:\/\/|git@|file:\/\/)\S+$/i;
+export const URL_RE = /^(https?:\/\/|ssh:\/\/|git@|file:\/\/)\S+$/i;
 
 /**
  * Give a workspace folder its own repo syncing to `url` — e.g. `private/` →

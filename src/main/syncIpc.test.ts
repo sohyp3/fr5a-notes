@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
 import type { AddressInfo } from 'node:net';
 import { registerSyncHandlers } from './syncIpc';
 import { Channels } from '../shared/types';
@@ -37,7 +38,8 @@ function clone(name: string): string {
 }
 
 /** Register the handlers for `root` on a fake ipcMain and record what main would do. */
-function setup(root: string | null) {
+function setup(root: string | null, token: string | null = null) {
+	const secret = { token };
 	const handlers = new Map<string, (e: unknown, ...args: unknown[]) => unknown>();
 	const events: { channel: string; args: unknown[] }[] = [];
 	const windows = { opened: [] as ConflictFile[][], closed: 0 };
@@ -48,7 +50,11 @@ function setup(root: string | null) {
 			emit: (channel, ...args) => events.push({ channel, args }),
 			openConflicts: (files) => windows.opened.push(files),
 			closeConflicts: () => windows.closed++,
-			trash: async (id) => fs.rmSync(path.join(root!, id), { force: true })
+			trash: async (id) => fs.rmSync(path.join(root!, id), { force: true }),
+			getToken: () => secret.token,
+			setToken: (t) => {
+				secret.token = t;
+			}
 		}
 	);
 	const invoke = <T = SyncResponse>(channel: string, ...args: unknown[]) =>
@@ -58,7 +64,7 @@ function setup(root: string | null) {
 		syncResolve: (choices: ResolveChoice[]) => invoke(Channels.syncResolve, choices),
 		syncAbort: () => invoke(Channels.syncAbort)
 	};
-	return { invoke, events, windows, controller, api, handlers };
+	return { invoke, events, windows, controller, api, handlers, secret };
 }
 
 beforeAll(() => {
@@ -198,6 +204,145 @@ describe('sync IPC handlers', () => {
 		]);
 		expect(first.ok).toBe(true);
 		expect(second).toMatchObject({ ok: false, error: { code: 'busy' } });
+	});
+});
+
+const TOKEN = 'vault_test_token';
+const AUTH = `Basic ${Buffer.from(`x-access-token:${TOKEN}`).toString('base64')}`;
+
+/**
+ * Smart-HTTP remote over `tmp` (git http-backend as CGI) that refuses any
+ * request without the token's header. Records the headers it saw.
+ */
+async function authServer(
+	seen: string[]
+): Promise<{ url: (repo: string) => string; close(): void }> {
+	const server = http.createServer((req, res) => {
+		seen.push(req.headers.authorization ?? '');
+		if (req.headers.authorization !== AUTH) {
+			res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="git"' });
+			res.end();
+			return;
+		}
+		const url = new URL(req.url ?? '/', 'http://x');
+		const child = spawn('git', ['http-backend'], {
+			env: {
+				...process.env,
+				GIT_PROJECT_ROOT: tmp,
+				GIT_HTTP_EXPORT_ALL: '1',
+				REMOTE_USER: 'test',
+				REQUEST_METHOD: req.method ?? 'GET',
+				PATH_INFO: decodeURIComponent(url.pathname),
+				QUERY_STRING: url.search.slice(1),
+				CONTENT_TYPE: req.headers['content-type'] ?? '',
+				HTTP_CONTENT_ENCODING: req.headers['content-encoding'] ?? '',
+				GIT_PROTOCOL: String(req.headers['git-protocol'] ?? '')
+			}
+		});
+		req.pipe(child.stdin);
+		const out: Buffer[] = [];
+		child.stdout.on('data', (c: Buffer) => out.push(c));
+		child.on('close', () => {
+			const all = Buffer.concat(out);
+			const split = all.indexOf('\r\n\r\n');
+			let code = 200;
+			const headers: Record<string, string> = {};
+			for (const line of all.subarray(0, split).toString().split('\r\n')) {
+				const i = line.indexOf(':');
+				const k = line.slice(0, i).trim();
+				const v = line.slice(i + 1).trim();
+				if (k.toLowerCase() === 'status') code = parseInt(v, 10);
+				else if (k) headers[k] = v;
+			}
+			res.writeHead(code, headers);
+			res.end(all.subarray(split + 4));
+		});
+	});
+	await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+	const port = (server.address() as AddressInfo).port;
+	return {
+		url: (repo) => `http://127.0.0.1:${port}/${path.basename(repo)}`,
+		close: () => server.close()
+	};
+}
+
+describe('sync setup (URL + token)', () => {
+	const fileUrl = () => `file://${bare}`;
+
+	it('clones into an empty notes folder', async () => {
+		const dir = path.join(tmp, `empty${n}`);
+		fs.mkdirSync(dir);
+		const ipc = setup(dir);
+		const res = await ipc.invoke(Channels.syncSetup, fileUrl(), '');
+		expect(res).toEqual({ ok: true, result: { status: 'ok' } });
+		expect(read(dir, 'note.md')).toContain('line two');
+		expect(await ipc.invoke(Channels.syncStatus)).toEqual({ remote: fileUrl(), hasToken: false });
+	});
+
+	it('keeps the notes of a folder that has some, and pushes them', async () => {
+		const dir = path.join(tmp, `local${n}`);
+		fs.mkdirSync(dir);
+		write(dir, 'mine.md', '# Mine\n\nkept\n');
+		const ipc = setup(dir);
+		expect(await ipc.invoke(Channels.syncSetup, fileUrl(), '')).toMatchObject({ ok: true });
+		expect(read(dir, 'mine.md')).toBe('# Mine\n\nkept\n');
+		expect(read(dir, 'note.md')).toContain('line one');
+		expect(await ipc.invoke(Channels.syncPush)).toMatchObject({ ok: true });
+		git(a, 'pull', '--quiet');
+		expect(read(a, 'mine.md')).toBe('# Mine\n\nkept\n');
+	});
+
+	it('refuses a repo that already syncs with another remote', async () => {
+		const other = path.join(tmp, `other${n}.git`);
+		git(tmp, 'init', '--quiet', '--bare', other);
+		const before = head(a);
+		const res = await setup(a).invoke(Channels.syncSetup, `file://${other}`, '');
+		expect(res).toMatchObject({ ok: false, error: { code: 'git' } });
+		expect((res as { error: { message: string } }).error.message).toContain(bare);
+		expect(git(a, 'remote', 'get-url', 'origin').trim()).toBe(bare);
+		expect(head(a)).toBe(before);
+	});
+
+	it('rejects a URL git cannot sync with', async () => {
+		const res = await setup(a).invoke(Channels.syncSetup, 'not a url', 'tok');
+		expect(res).toMatchObject({ ok: false, error: { code: 'no-remote' } });
+	});
+
+	it('sends the token as a header to every remote command, never into .git/config', async () => {
+		const seen: string[] = [];
+		const server = await authServer(seen);
+		try {
+			const dir = path.join(tmp, `token${n}`);
+			fs.mkdirSync(dir);
+			const ipc = setup(dir);
+			const url = server.url(bare);
+			expect(await ipc.invoke(Channels.syncSetup, url, TOKEN)).toEqual({
+				ok: true,
+				result: { status: 'ok' }
+			});
+			expect(ipc.secret.token).toBe(TOKEN);
+			expect(read(dir, 'note.md')).toContain('line one');
+			write(dir, 'new.md', '# New\n');
+			expect(await ipc.invoke(Channels.syncPush)).toMatchObject({ ok: true });
+			git(a, 'pull', '--quiet');
+			expect(read(a, 'new.md')).toBe('# New\n');
+			expect(seen.length).toBeGreaterThan(0);
+			expect(seen.every((h) => h === AUTH)).toBe(true);
+			const config = fs.readFileSync(path.join(dir, '.git', 'config'), 'utf8');
+			expect(config).not.toContain(TOKEN);
+			expect(config).not.toContain(AUTH.slice(6));
+			expect(await ipc.invoke(Channels.syncStatus)).toEqual({ remote: url, hasToken: true });
+
+			// Forgetting the token: the remote refuses, nothing prompts.
+			await ipc.invoke(Channels.syncForgetToken);
+			expect(ipc.secret.token).toBeNull();
+			expect(await ipc.invoke(Channels.syncPull)).toMatchObject({
+				ok: false,
+				error: { code: 'auth' }
+			});
+		} finally {
+			server.close();
+		}
 	});
 });
 

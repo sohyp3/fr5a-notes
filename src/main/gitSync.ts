@@ -68,13 +68,41 @@ export function classify(stderr: string): SyncErrorCode {
 	return 'git';
 }
 
-export function createGitSync(root: string) {
-	function run(args: string[], allowFail = false): Promise<RunResult> {
+/** `Authorization` header value for a sync token (the hosted vault, GitHub). */
+export function basicAuth(token: string): string {
+	return `Basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`;
+}
+
+/**
+ * Env vars that add `http.extraHeader: Authorization: …` to one git command,
+ * appended after any `GIT_CONFIG_*` entries already in `env`. The token never
+ * goes into `.git/config`, a URL, or a log.
+ */
+export function authEnv(header: string, env: NodeJS.ProcessEnv = process.env) {
+	const n = Math.max(0, Number.parseInt(env.GIT_CONFIG_COUNT ?? '', 10) || 0);
+	return {
+		GIT_CONFIG_COUNT: String(n + 1),
+		[`GIT_CONFIG_KEY_${n}`]: 'http.extraHeader',
+		[`GIT_CONFIG_VALUE_${n}`]: `Authorization: ${header}`
+	};
+}
+
+export interface GitSyncOptions {
+	/** `Authorization` header for remote commands (fetch, push, clone, ls-remote); null = system credentials. */
+	getAuthHeader?: () => string | null | Promise<string | null>;
+}
+
+export function createGitSync(root: string, opts: GitSyncOptions = {}) {
+	/** `remote`: a command that talks to the remote, so it gets the auth header (if any). */
+	async function run(args: string[], allowFail = false, remote = false): Promise<RunResult> {
+		const header = remote ? await opts.getAuthHeader?.() : null;
+		const env = { ...process.env, ...GIT_ENV };
+		if (header) Object.assign(env, authEnv(header, env));
 		return new Promise((resolve, reject) => {
 			execFile(
 				'git',
 				args,
-				{ cwd: root, env: { ...process.env, ...GIT_ENV }, maxBuffer: 64 * 1024 * 1024 },
+				{ cwd: root, env, maxBuffer: 64 * 1024 * 1024 },
 				(err, stdout, stderr) => {
 					const e = err as (NodeJS.ErrnoException & { code?: string | number }) | null;
 					if (e && e.code === 'ENOENT') {
@@ -296,7 +324,7 @@ export function createGitSync(root: string) {
 		}
 		const { remote, branch } = await upstream();
 		await commitAll();
-		await run(['fetch', '--quiet', remote]);
+		await run(['fetch', '--quiet', remote], false, true);
 		const theirs = `refs/remotes/${remote}/${branch}`;
 		const theirsOid = await revParse(theirs);
 		if (theirsOid === null) return { status: 'ok' }; // remote branch not created yet
@@ -364,7 +392,11 @@ export function createGitSync(root: string) {
 			throw new GitSyncError('nothing-to-push', 'Nothing to push — already up to date.');
 		const local = await currentBranch();
 		const hasUpstream = (await run(['config', `branch.${local}.merge`], true)).stdout.trim() !== '';
-		await run(['push', ...(hasUpstream ? [] : ['-u']), remote, `HEAD:refs/heads/${branch}`]);
+		await run(
+			['push', ...(hasUpstream ? [] : ['-u']), remote, `HEAD:refs/heads/${branch}`],
+			false,
+			true
+		);
 		return { status: 'ok' };
 	}
 
@@ -432,7 +464,42 @@ export function createGitSync(root: string) {
 		}
 	}
 
-	return { push, pull, resolve, abort, inMerge, remoteUrl, commitTimesAfterClone };
+	/**
+	 * First-run setup (`syncSetup`): an empty folder clones `url`; a folder with
+	 * notes (or an empty remote) becomes a repo in place pointing at it, and the
+	 * first pull merges the two histories (`allowUnrelated`). A repo that already
+	 * syncs elsewhere is refused; one with no remote gets `url` as `origin`.
+	 */
+	async function connect(url: string): Promise<void> {
+		const inRepo = await run(['rev-parse', '--is-inside-work-tree'], true);
+		if (inRepo.code === 0 && inRepo.stdout.trim() === 'true') {
+			const current = await remoteUrl();
+			if (current === url) return;
+			if (current)
+				throw new GitSyncError(
+					'git',
+					`This notes folder already syncs with ${current}. Remove that remote first to connect another one.`
+				);
+			await run(['remote', 'add', 'origin', url]);
+			return;
+		}
+		// Check the URL and credentials before touching disk; learn the default branch.
+		const head = (await run(['ls-remote', '--symref', url, 'HEAD'], false, true)).stdout;
+		const branch = /^ref: refs\/heads\/(\S+)\s+HEAD$/m.exec(head)?.[1];
+		const local = (await fs.readdir(root).catch(() => [] as string[])).filter(
+			(n) => n !== '.DS_Store'
+		);
+		if (local.length === 0 && branch) {
+			await run(['clone', '--quiet', url, '.'], false, true);
+			await commitTimesAfterClone();
+			return;
+		}
+		await run(['init', '--quiet']);
+		await run(['symbolic-ref', 'HEAD', `refs/heads/${branch ?? 'main'}`]);
+		await run(['remote', 'add', 'origin', url]);
+	}
+
+	return { push, pull, resolve, abort, inMerge, remoteUrl, commitTimesAfterClone, connect };
 }
 
 export type GitSync = ReturnType<typeof createGitSync>;

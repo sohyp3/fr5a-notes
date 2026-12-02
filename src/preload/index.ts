@@ -88,6 +88,16 @@ const api = {
 	 */
 	syncAddRepo: (path: string, url: string): Promise<SyncResponse> =>
 		ipcRenderer.invoke(Channels.syncAddRepo, path, url),
+	/**
+	 * Connect the notes folder to `url` (clone into an empty folder, or turn it
+	 * into a repo in place) and pull. The token is kept with safeStorage and sent
+	 * to git as a header per command, never written to `.git/config`.
+	 */
+	syncSetup: (url: string, token: string): Promise<SyncResponse> =>
+		ipcRenderer.invoke(Channels.syncSetup, url, token),
+	syncStatus: (): Promise<{ remote: string | null; hasToken: boolean }> =>
+		ipcRenderer.invoke(Channels.syncStatus),
+	syncForgetToken: (): Promise<void> => ipcRenderer.invoke(Channels.syncForgetToken),
 	/** Notes changed since the last commit; null when the folder isn't under git. */
 	gitChanges: (): Promise<GitChange[] | null> => ipcRenderer.invoke(Channels.gitChanges),
 	gitStash: (paths: string[], message: string): Promise<GitOpResponse> =>
