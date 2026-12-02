@@ -1,5 +1,6 @@
 <script lang="ts">
 	import ExtensionViews from './lib/extensions/ExtensionViews.svelte';
+	import PrimaryViews from './lib/extensions/PrimaryViews.svelte';
 	import { fade, fly } from 'svelte/transition';
 	import { untrack } from 'svelte';
 	import { Spring } from 'svelte/motion';
@@ -373,7 +374,8 @@
 		f('pointercancel', edgeUp, true);
 	}
 	function edgeDown(e: PointerEvent): void {
-		if (!phone || overlay || edge || e.pointerType === 'mouse' || !e.isPrimary) return;
+		if (!phone || overlay || app.viewFront || edge || e.pointerType === 'mouse' || !e.isPrimary)
+			return;
 		if (e.clientX > EDGE_BACK_PX || app.swipeOpen) return;
 		const p = PREV[app.pane];
 		const cur = paneEl[app.pane];
@@ -572,15 +574,53 @@
 
 <svelte:window onkeydown={onKeydown} onmouseupcapture={onMouseUp} />
 
+<!-- Settings / Changes / the graph, over the notes UI or the extension views. -->
+{#snippet viewOverlay()}
+	{#if overlay}
+		<div
+			class="view-overlay"
+			in:fly={phone
+				? { x: '100%', opacity: 1, duration: ms.pane, easing: easeDrawer }
+				: { y: 8, duration: ms.pop, easing: easeOut }}
+			out:fly={phone
+				? { x: '100%', opacity: 1, duration: ms.exit, easing: easeOut }
+				: { y: 0, opacity: 0, duration: ms.out }}
+		>
+			{#if app.view === 'settings'}
+				<Settings />
+			{:else if app.view === 'changes'}
+				<Changes />
+			{:else if graphModule}
+				{#await graphModule then m}
+					<m.default />
+				{/await}
+			{/if}
+		</div>
+	{/if}
+{/snippet}
+
 <div class={['app', { zen: app.zen, resizing: app.resizing }]}>
 	<TitleBar sidebarVisible={sidebarShown} onSidebarToggle={toggleNavigation} />
 	<!-- The body renders only once init() has restored the workspace, settings
 	     and last-open note, then fades in — no flash from empty to full. -->
-	{#if app.booted}
+	{#if app.booted && !app.labs}
+		<!-- Labs off (an extension shell): only its views; the notes panes aren't
+		     mounted. Switching Labs is a rare settings change, not a rotation. -->
+		<div
+			class={[`body views-only layout-${app.layout}`, { overlay }]}
+			data-layout={app.layout}
+			data-pane={phone && overlay ? app.view : undefined}
+			in:fade={{ duration: ms.pane, easing: easeOut }}
+		>
+			<PrimaryViews />
+			{@render viewOverlay()}
+		</div>
+	{:else if app.booted}
 		<div
 			class={[
 				`body layout-${app.layout}`,
 				{
+					'views-front': app.viewFront,
 					'drawer-open': app.drawerOpen,
 					'harness-open': tablet ? sheetShown : app.harnessOpen,
 					'sheet-expanded': app.sheetExpanded,
@@ -654,27 +694,7 @@
 				>
 					<ExtensionViews><Editor /></ExtensionViews>
 				</div>
-				{#if overlay}
-					<div
-						class="view-overlay"
-						in:fly={phone
-							? { x: '100%', opacity: 1, duration: ms.pane, easing: easeDrawer }
-							: { y: 8, duration: ms.pop, easing: easeOut }}
-						out:fly={phone
-							? { x: '100%', opacity: 1, duration: ms.exit, easing: easeOut }
-							: { y: 0, opacity: 0, duration: ms.out }}
-					>
-						{#if app.view === 'settings'}
-							<Settings />
-						{:else if app.view === 'changes'}
-							<Changes />
-						{:else if graphModule}
-							{#await graphModule then m}
-								<m.default />
-							{/await}
-						{/if}
-					</div>
-				{/if}
+				{@render viewOverlay()}
 			</main>
 			{#if sheetShown}
 				<button
@@ -733,6 +753,11 @@
 				{/if}
 			</div>
 			<div class="pane-dim" bind:this={dimEl} aria-hidden="true"></div>
+			{#if app.viewsLoaded && app.primaryViews.length}
+				<!-- Extension views cover the panes, which stay mounted (and keep the
+				     editor's text and undo) beneath. -->
+				<PrimaryViews />
+			{/if}
 		</div>
 	{:else}
 		<div class="body"></div>
@@ -786,6 +811,15 @@
 		   scrollIntoView. Chromium 90+, so fine for the oldest Android WebView. */
 		overflow: hidden;
 		overflow: clip;
+	}
+	/* An extension view is in front: the panes beneath stay mounted but can't
+	   be seen, focused or swiped to (the overlay above it still shows). */
+	.views-front > .sidebar-wrap,
+	.views-front > .harness-wrap,
+	.views-front > .scrim,
+	.views-front > :global(.resizer),
+	.views-front .content > :not(.view-overlay) {
+		visibility: hidden !important;
 	}
 	.sidebar-wrap {
 		flex: 0 0 auto;

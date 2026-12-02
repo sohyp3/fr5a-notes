@@ -3,7 +3,10 @@ import type { Component } from 'svelte';
 import {
 	ExtensionRegistry,
 	extensions,
+	loadExtState,
 	runExtensionHarness,
+	saveExtState,
+	type ExtStateStore,
 	type DocumentContext
 } from './registry';
 import type { LoopOptions } from '../harness/loop';
@@ -57,6 +60,49 @@ describe('trusted extension registry', () => {
 		expect(registry.all()).toHaveLength(1);
 		unregister();
 		expect(registry.settingsSections()).toEqual([]);
+	});
+	it('lists primary views and the shell; rejects duplicates, a second shell and "notes"', () => {
+		const registry = new ExtensionRegistry();
+		const view = (id: string) => ({
+			id,
+			label: 'Agent',
+			icon: 'ai' as const,
+			component: component as unknown as Component
+		});
+		const shell = { labs: () => false, startView: () => 'agent' };
+		expect(registry.shell()).toBeUndefined();
+		const unregister = registry.register({ id: 'example', views: [view('agent')], shell });
+		expect(registry.views().map((v) => v.id)).toEqual(['agent']);
+		expect(registry.shell()).toBe(shell);
+		expect(() => registry.register({ id: 'second', views: [view('agent')] })).toThrow(
+			'Duplicate views'
+		);
+		expect(() => registry.register({ id: 'third', shell })).toThrow('second extension');
+		expect(() => registry.register({ id: 'fourth', views: [view('notes')] })).toThrow('notes');
+		expect(registry.all()).toHaveLength(1);
+		unregister();
+		expect(registry.views()).toEqual([]);
+		expect(registry.shell()).toBeUndefined();
+	});
+	it("keeps each extension's state in its own entry of the ext key", async () => {
+		const state: Record<string, unknown> = {};
+		const store = {
+			getState: async (key: string) => state[key] ?? null,
+			setState: async (key: string, value: unknown) => {
+				state[key] = value;
+			}
+		} as ExtStateStore;
+		expect(await loadExtState('a', store)).toBeNull();
+		await Promise.all([
+			saveExtState('a', { plan: 'pro' }, store),
+			saveExtState('b', [1, 2], store)
+		]);
+		expect(state.ext).toEqual({ a: { plan: 'pro' }, b: [1, 2] });
+		await saveExtState('a', { plan: 'free' }, store);
+		expect(await loadExtState<{ plan: string }>('a', store)).toEqual({ plan: 'free' });
+		expect(await loadExtState('b', store)).toEqual([1, 2]);
+		await saveExtState('b', null, store);
+		expect(state.ext).toEqual({ a: { plan: 'free' } });
 	});
 	it('matches custom file types and Markdown flags without executing metadata', () => {
 		const registry = new ExtensionRegistry();

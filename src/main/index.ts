@@ -51,6 +51,8 @@ interface StoreSchema {
 	aiPrices?: unknown;
 	/** Each AI provider's `/models` list, fetched once (a disposable cache). */
 	aiModels?: unknown;
+	/** Extension state, one entry per extension id (renderer-owned shape). */
+	ext?: unknown;
 	/** safeStorage-encrypted secrets (API keys), base64. */
 	secrets?: Record<string, string>;
 }
@@ -67,7 +69,8 @@ const RENDERER_KEYS = new Set<StateKey>([
 	'theme',
 	'ai',
 	'aiPrices',
-	'aiModels'
+	'aiModels',
+	'ext'
 ]);
 
 // Workspace images in notes load as `fr5a://workspace/<path>` (see `assetPath`).

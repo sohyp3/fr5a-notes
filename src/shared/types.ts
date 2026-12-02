@@ -65,7 +65,9 @@ export type StateKey =
 	| 'theme'
 	| 'ai'
 	| 'aiPrices'
-	| 'aiModels';
+	| 'aiModels'
+	/** Extension state: one entry per extension id (`loadExtState` / `saveExtState`). */
+	| 'ext';
 
 /** One file left conflicted by a pull; `null` means that side deleted the file. */
 export interface ConflictFile {

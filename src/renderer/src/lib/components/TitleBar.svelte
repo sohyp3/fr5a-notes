@@ -21,6 +21,13 @@
 	);
 	const changeCount = $derived(app.changes?.length ?? 0);
 
+	// Primary views from extensions, plus the notes UI while Labs is on.
+	const switchItems = $derived([
+		...(app.labs ? [{ id: 'notes', label: 'Notes', icon: 'note' as const }] : []),
+		...app.primaryViews
+	]);
+	const currentView = $derived(app.activeView?.id ?? 'notes');
+
 	let moreBtn = $state<HTMLButtonElement | null>(null);
 	let moreAt = $state<{ x: number; y: number } | null>(null);
 
@@ -34,6 +41,7 @@
 	const screenTitle = $derived.by(() => {
 		if (app.view === 'settings') return 'Settings';
 		if (app.view === 'changes') return 'Changes';
+		if (app.view === 'editor' && app.viewFront) return app.activeView?.label ?? '';
 		if (app.view === 'graph') {
 			if (app.activeMindMap === 'all') return 'Graph';
 			return app.activeMindMap || 'Mind maps';
@@ -99,8 +107,28 @@
 </script>
 
 <header class={['titlebar', { mac: isMac, touch: app.touch, phone }]}>
+	{#snippet viewSwitch()}
+		{#if switchItems.length > 1}
+			<div class="view-switch" role="group" aria-label="Views">
+				{#each switchItems as item (item.id)}
+					<button
+						class={['icon-btn', { on: currentView === item.id }]}
+						title={item.label}
+						aria-label={item.label}
+						aria-pressed={currentView === item.id}
+						onclick={() => app.setPrimaryView(item.id)}
+					>
+						<Icon name={item.icon} size={phone ? 19 : 16} />
+					</button>
+				{/each}
+			</div>
+		{/if}
+	{/snippet}
+
 	<div class="left no-drag">
-		{#if app.layout === 'tablet'}
+		{#if app.viewFront && !phone}
+			<!-- An extension view is in front: the notes pane toggles don't apply. -->
+		{:else if app.layout === 'tablet'}
 			<button
 				class={['icon-btn', { on: app.drawerOpen }]}
 				title="Folders"
@@ -132,7 +160,7 @@
 				<Icon name="sidebar" size={17} />
 			</button>
 		{/if}
-		{#if !phone}
+		{#if !phone && !app.viewFront}
 			<!-- The note list can be hidden on any wide layout, landscape tablets included. -->
 			<button
 				class={['icon-btn', { on: app.listOpen && !app.zen }]}
@@ -144,6 +172,7 @@
 				<Icon name="noteList" size={17} />
 			</button>
 		{/if}
+		{#if !phone}{@render viewSwitch()}{/if}
 	</div>
 
 	<div class="center">
@@ -181,6 +210,7 @@
 
 	<div class="right no-drag">
 		{#if phone}
+			{@render viewSwitch()}
 			<button
 				bind:this={moreBtn}
 				class={['icon-btn', { on: !!moreAt, busy: app.syncing !== null }]}
@@ -239,7 +269,7 @@
 					<Icon name={app.vault.unlocked ? 'unlock' : 'lock'} size={16} />
 				</button>
 			{/if}
-			{#if app.layout === 'tablet' && (app.activeId || app.draft)}
+			{#if app.layout === 'tablet' && (app.activeId || app.draft) && !app.viewFront}
 				<!-- Desktop uses Mod+\; touch has no shortcut, so offer a button. -->
 				<button
 					class={['icon-btn', { on: app.zen }]}
@@ -249,6 +279,17 @@
 					onclick={() => app.toggleZen()}
 				>
 					<Icon name={app.zen ? 'zenOff' : 'zenOn'} size={16} />
+				</button>
+			{/if}
+			{#if !app.labs}
+				<!-- No sidebar to reach Settings from while Labs is off. -->
+				<button
+					class={['icon-btn', { on: app.view === 'settings' }]}
+					title="Settings"
+					aria-label="Settings"
+					onclick={() => app.toggleSettings()}
+				>
+					<Icon name="settings" size={16} />
 				</button>
 			{/if}
 			<button
@@ -326,6 +367,16 @@
 	}
 	.no-drag {
 		-webkit-app-region: no-drag;
+	}
+	.view-switch {
+		display: flex;
+		align-items: center;
+		gap: 2px;
+	}
+	/* Phones: a row of finger-sized icon buttons. */
+	.titlebar.phone .view-switch .icon-btn {
+		width: var(--tap);
+		height: var(--tap);
 	}
 	.left,
 	.right {

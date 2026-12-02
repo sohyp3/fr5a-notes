@@ -78,6 +78,25 @@ settings: [
 ];
 ```
 
+## Primary views and the shell (Labs)
+
+`views` contributes primary views: `{ id, label, icon, component }`, full-screen areas beside the notes UI (an Agent screen, say). The component takes no props and reads the store through `getAppState()`. With at least one view, the title bar shows a switcher (icon buttons, `--tap` sized on phones) with each view and Notes; it hides when there's only one option. `app.setPrimaryView(id)` switches (`'notes'` = the notes UI); `app.primaryView` is the current one, `app.activeView` the view on screen. A view mounts the first time it shows and then stays mounted, hidden, so it keeps its state; the notes panes likewise stay mounted under a view, so the editor keeps its text and undo. Settings and Changes open over whatever shows. Opening or creating a note switches back to Notes. Back (the phone's top-bar Back, Android's back button) goes to the previous primary view, then lets the host exit. View ids must be unique and may not be `notes`.
+
+`shell` (one extension at most; a second one throws in `register()`) decides how the app starts:
+
+```ts
+shell: {
+	labs: () => account.labs, // read reactively: back it with $state
+	startView: () => 'agent'
+}
+```
+
+`labs()` false means the notes UI (sidebar, list, editor, AI pane) isn't mounted at all: only the views show, and the title bar offers Settings directly. `startView()` names the view open at start (`'notes'` = the normal app). With no shell the app is exactly the notes app.
+
+## Extension state
+
+`loadExtState<T>(id)` / `saveExtState(id, value)` (from `registry.ts`) keep a small JSON value per extension id under the host state key `ext` (`platform.getState` / `setState`: electron-store on desktop, Preferences on mobile, per device, never synced). Saves are serialized and merge, so extensions never overwrite each other's entries; saving `null` removes the entry. Keep an extension's settings here rather than in the open `Settings` type. Secrets go to `platform.setSecret`, never here.
+
 ## Storage and publication invariants
 
 Extensions own their domain schema and migrations. Namespaced metadata avoids collisions with existing Markdown flags. Account credentials and unpublished private data must not leak into synced notes. Future immutable publication should use separate immutable snapshots with stable IDs and content hashes, plus append-only revisions linking to previous snapshots; a UI read-only flag alone cannot enforce immutability. Enforcement belongs at every writer and the authoritative storage service. This foundation does not claim immutable storage or implement publishing, trading, account integration or investment features.

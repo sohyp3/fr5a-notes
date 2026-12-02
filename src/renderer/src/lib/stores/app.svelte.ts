@@ -41,6 +41,8 @@ import { resolveNoteHref } from '../linkedNotes';
 import type { Editor } from '@tiptap/core';
 import type { Vault } from '../vault/vault.svelte';
 import type { SettingsSection } from '../settingsSections';
+import { createSubscriber } from 'svelte/reactivity';
+import { extensions, type ExtensionView } from '../extensions/registry';
 
 /**
  * Auto-save after this long without typing. Mobile: 5 s, since each save
@@ -333,6 +335,52 @@ class AppState {
 	/** Bumped to force the editor to recreate (e.g. after an external rewrite). */
 	editorReloadToken = $state(0);
 
+	/**
+	 * Primary view: 'notes' (the notes UI, "Labs") or an extension view's id
+	 * (`extensions.views()`). Overlays (`view`) open over whichever shows.
+	 */
+	primaryView = $state<string>('notes');
+	/** Views opened before, for Back (newest last). */
+	private viewTrail = $state.raw<string[]>([]);
+	/** Becomes true once a primary view shows; the views then stay mounted. */
+	viewsLoaded = $state(false);
+	// Re-reads the registry's views / shell when extensions register or go.
+	private extTrack = createSubscriber((update) => extensions.subscribe(update));
+
+	/** False when the shell turns the notes UI off: only the extension views show. */
+	get labs(): boolean {
+		this.extTrack();
+		return extensions.shell()?.labs() ?? true;
+	}
+
+	get primaryViews(): ExtensionView[] {
+		this.extTrack();
+		return extensions.views();
+	}
+
+	/** The extension view on screen, if any (with Labs off, the first one by default). */
+	get activeView(): ExtensionView | undefined {
+		const views = this.primaryViews;
+		return views.find((v) => v.id === this.primaryView) ?? (this.labs ? undefined : views[0]);
+	}
+
+	/** An extension view (or, with Labs off, the empty shell) covers the notes UI. */
+	get viewFront(): boolean {
+		return !this.labs || !!this.activeView;
+	}
+
+	/** Show a primary view ('notes' = the notes UI, only while Labs is on). */
+	setPrimaryView(id: string, remember = true): void {
+		if (id === 'notes' ? !this.labs : !this.primaryViews.some((v) => v.id === id)) return;
+		if (id === this.primaryView) return;
+		if (remember) this.viewTrail = [...this.viewTrail, this.primaryView].slice(-20);
+		this.primaryView = id;
+		if (id !== 'notes') {
+			this.viewsLoaded = true;
+			this.drawerOpen = false;
+		}
+	}
+
 	/** Which top-level view is showing in the main window. */
 	view = $state<View>('editor');
 	/** null opens the chooser; 'all' is the automatic graph; else a map's name (`.fr5a/maps/<name>.canvas`). */
@@ -555,6 +603,11 @@ class AppState {
 			document.documentElement.setAttribute('data-hover', 'none');
 		// The stacked layout opens on the folders pane, whatever note was restored.
 		this.pane = 'nav';
+		// An extension shell may start on one of its views (after the note restore,
+		// which would otherwise switch back to the notes).
+		const start = extensions.shell()?.startView() ?? 'notes';
+		if (start !== 'notes') this.setPrimaryView(start, false);
+		else if (!this.labs) this.viewsLoaded = true;
 		this.booted = true;
 		void this.refreshChanges();
 	}
@@ -709,6 +762,7 @@ class AppState {
 	/** Open a note: in its tab when it has one, else in a new tab after the current one. */
 	async openNote(id: string, reload = false): Promise<void> {
 		this.swipeOpen = null;
+		this.setPrimaryView('notes');
 		if (id === this.activeId && !reload) {
 			this.view = 'editor';
 			this.pane = 'editor';
@@ -741,6 +795,7 @@ class AppState {
 	}
 
 	async createNote(): Promise<void> {
+		this.setPrimaryView('notes');
 		const slot = this.tabIndex;
 		await this.flush(); // persist the outgoing note (or materialise a draft)
 		// New notes land in the folder currently in view ('' = workspace root).
@@ -1155,7 +1210,9 @@ class AppState {
 
 	/** Does the top bar show a back button (phone layout only)? */
 	get canGoBack(): boolean {
-		return this.layout === 'phone' && (this.view !== 'editor' || this.pane !== 'nav');
+		if (this.layout !== 'phone') return false;
+		if (this.view !== 'editor') return true;
+		return this.viewFront ? this.viewTrail.length > 0 : this.pane !== 'nav';
 	}
 
 	/**
@@ -1203,6 +1260,19 @@ class AppState {
 		if (this.view !== 'editor') {
 			this.view = 'editor';
 			return true;
+		}
+		// A primary view: back to the one before it, else the host may exit.
+		// Never onto the notes panes while Labs is off.
+		if (this.viewFront) {
+			while (this.viewTrail.length) {
+				const prev = this.viewTrail[this.viewTrail.length - 1];
+				this.viewTrail = this.viewTrail.slice(0, -1);
+				if (prev === this.primaryView) continue;
+				const before = this.primaryView;
+				this.setPrimaryView(prev, false);
+				if (this.primaryView !== before) return true;
+			}
+			return false;
 		}
 		if (this.drawerOpen) {
 			this.drawerOpen = false;

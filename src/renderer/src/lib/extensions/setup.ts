@@ -11,4 +11,9 @@ const pro = import.meta.glob<{ default: AppExtension }>('../../../../../pro/*/in
 
 export function setupExtensions(): void {
 	for (const mod of Object.values(pro)) extensions.register(mod.default);
+	// e2e (Vite dev server only; dropped from builds): specs register test extensions.
+	if (import.meta.env.DEV) {
+		const test = (window as { __fr5aTestExtensions?: AppExtension[] }).__fr5aTestExtensions;
+		for (const extension of test ?? []) extensions.register(extension);
+	}
 }

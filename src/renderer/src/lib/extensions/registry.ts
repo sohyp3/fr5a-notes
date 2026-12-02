@@ -4,6 +4,7 @@ import type { Tool } from '../harness/tools';
 import type { LoopOptions } from '../harness/loop';
 import { parseFrontmatter, type FrontValue } from '../harness/frontmatter';
 import type { IconName } from '../icons';
+import type { PlatformApi } from '../platform/types';
 import { BUILTIN_SETTINGS_IDS } from '../settingsSections';
 
 export interface DocumentContext {
@@ -41,6 +42,20 @@ export interface ExtensionSettingsSection {
 	desc: string;
 	component: Component;
 }
+/** A primary view: a full-screen area beside the notes UI (e.g. an Agent screen). */
+export interface ExtensionView {
+	id: string;
+	label: string;
+	icon: IconName;
+	component: Component;
+}
+/** How the app shell starts. At most one extension may provide it. */
+export interface ExtensionShell {
+	/** False: the notes UI (Labs) isn't mounted; only views show. Read reactively. */
+	labs(): boolean;
+	/** View to open at start ('notes' = the normal app). */
+	startView(): string;
+}
 export interface AppExtension {
 	id: string;
 	documentTypes?: readonly DocumentType[];
@@ -49,6 +64,10 @@ export interface AppExtension {
 	modes?: readonly Skill[];
 	harnesses?: readonly HarnessAdapter[];
 	settings?: readonly ExtensionSettingsSection[];
+	/** Primary views, listed in the title bar's switcher. Ids may not be `notes`. */
+	views?: readonly ExtensionView[];
+	/** Labs switch + start view; only one extension may provide it. */
+	shell?: ExtensionShell;
 	/** Only guarded host tools are supplied. Names must not shadow built-ins. */
 	tools?(hostTools: readonly Tool[]): readonly Tool[];
 	/** Register resources here and release them when unregistered. */
@@ -77,7 +96,18 @@ export class ExtensionRegistry {
 		for (const section of extension.settings ?? [])
 			if ((BUILTIN_SETTINGS_IDS as readonly string[]).includes(section.id))
 				throw new Error(`Settings section shadows a built-in one: ${section.id}`);
-		for (const key of ['documentTypes', 'tabs', 'modes', 'harnesses', 'settings'] as const) {
+		for (const view of extension.views ?? [])
+			if (view.id === 'notes') throw new Error('A view may not use the id "notes"');
+		if (extension.shell && this.shell())
+			throw new Error(`A second extension provides the shell: ${extension.id}`);
+		for (const key of [
+			'documentTypes',
+			'tabs',
+			'modes',
+			'harnesses',
+			'settings',
+			'views'
+		] as const) {
 			const ids = new Set(
 				this.all().flatMap((x) =>
 					(x[key] ?? []).map((item) => ('id' in item ? item.id : item.name))
@@ -121,6 +151,12 @@ export class ExtensionRegistry {
 	settingsSections(): ExtensionSettingsSection[] {
 		return this.all().flatMap((e) => e.settings ?? []);
 	}
+	views(): ExtensionView[] {
+		return this.all().flatMap((e) => e.views ?? []);
+	}
+	shell(): ExtensionShell | undefined {
+		return this.all().find((e) => e.shell)?.shell;
+	}
 	modes(): Skill[] {
 		return this.all().flatMap((e) => e.modes ?? []);
 	}
@@ -145,6 +181,34 @@ export class ExtensionRegistry {
 }
 
 export const extensions = new ExtensionRegistry();
+
+/** Where extension state lives: the host's `getState` / `setState` (state key `ext`). */
+export type ExtStateStore = Pick<PlatformApi, 'getState' | 'setState'>;
+async function hostStore(): Promise<ExtStateStore> {
+	return (await import('../platform')).platform;
+}
+// Saves run one at a time, so two extensions saving at once never drop each other's entry.
+let extQueue: Promise<unknown> = Promise.resolve();
+
+/** An extension's saved state (one entry per extension id under the `ext` key), or null. */
+export async function loadExtState<T>(id: string, store?: ExtStateStore): Promise<T | null> {
+	await extQueue;
+	const all = await (store ?? (await hostStore())).getState<Record<string, unknown>>('ext');
+	return (all?.[id] as T | undefined) ?? null;
+}
+
+/** Save an extension's state, keeping the other extensions' entries. */
+export function saveExtState(id: string, value: unknown, store?: ExtStateStore): Promise<void> {
+	const run = extQueue.then(async () => {
+		const s = store ?? (await hostStore());
+		const all = { ...((await s.getState<Record<string, unknown>>('ext')) ?? {}) };
+		if (value === undefined || value === null) delete all[id];
+		else all[id] = value;
+		await s.setState('ext', all);
+	});
+	extQueue = run.catch(() => {});
+	return run;
+}
 
 /** A full server harness can replace orchestration using the same UI event contract. */
 export async function runExtensionHarness(options: LoopOptions): Promise<'done' | 'max-steps'> {
