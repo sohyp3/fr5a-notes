@@ -1,4 +1,5 @@
 import { extensions, type AppExtension } from './registry';
+import { marpExtension } from '../office/marp';
 
 /**
  * Register trusted, bundled AppExtension objects here before App mounts.
@@ -10,6 +11,8 @@ const pro = import.meta.glob<{ default: AppExtension }>('../../../../../pro/*/in
 });
 
 export function setupExtensions(): void {
+	// Bundled Labs office formats (each loads its heavy library only when opened).
+	extensions.register(marpExtension);
 	for (const mod of Object.values(pro)) extensions.register(mod.default);
 	// e2e (Vite dev server only; dropped from builds): specs register test extensions.
 	if (import.meta.env.DEV) {

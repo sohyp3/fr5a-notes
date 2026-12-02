@@ -59,6 +59,7 @@ import Pencil from '@lucide/svelte/icons/pencil';
 import Pilcrow from '@lucide/svelte/icons/pilcrow';
 import Pin from '@lucide/svelte/icons/pin';
 import Plus from '@lucide/svelte/icons/plus';
+import Presentation from '@lucide/svelte/icons/presentation';
 import MessagesSquare from '@lucide/svelte/icons/messages-square';
 import ReceiptText from '@lucide/svelte/icons/receipt-text';
 import RefreshCw from '@lucide/svelte/icons/refresh-cw';
@@ -176,7 +177,9 @@ export const ICONS = {
 	down: ArrowDown,
 	// privacy / encryption
 	shield: Shield,
-	key: KeyRound
+	key: KeyRound,
+	// slides
+	present: Presentation
 } as const satisfies Record<string, Component>;
 
 export type IconName = keyof typeof ICONS;

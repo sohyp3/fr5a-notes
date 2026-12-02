@@ -52,6 +52,7 @@
 		"@fontsource/jetbrains-mono": "^5.3.0",
 		"@fontsource/noto-naskh-arabic": "^5.3.0",
 		"@lucide/svelte": "^1.52.0",
+		"@marp-team/marp-core": "5.0.2",
 		"@tiptap/core": "^3.28.0",
 		"@tiptap/extension-document": "^3.28.0",
 		"@tiptap/extension-paragraph": "^3.28.0",

@@ -94,6 +94,10 @@ Insert menu: the editor header's `+` (mouse, edit mode) and the touch toolbar's 
 
 Tag autocomplete (`TagSuggest.ts`): a `@tiptap/suggestion` plugin on `#` showing a floating dropdown (plain DOM, `.tag-suggest` in app.css) of tags from the index; Tab/Enter completes. It has `priority: 1000` so its Tab handling beats `ListBehavior`'s Tab-indent while open.
 
+## Office formats (Labs, `lib/office/`)
+
+Bundled Labs extensions, registered in `extensions/setup.ts` before the pro modules, each loading its heavy library only when its tab opens. Marp (`office/marp.ts`, `MarpSlides.svelte`): a note with `marp: true` frontmatter (the flat parser gives the string `'true'`) gets a Slides tab; `@marp-team/marp-core` (pinned exact, its own lazy chunk) renders with `html: false, script: false` into a shadow root (`{@attach stage}`, so Marp's CSS can't leak), one `svg[data-marpit-svg]` shown at a time, re-rendered 300 ms after an edit. Prev/next, ←/→ while the deck has focus, Present = the Fullscreen API on the deck (a tap on the right / left half steps). No .pptx export here (the paid server does that).
+
 ## AI harness (`lib/harness/`, `components/harness/`)
 
 On-device agent loop over OpenAI-compatible providers; only the HTTP request leaves the device. The renderer CSP blocks `fetch`, so network goes through `platform.httpFetch`/`httpStream` (desktop: `main/http.ts` via `net.fetch`, streamed over `http:chunk`; Android: buffered `CapacitorHttp`, the SSE body is parsed whole). Pure, Node-tested modules: `openai.ts` (client + delta accumulator), `sse.ts`, `loop.ts` (model → tools → model, `maxSteps`), `tools.ts` (read/list/search notes, `ask_user`, `write_note`, `web_search`, `fetch_url`), `context.ts` (system prompt, token budget), `privacy.ts`, `session.ts`, `skills.ts`, `web.ts`, `diff.ts`, `edits.ts`. Runtime: `harness.svelte.ts` (tabs, streaming batched per rAF, question/approval promises) and `apply.ts` (writes to the open note go through `app.editor.commands.setContent` so undo + auto-save apply). `write_note` never writes without the diff card's Apply.

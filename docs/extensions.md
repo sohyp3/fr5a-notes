@@ -1,6 +1,6 @@
 # Extending fr5a
 
-The extension API is for **trusted, bundled TypeScript/Svelte code**, registered before the app mounts in `src/renderer/src/lib/extensions/setup.ts`. It is not a marketplace, executable Markdown loader, sandbox or installation UI. No extensions are shipped by default.
+The extension API is for **trusted, bundled TypeScript/Svelte code**, registered before the app mounts in `src/renderer/src/lib/extensions/setup.ts`. It is not a marketplace, executable Markdown loader, sandbox or installation UI. The only ones shipped are the Labs office formats (`lib/office/`, e.g. Marp slides).
 
 `AppExtension` and `ExtensionRegistry` live in `extensions/registry.ts`. Import your extension and call `extensions.register(extension)` in `setupExtensions()`. Keep the returned function to unregister it; it removes contributions and calls the activation cleanup once. Activation must clean up its own work if it throws. Contribution IDs must be unique within their category across all registered extensions; tool names cannot shadow built-in tools. Treat registered contribution objects as immutable.
 

@@ -199,6 +199,10 @@ editing a note MUST keep them as they are (including the comment lines and their
   line sets its width as a share of the text column. Pasted images live in `.fr5a/assets/`.
 - **Dividers**: `---`, `***`, `___` (spaces between allowed) on their own line.
 - **Tables**: GFM pipe tables.
+- **Marp slides**: a note whose leading `---` frontmatter has `marp: true` is a
+  [Marp](https://marp.app) deck; `---` lines in the body split it into slides. It is still a plain
+  note (title, tags and links as usual) and stays editable as Markdown; the app only adds a Slides
+  view. Readers treat it like any other note.
 
 Fixtures: `Tasks.md`, `Highlights.md`, `Image.md` + `.fr5a/assets/dot.png`, `Table.md`.
 
