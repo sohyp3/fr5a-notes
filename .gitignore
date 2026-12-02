@@ -32,7 +32,10 @@ vite.config.ts.timestamp-*
 
 .agents/
 .claude/
-.github/
+.github/*
+!.github/workflows/
+.github/workflows/*
+!.github/workflows/cla.yml
 founder/
 skills-lock.json
 

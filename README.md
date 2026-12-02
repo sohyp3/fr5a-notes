@@ -123,3 +123,7 @@ On first launch fr5a asks for a folder. Point it at any directory of Markdown
 files (a `sample-notes/` folder is included to try it out). Add `#tags` — including
 nested ones like `#work/project1` — anywhere in a note to see them appear in the
 sidebar tree.
+
+## License
+
+fr5a is free software under the GNU AGPL v3.0 only (see LICENSE). Contributions need the CLA (see CONTRIBUTING.md). Copyright (C) 2026 sohyp3.

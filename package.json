@@ -4,6 +4,7 @@
 	"version": "0.2.2",
 	"type": "module",
 	"description": "fr5a — Best md based note taking app, with great ai harness built in",
+	"license": "AGPL-3.0-only",
 	"author": {
 		"name": "sohyp3",
 		"email": "thetit4nsh3@gmail.com"
