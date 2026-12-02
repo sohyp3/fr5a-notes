@@ -972,7 +972,11 @@
 					type="checkbox"
 					checked={!!state}
 					disabled={state?.via === 'parent'}
-					onchange={() => ai.setFolderHidden(r.path, state?.via !== 'self')}
+					onchange={(e) => {
+						// The store's refresh re-checks it once the notes are encrypted.
+						e.currentTarget.checked = !!state;
+						void (state ? app.unhideFolderFromAi(r.path) : app.hideFolderFromAi(r.path));
+					}}
 				/>
 				<Icon name={r.path ? 'folder' : 'note'} size={14} />
 				<span class="pname">{r.name}</span>
@@ -994,14 +998,14 @@
 					<span class="sname">{n.title}</span>
 					<span class="desc">{n.id}</span>
 				</span>
-				<button class="btn" onclick={() => app.setHiddenFromAi(n.id, false)}
-					>Let cloud AI read</button
+				<button class="btn" onclick={() => app.unhideFromAi(n.id)}
+					>{n.encrypted ? 'Let AI read (stays encrypted)' : 'Let AI read'}</button
 				>
 			</div>
 		{:else}
 			<p class="desc">
-				None. Hide one note from its menu (⋯ or long-press → Hide from cloud AI); it adds
-				<code>&lt;!-- ai: local --&gt;</code> to the file.
+				None. Hide one note from its menu (⋯ or long-press → Hide from AI); it adds
+				<code>&lt;!-- ai: local --&gt;</code> to the file and encrypts it.
 			</p>
 		{/each}
 	</div>

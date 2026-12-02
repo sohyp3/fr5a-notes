@@ -1420,23 +1420,6 @@ class AppState {
 		return this.settings.ai ? folderPrivacy(path, getAiSettings().config.localOnlyFolders) : null;
 	}
 
-	/** Add / drop the note's `<!-- ai: local -->` marker (mirrors `setLocked`). */
-	async setHiddenFromAi(id: string, hidden: boolean): Promise<void> {
-		if (!(await this.rewriteMeta(id, (text) => setAiLocal(text, hidden)))) return;
-		await this.refresh();
-		this.notify('ok', hidden ? 'Hidden from cloud AI' : 'Cloud AI may read this note');
-	}
-
-	toggleFolderHidden(path: string): void {
-		const ai = getAiSettings();
-		const self = ai.config.localOnlyFolders.includes(path);
-		ai.setFolderHidden(path, !self);
-		this.notify(
-			'ok',
-			self ? `Cloud AI may read “${baseOf(path)}”` : `“${baseOf(path)}” hidden from cloud AI`
-		);
-	}
-
 	/** Why hiding from AI is refused right now (it encrypts, which needs a key), or null. */
 	aiHideBlocked(): string | null {
 		return hideBlockedReason({
@@ -1450,10 +1433,10 @@ class AppState {
 	 * it (public key only, so it works locked). The marker stays in the clear
 	 * header, so every indexer still sees it. False when refused or it failed.
 	 */
-	async hideFromAi(id: string): Promise<boolean> {
+	async hideFromAi(id: string, quiet = false): Promise<boolean> {
 		const blocked = this.aiHideBlocked();
 		if (blocked) {
-			this.notify('error', blocked);
+			void this.askEncryptionSetup(blocked);
 			return false;
 		}
 		const v = this.vault!;
@@ -1470,7 +1453,7 @@ class AppState {
 			return false;
 		}
 		await this.refresh();
-		this.notify('ok', 'Hidden from AI and encrypted');
+		if (!quiet) this.notify('ok', 'Hidden from AI and encrypted');
 		return true;
 	}
 
@@ -1486,16 +1469,18 @@ class AppState {
 	 * the folder then counts as encrypted, so new and moved-in notes are too.
 	 */
 	async hideFolderFromAi(path: string): Promise<boolean> {
+		this.folderMenu = null;
 		const blocked = this.aiHideBlocked();
 		if (blocked) {
-			this.notify('error', blocked);
+			void this.askEncryptionSetup(blocked);
 			return false;
 		}
 		const v = this.vault!;
 		const ai = getAiSettings();
 		if (!ai.config.localOnlyFolders.includes(path)) ai.setFolderHidden(path, true);
 		await this.flush();
-		const notes = this.notesUnder(path);
+		// The root ('', "Everything" in Settings → AI) holds every note.
+		const notes = path ? this.notesUnder(path) : this.notes;
 		let failed = 0;
 		for (const n of notes) {
 			try {
@@ -1516,6 +1501,39 @@ class AppState {
 		return !failed;
 	}
 
+	/** Hiding from AI encrypts: without a key, offer to set one up (Settings → Encryption). */
+	private async askEncryptionSetup(reason: string): Promise<void> {
+		const ok = await this.confirm({
+			title: 'Encryption needed',
+			body: `Hiding from AI encrypts the note. ${reason}`,
+			confirm: 'Set up encryption'
+		});
+		if (ok) this.openSettings('encryption');
+	}
+
+	/**
+	 * Notes hidden from AI (their marker or a listed folder) that are still
+	 * plain text: hidden before hiding encrypted. Encrypted only on request.
+	 */
+	plainHiddenNotes(): NoteMeta[] {
+		const folders = getAiSettings().config.localOnlyFolders;
+		return this.notes.filter((n) => !n.encrypted && isHidden(n, folders));
+	}
+
+	/** "Encrypt them" (Settings → Encryption): hide + encrypt each plain hidden note. */
+	async encryptPlainHidden(): Promise<void> {
+		const ids = this.plainHiddenNotes().map((n) => n.id);
+		let failed = 0;
+		for (const [i, id] of ids.entries()) {
+			this.notify('ok', `Encrypting ${i + 1} of ${ids.length}…`);
+			if (!(await this.hideFromAi(id, true))) failed++;
+			if (this.aiHideBlocked()) return;
+		}
+		const count = `${ids.length} ${ids.length === 1 ? 'note' : 'notes'}`;
+		if (failed) this.notify('error', `${failed} of ${count} couldn’t be encrypted`);
+		else this.notify('ok', `${count} hidden from AI encrypted`);
+	}
+
 	/** Add the marker to notes that moved into a hidden folder (refreshes when any changed). */
 	private async markHidden(ids: string[]): Promise<void> {
 		let changed = false;
@@ -1533,8 +1551,9 @@ class AppState {
 	async unhideFolderFromAi(path: string): Promise<void> {
 		const ai = getAiSettings();
 		if (ai.config.localOnlyFolders.includes(path)) ai.setFolderHidden(path, false);
+		this.folderMenu = null;
 		await this.flush();
-		for (const n of this.notesUnder(path)) {
+		for (const n of path ? this.notesUnder(path) : this.notes) {
 			if (!n.aiLocal) continue;
 			try {
 				await this.rewriteMeta(n.id, (text) => setAiLocal(text, false));

@@ -16,6 +16,18 @@
 				: 'system keyring'
 	);
 	const encryptedCount = $derived(app.notes.filter((n) => n.encrypted).length);
+	/** Hidden from AI before hiding encrypted: still plain until "Encrypt them". */
+	const plainHidden = $derived(app.settings.encryption ? app.plainHiddenNotes().length : 0);
+	let encrypting = $state(false);
+
+	async function encryptHidden(): Promise<void> {
+		encrypting = true;
+		try {
+			await app.encryptPlainHidden();
+		} finally {
+			encrypting = false;
+		}
+	}
 
 	/** With a key set up, the create / import forms stay folded until "Replace". */
 	let replacing = $state(false);
@@ -174,6 +186,21 @@
 					<button class="btn primary" onclick={() => app.ensureUnlocked()}>Unlock…</button>
 				{/if}
 			</div>
+			{#if plainHidden}
+				<div class="row">
+					<div class="label">
+						<span class="name">Hidden from AI but not encrypted</span>
+						<span class="desc"
+							>{plainHidden}
+							{plainHidden === 1 ? 'note is' : 'notes are'} hidden from AI but not encrypted, so a server
+							could still read {plainHidden === 1 ? 'it' : 'them'}.</span
+						>
+					</div>
+					<button class="btn primary" disabled={encrypting} onclick={encryptHidden}
+						>Encrypt them</button
+					>
+				</div>
+			{/if}
 			<div class="row">
 				<div class="label">
 					<label class="name" for="autolock">Lock automatically</label>

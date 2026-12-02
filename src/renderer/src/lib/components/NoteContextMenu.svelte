@@ -8,15 +8,19 @@
 	// The open menu, or null. Reading it here keeps everything below reactive.
 	const menu = $derived(app.contextMenu);
 
-	/** Hide from / show to cloud AI. A folder-wide setting can't be lifted per note. */
+	/** Hide from AI (encrypts) / let it read again. A folder-wide setting can't be lifted per note. */
 	function hideItem(n: NoteMeta): MenuItem {
 		const viaFolder = !n.aiLocal && app.hiddenFromAi(n);
 		return {
-			label: n.aiLocal || viaFolder ? 'Let cloud AI read' : 'Hide from cloud AI',
+			label: !(n.aiLocal || viaFolder)
+				? 'Hide from AI (encrypts)'
+				: n.encrypted
+					? 'Let AI read (stays encrypted)'
+					: 'Let AI read',
 			icon: 'shield',
 			disabled: viaFolder,
 			hint: viaFolder ? 'folder' : undefined,
-			action: () => void app.setHiddenFromAi(n.id, !n.aiLocal)
+			action: () => void (n.aiLocal ? app.unhideFromAi(n.id) : app.hideFromAi(n.id))
 		};
 	}
 

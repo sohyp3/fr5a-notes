@@ -38,12 +38,16 @@
 		];
 		if (app.settings.ai)
 			items.push({
-				label: hidden ? 'Let cloud AI read' : 'Hide from cloud AI',
+				label: !hidden
+					? 'Hide from AI (encrypts)'
+					: app.folderEncrypted(path)
+						? 'Let AI read (stays encrypted)'
+						: 'Let AI read',
 				icon: 'shield',
 				divider: true,
 				disabled: hidden?.via === 'parent',
 				hint: hidden?.via === 'parent' ? `via ${baseOf(hidden.folder) || 'Everything'}` : undefined,
-				action: () => app.toggleFolderHidden(path)
+				action: () => void (hidden ? app.unhideFolderFromAi(path) : app.hideFolderFromAi(path))
 			});
 		if (app.vault) {
 			if (app.folderHas(path, false))

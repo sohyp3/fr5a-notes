@@ -1417,11 +1417,22 @@ test('desktop: hiding a folder or a note from cloud AI shows where it applies', 
 	browser
 }) => {
 	const { ctx, page } = await desktopPage(browser);
+	// Hiding encrypts: it needs a key.
+	await sidebar(page).getByRole('button', { name: 'Settings', exact: true }).click();
+	await openAdvanced(page, 'Encryption');
+	await page.getByRole('switch', { name: 'Encrypt notes' }).click();
+	await page.getByLabel('Passphrase', { exact: true }).fill('correct horse');
+	await page.getByLabel('Repeat passphrase').fill('correct horse');
+	await page.getByRole('button', { name: 'Create key' }).click();
+	await expect(page.getByText('Unlocked', { exact: true })).toBeVisible();
+	await page.getByRole('button', { name: 'Close settings' }).click();
+
 	await sidebar(page)
 		.getByRole('button', { name: /^Work \d+$/ })
 		.click({ button: 'right' });
-	await page.getByRole('menuitem', { name: 'Hide from cloud AI' }).click();
-	await expect(sidebar(page).locator('.folder-row .shield')).toHaveCount(1);
+	await page.getByRole('menuitem', { name: 'Hide from AI (encrypts)' }).click();
+	// The AI shield, and the key of a folder whose notes are all encrypted.
+	await expect(sidebar(page).locator('.folder-row .shield')).toHaveCount(2);
 	await sidebar(page)
 		.getByRole('button', { name: /^All Notes/ })
 		.click();
@@ -1430,9 +1441,11 @@ test('desktop: hiding a folder or a note from cloud AI shows where it applies', 
 
 	// One note on its own: a marker in the file.
 	await list(page).getByRole('button', { name: /Hello/ }).click({ button: 'right' });
-	await page.getByRole('menuitem', { name: 'Hide from cloud AI' }).click();
+	await page.getByRole('menuitem', { name: 'Hide from AI (encrypts)' }).click();
 	await expect(shields).toHaveCount(2);
-	expect(await readFake(page, 'hello.md')).toBe('<!-- ai: local -->\n# Hello\n\nworld');
+	await expect
+		.poll(() => readFake(page, 'hello.md'))
+		.toMatch(/^<!-- ai: local -->\n-----BEGIN PGP MESSAGE-----/);
 
 	// Settings → Advanced → AI lists both, with what each folder inherits.
 	await sidebar(page).getByRole('button', { name: 'Settings', exact: true }).click();
@@ -1573,7 +1586,7 @@ test('desktop: encryption — off by default, then a key, an encrypted note, loc
 	// Off: no lock button, no Encrypt item.
 	await expect(page.getByRole('button', { name: /encrypted notes/ })).toHaveCount(0);
 	await list(page).getByRole('button', { name: /Hello/ }).click({ button: 'right' });
-	await expect(page.getByRole('menuitem', { name: 'Encrypt' })).toHaveCount(0);
+	await expect(page.getByRole('menuitem', { name: 'Encrypt', exact: true })).toHaveCount(0);
 	await page.keyboard.press('Escape');
 
 	// Switch it on and make a key.
@@ -1588,7 +1601,7 @@ test('desktop: encryption — off by default, then a key, an encrypted note, loc
 
 	// Encrypt Hello: the file becomes ciphertext, the list and editor still read it.
 	await list(page).getByRole('button', { name: /Hello/ }).click({ button: 'right' });
-	await page.getByRole('menuitem', { name: 'Encrypt' }).click();
+	await page.getByRole('menuitem', { name: 'Encrypt', exact: true }).click();
 	await page.getByRole('alertdialog').getByRole('button', { name: 'Encrypt' }).click();
 	await expect.poll(() => readFake(page, 'hello.md')).toContain('-----BEGIN PGP MESSAGE-----');
 	expect(await readFake(page, 'hello.md')).not.toContain('world');
@@ -1648,7 +1661,7 @@ test('encryption on touch: a note encrypted while locked opens after the passphr
 	// Encrypting needs only the public key: it works while locked.
 	await openFolder(page, /^All Notes/);
 	await longPress(page, list(page).getByRole('button', { name: /Hello/ }));
-	await page.getByRole('menuitem', { name: 'Encrypt' }).tap();
+	await page.getByRole('menuitem', { name: 'Encrypt', exact: true }).tap();
 	await page.getByRole('alertdialog').getByRole('button', { name: 'Encrypt' }).tap();
 	await expect.poll(() => readFake(page, 'hello.md')).toContain('-----BEGIN PGP MESSAGE-----');
 	const card = list(page).getByRole('button', { name: /hello/ });
@@ -1885,7 +1898,7 @@ test('desktop: a remembered passphrase unlocks without asking; forgetting delete
 		.getByRole('button', { name: /^All Notes/ })
 		.click();
 	await list(page).getByRole('button', { name: /Hello/ }).click({ button: 'right' });
-	await page.getByRole('menuitem', { name: 'Encrypt' }).click();
+	await page.getByRole('menuitem', { name: 'Encrypt', exact: true }).click();
 	await page.getByRole('alertdialog').getByRole('button', { name: 'Encrypt' }).click();
 	await expect.poll(() => readFake(page, 'hello.md')).toContain('-----BEGIN PGP MESSAGE-----');
 	await page.getByRole('button', { name: 'Lock encrypted notes' }).click();
@@ -2130,7 +2143,7 @@ test('desktop: unlocked encrypted notes reach the AI; such a chat is marked priv
 		.getByRole('button', { name: /^All Notes/ })
 		.click();
 	await list(page).getByRole('button', { name: /Hello/ }).click({ button: 'right' });
-	await page.getByRole('menuitem', { name: 'Encrypt' }).click();
+	await page.getByRole('menuitem', { name: 'Encrypt', exact: true }).click();
 	await page.getByRole('alertdialog').getByRole('button', { name: 'Encrypt' }).click();
 	await expect.poll(() => readFake(page, 'hello.md')).toContain('-----BEGIN PGP MESSAGE-----');
 	await list(page).getByText('Hello', { exact: true }).click();

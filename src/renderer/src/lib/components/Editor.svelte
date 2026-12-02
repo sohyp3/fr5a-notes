@@ -440,11 +440,15 @@
 		if (platform.exportPdf) items.push({ ...exportItem, divider: true });
 		if (app.settings.ai)
 			items.push({
-				label: hiddenAi ? 'Let cloud AI read' : 'Hide from cloud AI',
+				label: !hiddenAi
+					? 'Hide from AI (encrypts)'
+					: n.encrypted
+						? 'Let AI read (stays encrypted)'
+						: 'Let AI read',
 				icon: 'shield',
 				disabled: viaFolder,
 				hint: viaFolder ? 'folder' : undefined,
-				action: () => void app.setHiddenFromAi(n.id, !n.aiLocal)
+				action: () => void (n.aiLocal ? app.unhideFromAi(n.id) : app.hideFromAi(n.id))
 			});
 		return [...items, ...encryptItem];
 	});
