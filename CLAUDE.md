@@ -117,7 +117,7 @@ Stash / revert (`gitStash`, `gitStashes`, `gitStashApply`, `gitStashDrop`, `gitR
 
 ## Per-file metadata (hidden HTML comments)
 
-Direction and pinning live in comment lines at the top of the file: `<!-- dir: rtl -->` and `<!-- pinned: true -->` (also `<!-- locked: true -->`, and `<!-- ai: local -->` = only local AI providers may read the note, see `harness/privacy.ts`). They are parsed in both `main/fileService.ts` (stripped from title/snippet; `pinned`, `locked` and `aiLocal` indexed — SQLite columns in `db.ts`, and Android's `buildMeta`) and renderer `markdown.ts` (`detectDir`/`setDir`/`detectPinned`/`setPinned`), and hidden in the editor via the `md-meta` node class in `MarkdownSyntax.ts`. When adding a new metadata key, update all three places.
+Direction and pinning live in comment lines at the top of the file: `<!-- dir: rtl -->` and `<!-- pinned: true -->` (also `<!-- locked: true -->`, and `<!-- ai: local -->` = only local AI providers may read the note, see `harness/privacy.ts`). They are parsed in both `main/fileService.ts` (stripped from title/snippet; `pinned`, `locked` and `aiLocal` indexed — SQLite columns in `db.ts`, and Android's `buildMeta`) and renderer `markdown.ts` (`detectDir`/`setDir`/`detectPinned`/`setPinned`), and hidden in the editor via the `md-meta` node class in `MarkdownSyntax.ts`. When adding a new metadata key, update all three places, plus the vault rulebook `docs/vault-format.md` (the contract the agent server reads notes by) and its fixtures (`fixtures/vault/`, `fixtures/vault.expected.json`, checked by `src/shared/vaultConformance.test.ts`; the fixtures are byte-exact, so prettier skips them). A rule change bumps its `format` number.
 
 ## Encryption (`lib/vault/`, `shared/encrypted.ts`)
 

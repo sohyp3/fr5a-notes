@@ -1,0 +1,79 @@
+{
+	"nodes": [
+		{
+			"id": "a1b2c3d4e5f60001",
+			"type": "text",
+			"text": "Launch plan",
+			"x": 0,
+			"y": 0,
+			"width": 200,
+			"height": 60,
+			"color": "5"
+		},
+		{
+			"id": "a1b2c3d4e5f60002",
+			"type": "file",
+			"file": "Frontmatter.md",
+			"x": 300,
+			"y": 0,
+			"width": 240,
+			"height": 90
+		},
+		{
+			"id": "a1b2c3d4e5f60003",
+			"type": "text",
+			"text": "#work/atlas",
+			"x": 0,
+			"y": 200,
+			"width": 160,
+			"height": 44,
+			"fr5a": {
+				"tag": "work/atlas",
+				"exclude": [
+					"Old.md"
+				]
+			}
+		},
+		{
+			"id": "a1b2c3d4e5f60004",
+			"type": "file",
+			"file": "Projects/Tags.md",
+			"x": 260,
+			"y": 220,
+			"width": 240,
+			"height": 90,
+			"fr5a": {
+				"from": "a1b2c3d4e5f60003"
+			},
+			"otherApp": {
+				"keep": true
+			}
+		}
+	],
+	"edges": [
+		{
+			"id": "e1",
+			"fromNode": "a1b2c3d4e5f60001",
+			"toNode": "a1b2c3d4e5f60002",
+			"label": "informs",
+			"toEnd": "none"
+		},
+		{
+			"id": "e2",
+			"fromNode": "a1b2c3d4e5f60003",
+			"toNode": "a1b2c3d4e5f60004",
+			"toEnd": "none",
+			"fr5a": {
+				"from": "a1b2c3d4e5f60003"
+			}
+		},
+		{
+			"id": "e3",
+			"fromNode": "a1b2c3d4e5f60001",
+			"toNode": "gone"
+		}
+	],
+	"unknownTopLevel": {
+		"note": "kept as is"
+	}
+}

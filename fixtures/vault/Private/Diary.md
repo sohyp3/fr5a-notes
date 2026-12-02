@@ -1,0 +1,10 @@
+<!-- ai: local -->
+-----BEGIN PGP MESSAGE-----
+
+wV4DQmtJTQv1qckSAQdAb00PfSBVy94R7txG98oCc/7JklE+rXoskxPxhz0k
+KjYwqG8bL6wk7gRnJXoaHCO8cYpiQVP3QHiVfZT4ejrQWGnRlZtZ086L97vj
+qEr9Wf/M0nsBNJ63mtJoPjBRF8QUqN3xM/0YbujZ5BYd569oEreFY72QgM2e
+TEuG/NDeanKS4JrBCWft+pOPXXQw5U2Mw32mgMxjSlPrttVlfYcugzryvUjy
+H6qQaWNRamD9zFHv+F0PUAJdqrgq77+B6aGl/WqQ/nUathsEd0TU2RI=
+=Exxx
+-----END PGP MESSAGE-----

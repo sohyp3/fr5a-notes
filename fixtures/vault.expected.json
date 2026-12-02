@@ -1,0 +1,31 @@
+{
+	"format": 1,
+	"localOnlyFolders": ["Private"],
+	"files": {
+		"Plain.md": { "kind": "note", "title": "Plain note", "tags": ["simple"], "pinned": false, "locked": false, "aiLocal": false, "encrypted": false, "links": [], "agentReadable": true },
+		"Frontmatter.md": { "kind": "note", "title": "Atlas", "tags": ["work"], "pinned": true, "locked": false, "aiLocal": false, "encrypted": false, "links": [], "agentReadable": true },
+		"RTL.md": { "kind": "note", "title": "ملاحظة عربية", "tags": ["عمل"], "pinned": false, "locked": false, "aiLocal": false, "encrypted": false, "links": [], "agentReadable": true },
+		"Pinned_locked.md": { "kind": "note", "title": "Pinned and locked", "tags": [], "pinned": true, "locked": true, "aiLocal": false, "encrypted": false, "links": [], "agentReadable": true },
+		"Marked_local.md": { "kind": "note", "title": "Marked local", "tags": ["private"], "pinned": false, "locked": false, "aiLocal": true, "encrypted": false, "links": [], "agentReadable": false },
+		"Secret.md": { "kind": "note", "title": "Secret", "tags": [], "pinned": true, "locked": false, "aiLocal": false, "encrypted": true, "links": [], "agentReadable": false },
+		"Private/Diary.md": { "kind": "note", "title": "Diary", "tags": [], "pinned": false, "locked": false, "aiLocal": true, "encrypted": true, "links": [], "agentReadable": false },
+		"Projects/Tags.md": { "kind": "note", "title": "Tag rules", "tags": ["work/atlas/todo", "work/atlas", "مشروع", "area", "infence"], "pinned": false, "locked": false, "aiLocal": false, "encrypted": false, "links": [], "agentReadable": true },
+		"Projects/Spec.md": { "kind": "note", "title": "Spec", "tags": [], "pinned": false, "locked": false, "aiLocal": false, "encrypted": false, "links": [], "agentReadable": true },
+		"Projects/Links.md": { "kind": "note", "title": "Links", "tags": [], "pinned": false, "locked": false, "aiLocal": false, "encrypted": false, "links": ["Projects/Spec.md", "Plain.md", "Tasks.md", "Highlights.md", "Rules/Not frontmatter.md", null], "agentReadable": true },
+		"Tasks.md": { "kind": "note", "title": "Tasks", "tags": [], "pinned": false, "locked": false, "aiLocal": false, "encrypted": false, "links": [], "agentReadable": true },
+		"Highlights.md": { "kind": "note", "title": "Highlights", "tags": [], "pinned": false, "locked": false, "aiLocal": false, "encrypted": false, "links": [], "agentReadable": true },
+		"Image.md": { "kind": "note", "title": "Image", "tags": [], "pinned": false, "locked": false, "aiLocal": false, "encrypted": false, "links": [], "agentReadable": true },
+		"Table.md": { "kind": "note", "title": "Table and dividers", "tags": [], "pinned": false, "locked": false, "aiLocal": false, "encrypted": false, "links": [], "agentReadable": true },
+		"Rules/Not frontmatter.md": { "kind": "note", "title": "---", "tags": [], "pinned": false, "locked": false, "aiLocal": false, "encrypted": false, "links": [], "agentReadable": true },
+		"Rules/Quirk_pin.md": { "kind": "note", "title": "Pin marker deep in the body", "tags": [], "pinned": true, "locked": false, "aiLocal": false, "encrypted": false, "links": [], "agentReadable": true },
+		"Notes.txt": { "kind": "note", "title": "Plain text note", "tags": ["txt"], "pinned": false, "locked": false, "aiLocal": false, "encrypted": false, "links": [], "agentReadable": true },
+		".fr5a/chats/Ask_about_Atlas.md": { "kind": "chat", "title": "Ask about Atlas", "tags": ["work"], "pinned": false, "locked": false, "aiLocal": false, "encrypted": false, "links": [], "agentReadable": true },
+		".fr5a/chats/Local_chat.md": { "kind": "chat", "title": "Local chat", "tags": [], "pinned": false, "locked": false, "aiLocal": true, "encrypted": false, "links": [], "agentReadable": false },
+		".fr5a/maps/Plan.canvas": { "kind": "map", "agentReadable": false },
+		".fr5a/assets/dot.png": { "kind": "ignored", "agentReadable": false },
+		".fr5a/sessions/device/2026-11-30-120000-ask-about-atlas.md": { "kind": "ignored", "agentReadable": false },
+		".fr5a/skills/summarize.md": { "kind": "ignored", "agentReadable": false },
+		".scratch/Hidden.md": { "kind": "ignored", "agentReadable": false },
+		".fr5a_trash/Projects/Old.md": { "kind": "trash", "title": "Old note", "tags": ["work"], "pinned": false, "locked": false, "aiLocal": false, "encrypted": false, "links": [], "agentReadable": false }
+	}
+}
