@@ -31,6 +31,16 @@ export function isHidden(note: { id: string; aiLocal?: boolean }, folders: strin
 	return !!note.aiLocal || folderPrivacy(dirOf(note.id), folders) !== null;
 }
 
+/**
+ * Why a note or folder can't be hidden from AI right now, or null. Hiding
+ * encrypts (so no server or agent can read it), which needs a key.
+ */
+export function hideBlockedReason(state: { encryption: boolean; hasKey: boolean }): string | null {
+	return state.encryption && state.hasKey
+		? null
+		: 'Set up encryption first, so hidden notes can’t be read by any server.';
+}
+
 export function isLocalOnly(id: string, content: string | null, config: AiConfig): boolean {
 	if (content && AI_LOCAL_RE.test(content)) return true;
 	return folderPrivacy(dirOf(id), config.localOnlyFolders) !== null;

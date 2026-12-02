@@ -22,7 +22,7 @@ import type { HighlightColor } from '../editor/highlights';
 import { syncErrorMessage } from '../sync';
 import type { StoragePlan, StorageResult } from '../../../../shared/storageMigration';
 import { getAiSettings } from '../harness/config.svelte';
-import { folderPrivacy, isHidden } from '../harness/privacy';
+import { folderPrivacy, hideBlockedReason, isHidden } from '../harness/privacy';
 import {
 	APP_CHATS_DIR,
 	baseOf,
@@ -1437,6 +1437,115 @@ class AppState {
 		);
 	}
 
+	/** Why hiding from AI is refused right now (it encrypts, which needs a key), or null. */
+	aiHideBlocked(): string | null {
+		return hideBlockedReason({
+			encryption: this.settings.encryption,
+			hasKey: !!this.vault?.hasKey
+		});
+	}
+
+	/**
+	 * Hide a note from AI: write its `<!-- ai: local -->` marker, then encrypt
+	 * it (public key only, so it works locked). The marker stays in the clear
+	 * header, so every indexer still sees it. False when refused or it failed.
+	 */
+	async hideFromAi(id: string): Promise<boolean> {
+		const blocked = this.aiHideBlocked();
+		if (blocked) {
+			this.notify('error', blocked);
+			return false;
+		}
+		const v = this.vault!;
+		await this.flush();
+		try {
+			await this.rewriteMeta(id, (text) => setAiLocal(text, true));
+			if (!this.noteMeta(id)?.encrypted) {
+				await this.flush();
+				await this.convertNote(id, true, v);
+			}
+		} catch (err) {
+			await this.refresh();
+			this.notify('error', v.errorText(err));
+			return false;
+		}
+		await this.refresh();
+		this.notify('ok', 'Hidden from AI and encrypted');
+		return true;
+	}
+
+	/** Drop the note's marker. Its encryption stays: decrypting is a separate choice. */
+	async unhideFromAi(id: string): Promise<void> {
+		if (await this.rewriteMeta(id, (text) => setAiLocal(text, false))) await this.refresh();
+		this.notify('ok', 'Cloud AI may read this note');
+	}
+
+	/**
+	 * Hide a folder from AI: list it (per device) and mark + encrypt every note
+	 * below it. The markers make it hidden on every device and to the server;
+	 * the folder then counts as encrypted, so new and moved-in notes are too.
+	 */
+	async hideFolderFromAi(path: string): Promise<boolean> {
+		const blocked = this.aiHideBlocked();
+		if (blocked) {
+			this.notify('error', blocked);
+			return false;
+		}
+		const v = this.vault!;
+		const ai = getAiSettings();
+		if (!ai.config.localOnlyFolders.includes(path)) ai.setFolderHidden(path, true);
+		await this.flush();
+		const notes = this.notesUnder(path);
+		let failed = 0;
+		for (const n of notes) {
+			try {
+				if (!n.aiLocal) await this.rewriteMeta(n.id, (text) => setAiLocal(text, true));
+			} catch {
+				failed++;
+			}
+		}
+		failed += await this.convertAll(
+			notes.filter((n) => !n.encrypted).map((n) => n.id),
+			true,
+			v
+		);
+		await this.refresh();
+		const count = `${notes.length} ${notes.length === 1 ? 'note' : 'notes'}`;
+		if (failed) this.notify('error', `${failed} of ${count} couldn’t be hidden and encrypted`);
+		else this.notify('ok', `“${baseOf(path)}” hidden from AI: ${count} encrypted`);
+		return !failed;
+	}
+
+	/** Add the marker to notes that moved into a hidden folder (refreshes when any changed). */
+	private async markHidden(ids: string[]): Promise<void> {
+		let changed = false;
+		for (const id of ids) {
+			try {
+				changed = (await this.rewriteMeta(id, (text) => setAiLocal(text, true))) || changed;
+			} catch {
+				// Locked away or gone meanwhile: the folder still hides it on this device.
+			}
+		}
+		if (changed) await this.refresh();
+	}
+
+	/** Unlist the folder and drop its notes' markers. Their encryption stays. */
+	async unhideFolderFromAi(path: string): Promise<void> {
+		const ai = getAiSettings();
+		if (ai.config.localOnlyFolders.includes(path)) ai.setFolderHidden(path, false);
+		await this.flush();
+		for (const n of this.notesUnder(path)) {
+			if (!n.aiLocal) continue;
+			try {
+				await this.rewriteMeta(n.id, (text) => setAiLocal(text, false));
+			} catch {
+				// Gone meanwhile: nothing to unmark.
+			}
+		}
+		await this.refresh();
+		this.notify('ok', `Cloud AI may read “${baseOf(path)}”`);
+	}
+
 	// --- encryption ------------------------------------------------------------------
 
 	/** A note of the list or the trash. */
@@ -1820,6 +1929,9 @@ class AppState {
 		this.pathMoved(id, next);
 		const sealed = seal && !(await this.convertAll([next], true, v!));
 		await this.refresh();
+		// Into a folder hidden from AI: the note carries the marker too.
+		if (note && !note.aiLocal && this.folderHidden(parentOf(next)) !== null)
+			await this.markHidden([next]);
 		this.notify(
 			'ok',
 			parentOf(next) === parentOf(id)
@@ -1841,6 +1953,13 @@ class AppState {
 		this.pathMoved(from, next);
 		await getAiSettings().folderMoved(from, next);
 		await this.refresh();
+		// Now inside (or itself) a folder hidden from AI: its notes carry the marker too.
+		if (this.folderHidden(next) !== null)
+			await this.markHidden(
+				this.notesUnder(next)
+					.filter((n) => !n.aiLocal)
+					.map((n) => n.id)
+			);
 		// Into an encrypted folder: its plain notes are encrypted too.
 		const plain = seal ? this.notesUnder(next).filter((n) => !n.encrypted) : [];
 		if (plain.length) {
@@ -2251,7 +2370,10 @@ class AppState {
 			return;
 		}
 		const { folder, encrypted } = p.draft;
-		const body = encrypted && this.vault ? await this.vault.encrypt(p.content) : p.content;
+		// In a folder hidden from AI: the note carries the marker from its first save.
+		const marked = this.folderHidden(folder) !== null;
+		const text = marked ? setAiLocal(p.content, true) : p.content;
+		const body = encrypted && this.vault ? await this.vault.encrypt(text) : text;
 		const meta = await platform.createNote(title, folder, body);
 		this.drafted = { session: p.session, id: meta.id };
 		this.saving = this.pending !== null;
@@ -2261,7 +2383,10 @@ class AppState {
 			this.draft = false;
 			this.draftEncrypted = false;
 			this.activeId = meta.id;
-			this.activeContent = p.content;
+			this.activeContent = text;
+			// The buffer gets the marker too, or its next save would drop it.
+			const ed = this.editor;
+			if (marked && ed) replaceLines(ed, setAiLocal(docToText(ed), true));
 			if (this.tabs.includes(null)) this.setTabs(this.tabs.map((t) => t ?? meta.id));
 			void platform.setState('lastOpenFile', meta.id);
 		}

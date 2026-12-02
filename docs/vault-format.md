@@ -165,10 +165,17 @@ A note is **hidden from AI** when either:
 - it sits in (or below) a folder listed as hidden from cloud AI. That list is a per-device
   setting kept outside the vault.
 
-Only providers that run on the user's own hardware may read a hidden note. As of open-core
-step 07, **every note hidden from AI is encrypted** (section 4), so a server can't read it
-whatever it knows of the device settings. Readers MUST still skip any note carrying the marker
-even when it is plain, as defense in depth.
+Only providers that run on the user's own hardware may read a hidden note. From this format
+version on, **every note hidden from AI is encrypted** (section 4) **and carries the marker**,
+so a server can't read it whatever it knows of the device settings:
+
+- hiding a note writes the marker in its clear header, then encrypts the body;
+- hiding a folder lists it on the device, then marks and encrypts every note below it; notes
+  created in or moved into it later get the marker and are encrypted too;
+- un-hiding drops the marker but leaves the note encrypted.
+
+Older vaults may still hold plain notes carrying the marker, or plain notes in a listed folder.
+Readers MUST still skip any note carrying the marker even when it is plain.
 
 A note is **agent-readable** when it is a note or saved chat (section 1), not encrypted, not
 hidden from AI, not in the trash and not under `.fr5a/sessions/device/`.
