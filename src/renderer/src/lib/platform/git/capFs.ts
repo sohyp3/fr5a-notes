@@ -63,7 +63,15 @@ function mapError(err: unknown, path: string): Error {
 	return fsError('ENOENT', path);
 }
 
-const rel = (p: string) => p.replace(/^\/+/, '');
+/**
+ * Data-relative path. `.` segments go: isomorphic-git stats the work tree root
+ * as `/notes/.`, which the web Filesystem (IndexedDB keys) can't find.
+ */
+const rel = (p: string) =>
+	p
+		.split('/')
+		.filter((s) => s && s !== '.')
+		.join('/');
 
 function statsOf(info: { type: string; size: number; mtime: number; ctime?: number }) {
 	const isDir = info.type === 'directory';

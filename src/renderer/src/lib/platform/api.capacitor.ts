@@ -1018,7 +1018,8 @@ export function createCapacitorPlatform(): PlatformApi {
 			const path = safeSubdir(folder);
 			if (!path || path === TRASH_DIR || path.startsWith(`${TRASH_DIR}/`))
 				return { ok: false, error: { code: 'git', message: 'Pick a folder inside your notes.' } };
-			if (!/^https:\/\/\S+$/i.test(url.trim()))
+			// HTTPS, or plain http to this machine (a local test / self-hosted remote).
+			if (!/^(https:\/\/|http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/)\S+$/i.test(url.trim()))
 				return { ok: false, error: { code: 'no-remote', message: 'Use an HTTPS clone URL.' } };
 			if (token.trim()) await SecureStorage.setItem(repoTokenKey(path), token.trim());
 			return guarded(async () => {
@@ -1097,7 +1098,8 @@ export function createCapacitorPlatform(): PlatformApi {
 			}),
 
 		async syncSetup(url, token) {
-			if (!/^https:\/\/\S+$/i.test(url.trim()))
+			// HTTPS, or plain http to this machine (a local test / self-hosted remote).
+			if (!/^(https:\/\/|http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/)\S+$/i.test(url.trim()))
 				return { ok: false, error: { code: 'no-remote', message: 'Use an HTTPS clone URL.' } };
 			if (token.trim()) await SecureStorage.setItem(TOKEN_KEY, token.trim());
 			return guarded(async () => {
