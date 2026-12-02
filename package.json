@@ -17,7 +17,7 @@
 		"postinstall": "electron-builder install-app-deps",
 		"rebuild": "electron-rebuild -f -w better-sqlite3",
 		"check": "svelte-check --tsconfig ./tsconfig.json",
-		"lint": "prettier --check . && eslint .",
+		"lint": "prettier --check . && eslint . && bun scripts/no-pro.ts",
 		"format": "prettier --write .",
 		"test": "vitest --run",
 		"test:watch": "vitest",

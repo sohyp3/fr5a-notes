@@ -32,6 +32,10 @@ View / edit mode: `app.editing` (setting `openIn`: `auto` = view on touch, edit 
 
 Note toolbar (`lib/noteBar.ts`, Settings → Toolbar, `settings.bar`, so per device): each note action (edit, AI, pin, direction, lock, changes, trash) sits in the header bar or in its ⋯; insert actions (image, table, highlight) are buttons or rows of Insert (+): in the header with a mouse, in the formatting toolbar on touch (Insert itself is only movable with a mouse); on touch the formatting buttons (bold … undo) stay in that toolbar or move into its own ⋯ (`FormatToolbar.svelte`). Items the user never moved follow `defaultSpot`, which is the old fixed layout (phones keep direction / lock / changes / trash in ⋯; Highlight is a toolbar button on touch, in Insert with a mouse; Link is a toolbar button on tablets, in Insert otherwise). Bar buttons that don't fit fold into ⋯ from the right (`fitBar` over estimated widths; the crumb keeps 120px, 160 on touch). Right-click a header button (mouse) to move it; ⋯ ends with Customize toolbar….
 
+## Open core
+
+This repo is the AGPL open base; the paid app is the private fork `fr5a-pro` (see `docs/open-core.md`). Paid modules live only in the fork's top-level `pro/<module>/index.ts` (default export: an `AppExtension`), loaded by an `import.meta.glob` in `lib/extensions/setup.ts` — empty here. Only that file may name the `pro/` folder: `bun run lint` runs `scripts/no-pro.ts`, which fails on any other mention (fix false positives in its regex, never with skips). New sockets extend the extension registry; never add a second one.
+
 ## Native module gotcha
 
 `better-sqlite3` is compiled for Node's ABI by `bun install`, but runs under Electron's ABI. If you see "Could not locate the bindings file" or a `NODE_MODULE_VERSION` mismatch at runtime, run `bun run rebuild`.
