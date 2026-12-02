@@ -40,6 +40,7 @@ import { spotOf, type BarItem, type BarPlacement, type BarSpot } from '../noteBa
 import { resolveNoteHref } from '../linkedNotes';
 import type { Editor } from '@tiptap/core';
 import type { Vault } from '../vault/vault.svelte';
+import type { SettingsSection } from '../settingsSections';
 
 /**
  * Auto-save after this long without typing. Mobile: 5 s, since each save
@@ -73,8 +74,11 @@ const DEFAULT_SIDEBAR: SidebarState = {
 
 export type View = 'editor' | 'settings' | 'changes' | 'graph';
 export type Pane = 'nav' | 'list' | 'editor' | 'harness';
-export type SettingsSection =
-	'general' | 'appearance' | 'editor' | 'linkedNotes' | 'toolbar' | 'advanced' | 'shortcuts';
+export {
+	BUILTIN_SETTINGS_IDS,
+	type BuiltinSettingsSection,
+	type SettingsSection
+} from '../settingsSections';
 export type AdvancedSettingsSection = 'ai' | 'sync' | 'encryption';
 /** How a note opens: 'auto' = view on touch devices (no keyboard pop-up), edit with a mouse. */
 export type OpenIn = 'auto' | 'view' | 'edit';

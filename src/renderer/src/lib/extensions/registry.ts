@@ -3,6 +3,8 @@ import type { Skill } from '../harness/skills';
 import type { Tool } from '../harness/tools';
 import type { LoopOptions } from '../harness/loop';
 import { parseFrontmatter, type FrontValue } from '../harness/frontmatter';
+import type { IconName } from '../icons';
+import { BUILTIN_SETTINGS_IDS } from '../settingsSections';
 
 export interface DocumentContext {
 	id: string;
@@ -30,6 +32,15 @@ export interface HarnessAdapter {
 	/** Optional full orchestrator. Must obey abort, events and in-place history contract. */
 	run?(options: LoopOptions): Promise<'done' | 'max-steps'>;
 }
+/** A Settings section, listed after the built-in ones (selected as `ext:<id>`). */
+export interface ExtensionSettingsSection {
+	id: string;
+	label: string;
+	icon: IconName;
+	/** One line under the label in the phone section list. */
+	desc: string;
+	component: Component;
+}
 export interface AppExtension {
 	id: string;
 	documentTypes?: readonly DocumentType[];
@@ -37,6 +48,7 @@ export interface AppExtension {
 	/** Slash-command modes/tasks reuse the existing skill picker and permissions. */
 	modes?: readonly Skill[];
 	harnesses?: readonly HarnessAdapter[];
+	settings?: readonly ExtensionSettingsSection[];
 	/** Only guarded host tools are supplied. Names must not shadow built-ins. */
 	tools?(hostTools: readonly Tool[]): readonly Tool[];
 	/** Register resources here and release them when unregistered. */
@@ -62,7 +74,10 @@ export class ExtensionRegistry {
 	register(extension: AppExtension): () => void {
 		if (!/^[a-z][a-z0-9.-]*$/.test(extension.id) || this.entries.has(extension.id))
 			throw new Error(`Invalid or duplicate extension ID: ${extension.id}`);
-		for (const key of ['documentTypes', 'tabs', 'modes', 'harnesses'] as const) {
+		for (const section of extension.settings ?? [])
+			if ((BUILTIN_SETTINGS_IDS as readonly string[]).includes(section.id))
+				throw new Error(`Settings section shadows a built-in one: ${section.id}`);
+		for (const key of ['documentTypes', 'tabs', 'modes', 'harnesses', 'settings'] as const) {
 			const ids = new Set(
 				this.all().flatMap((x) =>
 					(x[key] ?? []).map((item) => ('id' in item ? item.id : item.name))
@@ -102,6 +117,9 @@ export class ExtensionRegistry {
 		return this.all()
 			.flatMap((e) => e.tabs ?? [])
 			.filter((t) => !t.documentTypes || t.documentTypes.some((id) => types.has(id)));
+	}
+	settingsSections(): ExtensionSettingsSection[] {
+		return this.all().flatMap((e) => e.settings ?? []);
 	}
 	modes(): Skill[] {
 		return this.all().flatMap((e) => e.modes ?? []);

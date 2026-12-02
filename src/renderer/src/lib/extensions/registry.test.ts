@@ -37,6 +37,27 @@ describe('trusted extension registry', () => {
 		expect(changed).toHaveBeenCalledTimes(2);
 		expect(registry.all()).toEqual([]);
 	});
+	it('lists Settings sections and rejects duplicate or built-in ids', () => {
+		const registry = new ExtensionRegistry();
+		const section = (id: string) => ({
+			id,
+			label: 'Account',
+			icon: 'settings' as const,
+			desc: 'Plan and billing',
+			component: component as unknown as Component
+		});
+		const unregister = registry.register({ id: 'example', settings: [section('account')] });
+		expect(registry.settingsSections().map((s) => s.id)).toEqual(['account']);
+		expect(() => registry.register({ id: 'second', settings: [section('account')] })).toThrow(
+			'Duplicate settings'
+		);
+		expect(() => registry.register({ id: 'third', settings: [section('general')] })).toThrow(
+			'built-in'
+		);
+		expect(registry.all()).toHaveLength(1);
+		unregister();
+		expect(registry.settingsSections()).toEqual([]);
+	});
 	it('matches custom file types and Markdown flags without executing metadata', () => {
 		const registry = new ExtensionRegistry();
 		registry.register({

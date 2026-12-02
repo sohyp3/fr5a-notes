@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { onMount, untrack, type Component } from 'svelte';
 	import { fade, fly } from 'svelte/transition';
 	import {
 		getAppState,
@@ -16,6 +16,7 @@
 	import { ACCENTS } from '../accents';
 	import { SHORTCUTS, VIM_SHORTCUTS as vimShortcuts, shortcutOn } from '../shortcuts';
 	import { ms } from '../motion';
+	import { extensions } from '../extensions/registry';
 	import { runStorageMigration, scanStorage, type StorageScan } from '../storage';
 	import {
 		BAR_ICONS,
@@ -31,7 +32,14 @@
 	const s = $derived(app.settings);
 	const phone = $derived(app.layout === 'phone');
 
-	const SECTIONS: { id: SettingsSection; label: string; icon: IconName; desc: string }[] = [
+	type Section = {
+		id: SettingsSection;
+		label: string;
+		icon: IconName;
+		desc: string;
+		component?: Component;
+	};
+	const BUILTIN_SECTIONS: Section[] = [
 		{ id: 'general', label: 'General', icon: 'note', desc: 'Notes folder, opening notes' },
 		{ id: 'appearance', label: 'Appearance', icon: 'sun', desc: 'Theme, accent, fonts' },
 		{ id: 'editor', label: 'Editor', icon: 'edit', desc: 'Ghost syntax, highlights, tabs, Vim' },
@@ -50,6 +58,16 @@
 		},
 		{ id: 'shortcuts', label: 'Shortcuts', icon: 'keyboard', desc: 'Keyboard shortcuts' }
 	];
+	// Extension sections come after the built-in ones.
+	let revision = $state(0);
+	onMount(() => extensions.subscribe(() => revision++));
+	const SECTIONS = $derived.by<Section[]>(() => {
+		void revision;
+		return [
+			...BUILTIN_SECTIONS,
+			...extensions.settingsSections().map((x) => ({ ...x, id: `ext:${x.id}` as const }))
+		];
+	});
 	const ADVANCED_SECTIONS: { id: AdvancedSettingsSection; label: string }[] = [
 		{ id: 'ai', label: 'AI & BYOK' },
 		{ id: 'sync', label: 'Git sync' },
@@ -672,6 +690,18 @@
 							<strong>Mod</strong> is <kbd>⌘</kbd> on macOS and <kbd>Ctrl</kbd> on Linux / Windows.
 							<kbd>Mod</kbd> + <kbd>/</kbd> shows this list anywhere.
 						</p>
+					{:else if section.component}
+						<svelte:boundary>
+							<section.component />
+							{#snippet failed(error, reset)}
+								<p class="prose" role="alert">
+									This section could not open: {error instanceof Error
+										? error.message
+										: 'Unknown error'}
+								</p>
+								<button class="btn" onclick={reset}>Try again</button>
+							{/snippet}
+						</svelte:boundary>
 					{/if}
 				</div>
 			{/key}
