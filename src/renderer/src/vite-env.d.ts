@@ -8,6 +8,8 @@ declare global {
 	interface ImportMetaEnv {
 		/** Space-separated origins the CSP lets the renderer fetch (build-info.ts `connectSrc`). */
 		readonly VITE_FR5A_CONNECT_SRC: string;
+		/** '1' in the browser build (vite.web.config.ts): run the Capacitor host on web. */
+		readonly VITE_FR5A_WEB?: string;
 	}
 	interface Window {
 		api: Api;

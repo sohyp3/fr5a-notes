@@ -52,7 +52,7 @@ export interface MarkdownSyntaxOptions {
 	/** Paint highlight comments (Settings → Editor → Highlights). */
 	highlights: boolean;
 	/** What an `<img>` loads for an image's `src`; null when it can't be shown. */
-	imageUrl: (src: string) => string | null;
+	imageUrl: (src: string) => string | Promise<string> | null;
 	/** Hand a clicked web link to the host browser. */
 	openLink?: (href: string) => void;
 	/** Linked notes: links to notes are plain text while it's off. */
@@ -617,7 +617,7 @@ function lineDecorations(
 		out.push(
 			Decoration.widget(pos, (v, getPos) => imageWidget(v, getPos, view), {
 				side: -1,
-				key: `img:${image.size}:${url}:${image.alt}:${image.src}`,
+				key: `img:${image.size}:${typeof url === 'string' ? url : ''}:${image.alt}:${image.src}`,
 				stopEvent: widgetEvent
 			})
 		);

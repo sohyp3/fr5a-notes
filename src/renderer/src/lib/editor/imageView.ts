@@ -22,7 +22,8 @@ import {
 
 export interface ImageView {
 	/** What `<img>` loads; null when the source can't be shown. */
-	url: string | null;
+	/** A promise when the host has to read the file first (web: a `blob:` URL). */
+	url: string | Promise<string> | null;
 	src: string;
 	alt: string;
 	size: number | null;
@@ -294,7 +295,12 @@ export function imageWidget(
 	pic.draggable = false;
 	pic.decoding = 'async';
 	pic.addEventListener('error', () => missing(frame, img));
-	pic.src = img.url;
+	if (typeof img.url === 'string') pic.src = img.url;
+	else
+		img.url.then(
+			(url) => (pic.src = url),
+			() => missing(frame, img)
+		);
 	const handle = document.createElement('span');
 	handle.className = 'md-image-handle';
 	handle.title = 'Drag to resize · double-click for the original size';

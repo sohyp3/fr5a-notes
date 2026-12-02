@@ -1,4 +1,4 @@
-import { registerPlugin } from '@capacitor/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
 import type { PromiseFsClient } from 'isomorphic-git';
 import { fromBase64, toBase64 } from './capHttp';
@@ -9,6 +9,13 @@ import { fromBase64, toBase64 } from './capHttp';
  * point of view (`/notes/.git/HEAD`) and map to `notes/.git/HEAD` under Data.
  * Binary data crosses the bridge as base64 (Filesystem's default without an
  * encoding).
+ *
+ * On the web build (Capacitor's web platform) Filesystem is IndexedDB and stores
+ * `data` as given: no base64 decoding on write, no decoding on read, whatever
+ * `encoding` says. So there binary goes in as a `Blob` (Filesystem stores it
+ * as is) and a string entry is always text, whoever wrote it: a note the app
+ * saved reads back as bytes here, and a file git checked out reads back as
+ * text in the app (`readRaw` takes a Blob).
  */
 
 const DIR = Directory.Data;
@@ -18,9 +25,28 @@ const FileTimes = registerPlugin<{
 	setMtime(opts: { path: string; mtime: number }): Promise<void>;
 }>('FileTimes');
 
-/** Set a file's mtime (ms); `path` is relative to Directory.Data (`notes/a.md`). */
-export function setFileMtime(path: string, mtime: number): Promise<void> {
-	return FileTimes.setMtime({ path, mtime: Math.round(mtime) });
+/** Capacitor's web platform (the browser build): IndexedDB storage, no app plugins. */
+export const isWeb = () => Capacitor.getPlatform() === 'web';
+
+/**
+ * Set a file's mtime (ms); `path` is relative to Directory.Data (`notes/a.md`).
+ * No-op on web: FileTimes has no web twin, and a browser file's mtime is
+ * whatever Filesystem recorded.
+ */
+export async function setFileMtime(path: string, mtime: number): Promise<void> {
+	if (!isWeb()) return FileTimes.setMtime({ path, mtime: Math.round(mtime) });
+	try {
+		await FileTimes.setMtime({ path, mtime: Math.round(mtime) });
+	} catch {
+		// "not implemented on web"
+	}
+}
+
+/** Web: a stored entry's bytes (a Blob is binary; a string is text). */
+async function webBytes(data: string | Blob): Promise<Uint8Array> {
+	return typeof data === 'string'
+		? new TextEncoder().encode(data)
+		: new Uint8Array(await data.arrayBuffer());
 }
 
 function fsError(code: 'ENOENT' | 'EEXIST' | 'ENOTDIR' | 'ENOTEMPTY', path: string): Error {
@@ -58,10 +84,16 @@ function statsOf(info: { type: string; size: number; mtime: number; ctime?: numb
 }
 
 export function createCapFs(): PromiseFsClient {
+	const web = isWeb();
 	const promises = {
 		async readFile(path: string, opts?: { encoding?: string } | string) {
 			const encoding = typeof opts === 'string' ? opts : opts?.encoding;
 			try {
+				if (web) {
+					const { data } = await Filesystem.readFile({ path: rel(path), directory: DIR });
+					if (encoding !== 'utf8') return await webBytes(data);
+					return typeof data === 'string' ? data : await data.text();
+				}
 				if (encoding === 'utf8') {
 					const { data } = await Filesystem.readFile({
 						path: rel(path),
@@ -83,7 +115,13 @@ export function createCapFs(): PromiseFsClient {
 		) {
 			const encoding = typeof opts === 'string' ? opts : opts?.encoding;
 			try {
-				if (typeof data === 'string' && (encoding === 'utf8' || encoding === undefined))
+				if (web && typeof data !== 'string')
+					await Filesystem.writeFile({
+						path: rel(path),
+						directory: DIR,
+						data: new Blob([data as BlobPart])
+					});
+				else if (typeof data === 'string' && (encoding === 'utf8' || encoding === undefined))
 					await Filesystem.writeFile({
 						path: rel(path),
 						directory: DIR,
@@ -157,6 +195,8 @@ export function createCapFs(): PromiseFsClient {
 			await FileTimes.setMtime({ path: rel(path), mtime: Math.round(ms) });
 		}
 	};
+	// Web can't set a time: without `utimes` isoGit skips its mtime bookkeeping.
+	if (web) delete (promises as { utimes?: unknown }).utimes;
 
 	async function exists(path: string): Promise<boolean> {
 		try {

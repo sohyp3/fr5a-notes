@@ -16,7 +16,9 @@ const mem = vi.hoisted(() => ({
 	/** Injected I/O failures (storage migration rollback tests). */
 	failWrite: null as ((path: string, data: string) => boolean) | null,
 	failRead: null as ((path: string) => boolean) | null,
-	failRename: null as ((from: string, to: string) => boolean) | null
+	failRename: null as ((from: string, to: string) => boolean) | null,
+	/** FileTimes answers like an unregistered plugin (the web build). */
+	timesMissing: false
 }));
 
 vi.mock('@capacitor/filesystem', () => {
@@ -155,6 +157,7 @@ vi.mock('@capacitor/core', () => ({
 	// The app's own FileTimes plugin (git sync keeps note mtimes across a pull).
 	registerPlugin: () => ({
 		setMtime: async ({ path, mtime }: { path: string; mtime: number }) => {
+			if (mem.timesMissing) throw new Error('"FileTimes" plugin is not implemented on web');
 			const f = mem.files.get(path);
 			if (f) f.mtime = mtime;
 		}
@@ -162,6 +165,7 @@ vi.mock('@capacitor/core', () => ({
 }));
 
 import { buildMeta, createCapacitorPlatform, safeSubdir, TOKEN_KEY } from './api.capacitor';
+import { createCapFs, setFileMtime } from './git/capFs';
 
 /** Seed a note under the workspace (`notes/`) as if it came from a git clone. */
 function seed(id: string, data: string) {
@@ -189,6 +193,7 @@ beforeEach(() => {
 	mem.resume.length = 0;
 	mem.clock = 1000;
 	mem.platform = 'android';
+	mem.timesMissing = false;
 });
 
 describe('pure helpers', () => {
@@ -552,5 +557,88 @@ describe('capacitor platform (android + ios)', () => {
 		expect(await api.syncStatus!()).toEqual({ remote: null, hasToken: true });
 		await api.syncForgetToken!();
 		expect(mem.secure.has(TOKEN_KEY)).toBe(false);
+	});
+});
+
+describe('capacitor platform (web build)', () => {
+	beforeEach(() => {
+		mem.platform = 'web';
+		mem.timesMissing = true;
+		const session = new Map<string, string>();
+		vi.stubGlobal('sessionStorage', {
+			getItem: (k: string) => session.get(k) ?? null,
+			setItem: (k: string, v: string) => void session.set(k, v),
+			removeItem: (k: string) => void session.delete(k)
+		});
+		vi.stubGlobal('window', new EventTarget());
+		vi.stubGlobal(
+			'document',
+			Object.assign(new EventTarget(), { visibilityState: 'visible' as DocumentVisibilityState })
+		);
+		return () => vi.unstubAllGlobals();
+	});
+
+	it('reports itself as web', () => {
+		expect(createCapacitorPlatform().platform).toBe('web');
+	});
+
+	it('keeps secrets and the sync token in sessionStorage, never in secure storage', async () => {
+		const api = createCapacitorPlatform();
+		await api.setSecret('openai', 'sk-1');
+		expect(await api.getSecret('openai')).toBe('sk-1');
+		expect(sessionStorage.getItem('fr5a:secret:openai')).toBe('sk-1');
+		// Git goes over the browser's fetch on web, not native HTTP.
+		const fetch = vi.fn(async () => new Response('', { status: 401 }));
+		vi.stubGlobal('fetch', fetch);
+		expect(await api.syncSetup!('https://example.com/me/notes.git', 'tok')).toMatchObject({
+			ok: false,
+			error: { code: 'auth' }
+		});
+		expect(fetch).toHaveBeenCalled();
+		expect(mem.http).toHaveLength(0);
+		expect(sessionStorage.getItem(`fr5a:${TOKEN_KEY}`)).toBe('tok');
+		expect(mem.secure.size).toBe(0);
+		await api.syncForgetToken!();
+		await api.setSecret('openai', null);
+		expect(sessionStorage.getItem(`fr5a:${TOKEN_KEY}`)).toBeNull();
+		expect(await api.getSecret('openai')).toBeNull();
+	});
+
+	it('swallows FileTimes errors and drops utimes from the git fs', async () => {
+		seed('a.md', '# A');
+		await expect(setFileMtime('notes/a.md', 5)).resolves.toBeUndefined();
+		expect((createCapFs().promises as { utimes?: unknown }).utimes).toBeUndefined();
+		mem.platform = 'android';
+		await expect(setFileMtime('notes/a.md', 5)).rejects.toThrow('not implemented');
+	});
+
+	it('fires onLeave on pagehide and when the tab is hidden', async () => {
+		const api = createCapacitorPlatform();
+		const cb = vi.fn(async () => {});
+		const off = api.onLeave!(cb);
+		window.dispatchEvent(new Event('pagehide'));
+		expect(cb).toHaveBeenCalledTimes(1);
+		document.dispatchEvent(new Event('visibilitychange'));
+		expect(cb).toHaveBeenCalledTimes(1); // still visible
+		(document as { visibilityState: string }).visibilityState = 'hidden';
+		document.dispatchEvent(new Event('visibilitychange'));
+		expect(cb).toHaveBeenCalledTimes(2);
+		off();
+		window.dispatchEvent(new Event('pagehide'));
+		expect(cb).toHaveBeenCalledTimes(2);
+		expect(api.onBackButton!(() => true)).toBeTypeOf('function');
+	});
+
+	it('reads binary git files as bytes and app-written notes as text', async () => {
+		seed('a.md', '# Ä');
+		const fs = createCapFs().promises as unknown as {
+			readFile(p: string, o?: string): Promise<Uint8Array | string>;
+			writeFile(p: string, d: Uint8Array | string): Promise<void>;
+		};
+		expect(new TextDecoder().decode((await fs.readFile('/notes/a.md')) as Uint8Array)).toBe('# Ä');
+		await fs.writeFile('/notes/b.md', new TextEncoder().encode('# B'));
+		expect(mem.files.get('notes/b.md')!.data).toBeInstanceOf(Blob);
+		expect(await fs.readFile('/notes/b.md', 'utf8')).toBe('# B');
+		expect(await createCapacitorPlatform().readNote('b.md')).toBe('# B');
 	});
 });

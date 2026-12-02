@@ -28,6 +28,8 @@
 		"dist:aur": "bun run dist:linux && bash packaging/build-arch.sh",
 		"dist:win": "electron-vite build && electron-builder --win",
 		"dist:mac": "electron-vite build && electron-builder --mac",
+		"build:web": "vite build -c vite.web.config.ts",
+		"dev:web": "vite -c vite.web.config.ts --port 5198",
 		"build:android": "vite build -c vite.android.config.ts && cap sync android",
 		"apk": "bun run build:android && cd android && ./gradlew assembleDebug",
 		"apk:release": "bun run build:android && cd android && ./gradlew assembleRelease",

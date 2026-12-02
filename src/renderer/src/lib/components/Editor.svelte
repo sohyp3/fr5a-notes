@@ -153,7 +153,7 @@
 	});
 
 	/** What an `<img>` loads for an image line's `src` (relative to the open note). */
-	function imageUrl(src: string): string | null {
+	function imageUrl(src: string): string | Promise<string> | null {
 		const at = imageSource(src, app.activeDir);
 		if (!at) return null;
 		return at.kind === 'url' ? at.url : (platform.assetUrl?.(at.path) ?? null);

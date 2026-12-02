@@ -129,9 +129,10 @@ export interface PlatformApi {
 
 	/**
 	 * A URL an `<img>` can load for a workspace image (workspace-relative
-	 * path). Absent on hosts that can't show local files.
+	 * path). Absent on hosts that can't show local files. The web host reads
+	 * the file first (a `blob:` URL), so it answers with a promise.
 	 */
-	assetUrl?(path: string): string;
+	assetUrl?(path: string): string | Promise<string>;
 	/**
 	 * Write an image at workspace path `path` (its folder is created; a taken
 	 * name gets a numeric suffix). Returns the path written.

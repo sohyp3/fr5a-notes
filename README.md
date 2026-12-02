@@ -117,6 +117,19 @@ bun run build     # bundle main/preload/renderer into out/
 bun run dist      # package a Linux AppImage + .deb via electron-builder
 ```
 
+### In a browser
+
+```sh
+bun run dev:web    # dev server on http://localhost:5198
+bun run build:web  # static site in out/web — host it anywhere
+```
+
+The web build runs the phone host on Capacitor's web platform: notes live in
+the browser (IndexedDB), settings in localStorage, and API keys / the sync token
+only for the tab's session. Git sync works against an HTTPS remote that allows
+CORS, and only origins listed in `FR5A_CONNECT_SRC` at build time pass the CSP
+(AI providers included).
+
 ## Using it
 
 On first launch fr5a asks for a folder. Point it at any directory of Markdown

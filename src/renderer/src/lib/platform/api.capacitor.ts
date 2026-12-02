@@ -2,7 +2,7 @@ import { App } from '@capacitor/app';
 import { Capacitor, CapacitorHttp, registerPlugin } from '@capacitor/core';
 import { Directory, Encoding, Filesystem, type FileInfo } from '@capacitor/filesystem';
 import { Preferences } from '@capacitor/preferences';
-import { SecureStorage } from '@aparajita/capacitor-secure-storage';
+import { SecureStorage as NativeSecureStorage } from '@aparajita/capacitor-secure-storage';
 import { buildTagTree, parseTags } from '../../../../main/tags';
 import type {
 	ConflictFile,
@@ -16,7 +16,8 @@ import type {
 	SyncResponse,
 	SyncResult
 } from '../../../../shared/types';
-import { createCapFs, setFileMtime } from './git/capFs';
+import webHttp from 'isomorphic-git/http/web';
+import { createCapFs, isWeb, setFileMtime } from './git/capFs';
 import { createCapHttp, toBase64 } from './git/capHttp';
 import { classify, createIsoGitSync, GitSyncError } from './git/isoGit';
 import {
@@ -61,6 +62,11 @@ import { markdownBody } from '../../../../shared/frontmatter';
  *
  * Git sync runs isomorphic-git over Capacitor Filesystem + native HTTP; the
  * GitHub token lives only in Keystore/Keychain-backed secure storage.
+ *
+ * The web build runs this same host on Capacitor's web platform (`web`, see
+ * `webHost`): Filesystem is IndexedDB, Preferences is localStorage, HTTP is the
+ * browser's `fetch` (so CORS and the CSP's `connect-src` apply), and the
+ * native-only plugins degrade. Every difference is behind that check.
  */
 
 const DIR = Directory.Data;
@@ -178,6 +184,71 @@ function sortNotes(notes: NoteMeta[]): NoteMeta[] {
 /** Keystore-backed secure storage key prefix for harness secrets (API keys). */
 const SECRET_PREFIX = 'secret:';
 
+interface SecretStore {
+	getItem(key: string): Promise<string | null>;
+	setItem(key: string, value: string): Promise<void>;
+	remove(key: string): Promise<unknown>;
+}
+
+/**
+ * Web secrets (API keys, sync tokens) live in sessionStorage. The secure-storage
+ * plugin's web build is plain localStorage, which keeps them in clear text on
+ * disk for good; a browser has nothing like Keystore / Keychain. sessionStorage
+ * holds them for this tab's session only, then the user signs in again (the
+ * paid app's own login can hand them back).
+ */
+const sessionSecrets: SecretStore = {
+	getItem: async (key) => sessionStorage.getItem(STATE_PREFIX + key),
+	setItem: async (key, value) => sessionStorage.setItem(STATE_PREFIX + key, value),
+	remove: async (key) => sessionStorage.removeItem(STATE_PREFIX + key)
+};
+
+const IMAGE_TYPES: Record<string, string> = {
+	'.png': 'image/png',
+	'.jpg': 'image/jpeg',
+	'.jpeg': 'image/jpeg',
+	'.gif': 'image/gif',
+	'.webp': 'image/webp',
+	'.svg': 'image/svg+xml',
+	'.avif': 'image/avif',
+	'.bmp': 'image/bmp'
+};
+
+/** Web: `fetch` with a timeout and an abort handle; non-2xx comes back as data. */
+async function webRequest(
+	req: HttpRequest,
+	ctrl: AbortController,
+	onChunk?: (text: string) => void
+): Promise<HttpResponse> {
+	if (!/^https?:\/\//i.test(req.url)) throw new Error(`Only http(s) URLs are allowed: ${req.url}`);
+	const timer = setTimeout(() => ctrl.abort(), req.timeoutMs ?? 120_000);
+	try {
+		const res = await fetch(req.url, {
+			method: req.method ?? (req.body ? 'POST' : 'GET'),
+			headers: req.headers ?? {},
+			body: req.body,
+			signal: ctrl.signal
+		});
+		const headers: Record<string, string> = {};
+		res.headers.forEach((v, k) => (headers[k.toLowerCase()] = v));
+		if (!onChunk || !res.body) return { status: res.status, headers, body: await res.text() };
+		// Stream: 2xx bodies go to `onChunk` as they arrive (the harness parses SSE
+		// from them); an error body is kept whole for the caller's message.
+		const ok = res.status >= 200 && res.status < 300;
+		const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+		let body = '';
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			if (ok) onChunk(value);
+			else body += value;
+		}
+		return { status: res.status, headers, body };
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
 /**
  * CapacitorHttp serialises `data` itself; hand it parsed JSON for JSON bodies
  * so it isn't double-encoded as a string.
@@ -203,6 +274,8 @@ export const TOKEN_KEY = 'github-token';
 // --- implementation ----------------------------------------------------------
 
 export function createCapacitorPlatform(): PlatformApi {
+	const web = isWeb();
+	const SecureStorage: SecretStore = web ? sessionSecrets : NativeSecureStorage;
 	const index = new Map<string, NoteMeta>();
 	const changeListeners = new Set<() => void>();
 	const doneListeners = new Set<() => void>();
@@ -357,7 +430,8 @@ export function createCapacitorPlatform(): PlatformApi {
 	const getToken = async () => (await SecureStorage.getItem(TOKEN_KEY)) || null;
 	const git = createIsoGitSync({
 		fs: createCapFs(),
-		http: createCapHttp(),
+		// Web: the browser's fetch (CORS applies; the remote must allow it).
+		http: web ? webHttp : createCapHttp(),
 		dir: `/${NOTES_ROOT}`,
 		getToken
 	});
@@ -380,7 +454,7 @@ export function createCapacitorPlatform(): PlatformApi {
 	function repoGit(path: string) {
 		return createIsoGitSync({
 			fs: createCapFs(),
-			http: createCapHttp(),
+			http: web ? webHttp : createCapHttp(),
 			dir: `/${NOTES_ROOT}/${path}`,
 			getToken: async () => (await SecureStorage.getItem(repoTokenKey(path))) || null
 		});
@@ -458,6 +532,68 @@ export function createCapacitorPlatform(): PlatformApi {
 
 	const repoSync = (repo: string) => (repo ? repoGit(repo) : git);
 
+	// --- web: images as blob: URLs, streamed fetch -----------------------------
+
+	/**
+	 * Web images: `convertFileSrc` can't serve IndexedDB, so a picture is read
+	 * into a `blob:` URL, cached by path + mtime. Opening another note revokes
+	 * the URLs nobody asked for since the last one was opened.
+	 */
+	const blobs = new Map<string, { mtime: number; url: Promise<string>; used: boolean }>();
+	let lastRead: string | null = null;
+	function blobUrl(path: string): Promise<string> {
+		const id = safeSubdir(path);
+		return (async () => {
+			await ready;
+			const { mtime } = await Filesystem.stat({ path: rel(id), directory: DIR });
+			const hit = blobs.get(id);
+			if (hit && hit.mtime === mtime) {
+				hit.used = true;
+				return hit.url;
+			}
+			if (hit) void hit.url.then(URL.revokeObjectURL, () => {});
+			const url = (async () => {
+				const { data } = await Filesystem.readFile({ path: rel(id), directory: DIR });
+				const type = IMAGE_TYPES[extname(id).toLowerCase()] ?? '';
+				// Saved by the app as a Blob; a picture a git checkout wrote is a Blob too.
+				const blob = typeof data === 'string' ? new Blob([data], { type }) : data;
+				return URL.createObjectURL(
+					type && blob.type !== type ? blob.slice(0, blob.size, type) : blob
+				);
+			})();
+			blobs.set(id, { mtime, url, used: true });
+			url.catch(() => blobs.delete(id));
+			return url;
+		})();
+	}
+	function noteSwitched(id: string): void {
+		if (!web || id === lastRead) return;
+		lastRead = id;
+		for (const [path, b] of blobs) {
+			if (b.used) b.used = false;
+			else {
+				blobs.delete(path);
+				void b.url.then(URL.revokeObjectURL, () => {});
+			}
+		}
+	}
+
+	/** In-flight web requests by id, for `httpAbort`. */
+	const requests = new Map<string, AbortController>();
+	async function webStream(
+		id: string,
+		req: HttpRequest,
+		onChunk: (text: string) => void
+	): Promise<HttpResponse> {
+		const ctrl = new AbortController();
+		requests.set(id, ctrl);
+		try {
+			return await webRequest(req, ctrl, onChunk);
+		} finally {
+			requests.delete(id);
+		}
+	}
+
 	void App.addListener('resume', () => {
 		void ready.then(rebuild).then(() => {
 			for (const cb of changeListeners) cb();
@@ -493,6 +629,7 @@ export function createCapacitorPlatform(): PlatformApi {
 
 		async readNote(id) {
 			await ready;
+			noteSwitched(id);
 			return readRaw(id);
 		},
 		async writeNote(id, content) {
@@ -523,8 +660,9 @@ export function createCapacitorPlatform(): PlatformApi {
 				await PdfExport.print({ jobName });
 			} catch (err) {
 				// iOS before its Swift twin is registered: best-effort fallback to
-				// the WKWebView's own print sheet. Android's failure is real.
-				if (Capacitor.getPlatform() !== 'ios') throw err;
+				// the WKWebView's own print sheet. Android's failure is real. A
+				// browser has no PdfExport at all: its own print dialog saves a PDF.
+				if (Capacitor.getPlatform() !== 'ios' && !web) throw err;
 				window.print();
 			}
 			return 'opened';
@@ -678,8 +816,9 @@ export function createCapacitorPlatform(): PlatformApi {
 		},
 
 		// Native HTTP: no CORS, but no streaming either — the harness parses the
-		// buffered body (SSE included) in one go.
+		// buffered body (SSE included) in one go. Web: the browser's fetch, streamed.
 		async httpFetch(req): Promise<HttpResponse> {
+			if (web) return webRequest(req, new AbortController());
 			if (!/^https?:\/\//i.test(req.url))
 				throw new Error(`Only http(s) URLs are allowed: ${req.url}`);
 			const timeout = req.timeoutMs ?? 120_000;
@@ -698,6 +837,15 @@ export function createCapacitorPlatform(): PlatformApi {
 			return { status: res.status, headers, body };
 		},
 
+		...(web
+			? {
+					httpStream: webStream,
+					async httpAbort(id: string) {
+						requests.get(id)?.abort();
+					}
+				}
+			: {}),
+
 		async getSecret(name) {
 			return ((await SecureStorage.getItem(SECRET_PREFIX + name)) as string | null) || null;
 		},
@@ -707,6 +855,7 @@ export function createCapacitorPlatform(): PlatformApi {
 		},
 
 		assetUrl(path) {
+			if (web) return blobUrl(path);
 			// Served by Capacitor's local server (same origin as the app).
 			const file = `file://${rootUri}/${path.split('/').map(encodeURIComponent).join('/')}`;
 			return Capacitor.convertFileSrc(file);
@@ -717,10 +866,11 @@ export function createCapacitorPlatform(): PlatformApi {
 			if (!dest || !isAssetPathAllowed(dest)) throw new Error(`Not an image path: ${path}`);
 			const id = await uniqueId(dest);
 			// Not a note: no reindex; the change event lets the sidebar learn of a new folder.
+			// Web stores data as given, so binary goes in as a Blob (see capFs.ts).
 			await Filesystem.writeFile({
 				path: rel(id),
 				directory: DIR,
-				data: toBase64(data),
+				data: web ? new Blob([data as BlobPart]) : toBase64(data),
 				recursive: true
 			});
 			emitChange();
@@ -964,6 +1114,8 @@ export function createCapacitorPlatform(): PlatformApi {
 		},
 
 		onBackButton(cb) {
+			// A browser's back button is its own; there's no app to exit.
+			if (web) return () => {};
 			const handle = App.addListener('backButton', () => {
 				if (!cb()) void App.exitApp();
 			});
@@ -971,6 +1123,19 @@ export function createCapacitorPlatform(): PlatformApi {
 		},
 
 		onLeave(cb) {
+			if (web) {
+				// The tab closing, reloading or going to the background.
+				const hidden = () => {
+					if (document.visibilityState === 'hidden') void cb();
+				};
+				const hide = () => void cb();
+				window.addEventListener('pagehide', hide);
+				document.addEventListener('visibilitychange', hidden);
+				return () => {
+					window.removeEventListener('pagehide', hide);
+					document.removeEventListener('visibilitychange', hidden);
+				};
+			}
 			const handle = App.addListener('pause', () => void cb());
 			return () => void handle.then((h) => h.remove());
 		},

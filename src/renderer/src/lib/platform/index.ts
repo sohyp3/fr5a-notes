@@ -10,6 +10,9 @@ function selectPlatform(): PlatformApi {
 	if (isDesktop()) return createDesktopPlatform();
 	const id = Capacitor.getPlatform();
 	if (id === 'android' || id === 'ios') return createCapacitorPlatform();
+	// The browser build (vite.web.config.ts): the same host on Capacitor's web
+	// platform — notes in IndexedDB, state in localStorage.
+	if (id === 'web' && import.meta.env.VITE_FR5A_WEB === '1') return createCapacitorPlatform();
 	throw new Error('fr5a: no platform implementation available for this host');
 }
 
