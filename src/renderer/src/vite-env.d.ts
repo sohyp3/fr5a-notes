@@ -5,6 +5,10 @@
 import type { Api } from '../../preload/index';
 
 declare global {
+	interface ImportMetaEnv {
+		/** Space-separated origins the CSP lets the renderer fetch (build-info.ts `connectSrc`). */
+		readonly VITE_FR5A_CONNECT_SRC: string;
+	}
 	interface Window {
 		api: Api;
 	}
