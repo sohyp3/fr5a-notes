@@ -5,6 +5,6 @@ export default defineConfig({
 	resolve: { alias: [{ find: /^openpgp\/lightweight$/, replacement: 'openpgp' }] },
 	test: {
 		environment: 'node',
-		include: ['src/**/*.test.ts']
+		include: ['src/**/*.test.ts', 'extensions/**/*.test.ts']
 	}
 });

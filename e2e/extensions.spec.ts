@@ -1,6 +1,7 @@
-import { expect, test, type Browser, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { desktopPage, layoutOf, openExtensionsSettings } from './extHelpers';
 import { installFakeApi } from './fakeApi';
 
 const helloFixturePath = resolve(import.meta.dirname, 'fixtures/hello.fr5ax');
@@ -16,33 +17,6 @@ const helloPkg = JSON.parse(readFileSync(helloFixturePath, 'utf8')) as {
 	};
 	files: Record<string, string>;
 };
-
-async function desktopPage(browser: Browser): Promise<Page> {
-	const ctx = await browser.newContext({
-		viewport: { width: 1440, height: 900 },
-		isMobile: false,
-		hasTouch: false
-	});
-	return ctx.newPage();
-}
-
-const layoutOf = (page: Page) => page.locator('.body').getAttribute('data-layout');
-
-async function openExtensionsSettings(page: Page, kind: 'phone' | 'desktop'): Promise<void> {
-	if (kind === 'phone') {
-		await page.getByRole('button', { name: 'More' }).click();
-		await page.getByRole('menuitem', { name: 'Settings' }).click();
-	} else {
-		await page.keyboard.press('Control+,');
-	}
-	const settings = page.locator('.view-overlay .settings');
-	await expect(settings).toBeVisible();
-	const nav = settings.getByRole('navigation', { name: 'Settings sections' });
-	if (await nav.isVisible()) {
-		await nav.getByRole('button', { name: /Extensions/ }).click();
-	}
-	await expect(settings.getByRole('button', { name: 'Install from file…' })).toBeVisible();
-}
 
 for (const kind of ['phone', 'desktop'] as const) {
 	test(`${kind}: installed extension loads at startup, owns Work, and creates notes`, async ({

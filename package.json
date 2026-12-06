@@ -13,6 +13,7 @@
 	"scripts": {
 		"dev": "electron-vite dev",
 		"build": "electron-vite build",
+		"ext": "bun scripts/build-ext.ts",
 		"start": "electron-vite preview",
 		"postinstall": "electron-builder install-app-deps",
 		"rebuild": "electron-rebuild -f -w better-sqlite3",

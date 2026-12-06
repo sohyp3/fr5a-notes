@@ -82,6 +82,7 @@ import TextCursor from '@lucide/svelte/icons/text-cursor';
 import TextCursorInput from '@lucide/svelte/icons/text-cursor-input';
 import Trash2 from '@lucide/svelte/icons/trash-2';
 import Undo2 from '@lucide/svelte/icons/undo-2';
+import Wallet from '@lucide/svelte/icons/wallet';
 import X from '@lucide/svelte/icons/x';
 import Workflow from '@lucide/svelte/icons/workflow';
 import StickyNote from '@lucide/svelte/icons/sticky-note';
@@ -187,7 +188,8 @@ export const ICONS = {
 	addRow: BetweenHorizontalEnd,
 	addColumn: BetweenVerticalEnd,
 	// extensions
-	puzzle: Puzzle
+	puzzle: Puzzle,
+	wallet: Wallet
 } as const satisfies Record<string, Component>;
 
 export type IconName = keyof typeof ICONS;

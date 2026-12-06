@@ -1,0 +1,143 @@
+import { createRequire } from 'node:module';
+import { basename, dirname, resolve } from 'node:path';
+import { svelte, vitePreprocess } from '@sveltejs/vite-plugin-svelte';
+import type { InlineConfig, Plugin } from 'vite';
+
+const require = createRequire(import.meta.url);
+
+/** Oldest WebView target, matching `vite.android.config.ts`. */
+export const EXT_TARGET = 'chrome92';
+
+/**
+ * Post-Chromium-92 ES/web APIs to auto-polyfill with `core-js` only when they
+ * actually appear in the built bundle (same baseline as `vite.android.config.ts`).
+ */
+const POLYFILL_RULES: readonly { pattern: RegExp; imports: readonly string[] }[] = [
+	{
+		pattern: /\.\s*findLast\s*\(/,
+		imports: ['core-js/actual/array/find-last']
+	},
+	{
+		pattern: /\.\s*findLastIndex\s*\(/,
+		imports: ['core-js/actual/array/find-last-index']
+	},
+	{
+		pattern: /\bstructuredClone\b/,
+		imports: ['core-js/actual/structured-clone']
+	},
+	{
+		pattern: /\bObject\.hasOwn\b/,
+		imports: ['core-js/actual/object/has-own']
+	},
+	{
+		pattern: /\.\s*at\s*\(/,
+		imports: [
+			'core-js/actual/array/at',
+			'core-js/actual/string/at',
+			'core-js/actual/typed-array/at'
+		]
+	},
+	{
+		pattern: /\.\s*toSorted\s*\(/,
+		imports: ['core-js/actual/array/to-sorted']
+	},
+	{
+		pattern: /\.\s*toReversed\s*\(/,
+		imports: ['core-js/actual/array/to-reversed']
+	},
+	{
+		pattern: /\.\s*toSpliced\s*\(/,
+		imports: ['core-js/actual/array/to-spliced']
+	},
+	{
+		pattern: /\bObject\.groupBy\b/,
+		imports: ['core-js/actual/object/group-by']
+	},
+	{
+		pattern: /\bPromise\.withResolvers\b/,
+		imports: ['core-js/actual/promise/with-resolvers']
+	}
+];
+
+/** Inspect compiled JS output and return the `core-js` imports needed for Chromium 92. */
+export function detectPolyfills(code: string): string[] {
+	const needed: string[] = [];
+	const seen = new Set<string>();
+	for (const rule of POLYFILL_RULES) {
+		if (!rule.pattern.test(code)) continue;
+		for (const imp of rule.imports) {
+			if (seen.has(imp)) continue;
+			seen.add(imp);
+			needed.push(imp);
+		}
+	}
+	return needed;
+}
+
+/**
+ * Shared Vite library build config for one extension JS entry.
+ * Outputs a single classic IIFE file with Svelte CSS injected by JS, targeting Chromium 92.
+ */
+export function extBuild(
+	name: string,
+	entry: string,
+	outFile: string,
+	polyfills: readonly string[] = []
+): InlineConfig {
+	const resolvedEntry = resolve(entry);
+	const resolvedOut = resolve(outFile);
+	const safeName = `__fr5a_ext_${name.replace(/[^a-zA-Z0-9_$]/g, '_')}`;
+	const plugins: NonNullable<InlineConfig['plugins']> = [
+		svelte({
+			configFile: false,
+			preprocess: vitePreprocess(),
+			compilerOptions: {
+				runes: true,
+				css: 'injected'
+			}
+		})
+	];
+
+	if (polyfills.length > 0) {
+		const header = polyfills
+			.map((imp) => `import ${JSON.stringify(require.resolve(imp))};`)
+			.join('\n');
+		const injectPolyfills: Plugin = {
+			name: 'fr5a-ext-polyfills',
+			enforce: 'pre',
+			transform(code, id) {
+				if (resolve(id.split('?')[0]) !== resolvedEntry) return null;
+				return `${header}\n${code}`;
+			}
+		};
+		plugins.unshift(injectPolyfills);
+	}
+
+	return {
+		configFile: false,
+		logLevel: 'warn',
+		define: {
+			'process.env.NODE_ENV': '"production"'
+		},
+		plugins,
+		build: {
+			outDir: dirname(resolvedOut),
+			emptyOutDir: false,
+			target: EXT_TARGET,
+			minify: true,
+			cssCodeSplit: false,
+			sourcemap: false,
+			lib: {
+				entry: resolvedEntry,
+				name: safeName,
+				formats: ['iife'],
+				fileName: () => basename(resolvedOut)
+			},
+			rolldownOptions: {
+				output: {
+					codeSplitting: false
+				}
+			}
+		}
+	};
+}
