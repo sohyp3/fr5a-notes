@@ -33,6 +33,8 @@ export interface HarnessAdapter {
 	/** Optional full orchestrator. Must obey abort, events and in-place history contract. */
 	run?(options: LoopOptions): Promise<'done' | 'max-steps'>;
 }
+/** Mounts an extension UI into a host element and returns a cleanup function. */
+export type MountFn = (el: HTMLElement) => () => void;
 /** A Settings section, listed after the built-in ones (selected as `ext:<id>`). */
 export interface ExtensionSettingsSection {
 	id: string;
@@ -40,14 +42,16 @@ export interface ExtensionSettingsSection {
 	icon: IconName;
 	/** One line under the label in the phone section list. */
 	desc: string;
-	component: Component;
+	component?: Component;
+	mount?: MountFn;
 }
 /** A primary view: a full-screen area beside the notes UI (e.g. an Agent screen). */
 export interface ExtensionView {
 	id: string;
 	label: string;
 	icon: IconName;
-	component: Component;
+	component?: Component;
+	mount?: MountFn;
 }
 /** How the app shell starts. At most one extension may provide it. */
 export interface ExtensionShell {
@@ -68,6 +72,8 @@ export interface AppExtension {
 	views?: readonly ExtensionView[];
 	/** Labs switch + start view; only one extension may provide it. */
 	shell?: ExtensionShell;
+	/** Workspace folder paths (no leading/trailing `/`) owned by this extension; read reactively. */
+	ownedFolders?(): readonly string[];
 	/** Only guarded host tools are supplied. Names must not shadow built-ins. */
 	tools?(hostTools: readonly Tool[]): readonly Tool[];
 	/** Register resources here and release them when unregistered. */
@@ -93,11 +99,17 @@ export class ExtensionRegistry {
 	register(extension: AppExtension): () => void {
 		if (!/^[a-z][a-z0-9.-]*$/.test(extension.id) || this.entries.has(extension.id))
 			throw new Error(`Invalid or duplicate extension ID: ${extension.id}`);
-		for (const section of extension.settings ?? [])
+		for (const section of extension.settings ?? []) {
 			if ((BUILTIN_SETTINGS_IDS as readonly string[]).includes(section.id))
 				throw new Error(`Settings section shadows a built-in one: ${section.id}`);
-		for (const view of extension.views ?? [])
+			if (Boolean(section.component) === Boolean(section.mount))
+				throw new Error(`Settings section must provide component or mount: ${section.id}`);
+		}
+		for (const view of extension.views ?? []) {
 			if (view.id === 'notes') throw new Error('A view may not use the id "notes"');
+			if (Boolean(view.component) === Boolean(view.mount))
+				throw new Error(`View must provide component or mount: ${view.id}`);
+		}
 		if (extension.shell && this.shell())
 			throw new Error(`A second extension provides the shell: ${extension.id}`);
 		for (const key of [
@@ -156,6 +168,12 @@ export class ExtensionRegistry {
 	}
 	shell(): ExtensionShell | undefined {
 		return this.all().find((e) => e.shell)?.shell;
+	}
+	ownedFolders(): string[] {
+		return this.all()
+			.flatMap((e) => e.ownedFolders?.() ?? [])
+			.map((f) => f.replace(/^\/+|\/+$/g, ''))
+			.filter(Boolean);
 	}
 	modes(): Skill[] {
 		return this.all().flatMap((e) => e.modes ?? []);

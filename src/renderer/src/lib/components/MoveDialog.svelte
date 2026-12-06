@@ -40,6 +40,8 @@
 			// A folder can't go into itself or anything below it.
 			if (req?.kind === 'folder' && (n.path === req.path || n.path.startsWith(`${req.path}/`)))
 				continue;
+			// Extension-owned folders aren't targets for user notes.
+			if (app.ownedParent(n.path)) continue;
 			out.push({ path: n.path, label: n.name, depth });
 			flatten(n.children, depth + 1, out);
 		}
@@ -59,7 +61,8 @@
 		const typed = cleanFolder(query);
 		const exists = typed && app.folderExists(typed);
 		const blocked =
-			req?.kind === 'folder' && (typed === req.path || typed.startsWith(`${req.path}/`));
+			(req?.kind === 'folder' && (typed === req.path || typed.startsWith(`${req.path}/`))) ||
+			!!app.ownedParent(typed);
 		if (typed && !exists && !blocked)
 			hits.push({ path: typed, label: `New folder “${typed}”`, depth: 0, create: true });
 		return hits;

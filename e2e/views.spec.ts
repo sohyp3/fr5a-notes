@@ -118,4 +118,170 @@ for (const kind of ['phone', 'desktop'] as const) {
 			await expect(editor).toBeVisible();
 		}
 	});
+
+	test(`${kind}: mounted view + settings section render, clean up, and ownedFolders hide Work`, async ({
+		page: phonePage,
+		browser
+	}, info) => {
+		test.skip(info.project.name !== 'phone 390x844', 'one run per layout is enough');
+		const page = kind === 'phone' ? phonePage : await desktopPage(browser);
+		await page.addInitScript(installFakeApi);
+		await page.addInitScript(() => {
+			// Give Work/plan.md and hello.md distinct tags to confirm owned folders leave tags too.
+			const api = (
+				window as unknown as {
+					api: {
+						listNotes(): Promise<{ id: string; tags: string[] }[]>;
+					};
+				}
+			).api;
+			const origListNotes = api.listNotes.bind(api);
+			api.listNotes = async () =>
+				(await origListNotes()).map((note) => ({
+					...note,
+					tags: note.id === 'Work/plan.md' ? ['workonly'] : ['general']
+				}));
+
+			const win = window as unknown as {
+				__mountedDestroyed: number;
+				__mountedSettingsDestroyed: number;
+				__flakyMounted: number;
+				__fr5aTestExtensions: unknown[];
+			};
+			win.__mountedDestroyed = 0;
+			win.__mountedSettingsDestroyed = 0;
+			win.__flakyMounted = 0;
+			win.__fr5aTestExtensions = [
+				{
+					id: 'test-mounted',
+					ownedFolders: () => ['Work'],
+					views: [
+						{
+							id: 'mounted',
+							label: 'Mounted',
+							icon: 'ai',
+							mount: (el: HTMLElement) => {
+								const p = document.createElement('p');
+								p.textContent = 'mounted';
+								el.appendChild(p);
+								return () => {
+									win.__mountedDestroyed += 1;
+									p.remove();
+								};
+							}
+						},
+						{
+							id: 'flaky',
+							label: 'Flaky',
+							icon: 'graph',
+							mount: (el: HTMLElement) => {
+								win.__flakyMounted += 1;
+								if (win.__flakyMounted === 1) throw new Error('boom on mount');
+								const p = document.createElement('p');
+								p.textContent = 'recovered';
+								el.appendChild(p);
+								return () => {
+									p.remove();
+								};
+							}
+						}
+					],
+					settings: [
+						{
+							id: 'mounted-sec',
+							label: 'Mounted section',
+							icon: 'settings',
+							desc: 'Mounted settings test',
+							mount: (el: HTMLElement) => {
+								const p = document.createElement('p');
+								p.textContent = 'mounted settings';
+								el.appendChild(p);
+								return () => {
+									win.__mountedSettingsDestroyed += 1;
+									p.remove();
+								};
+							}
+						}
+					]
+				}
+			];
+		});
+		await page.goto('/');
+		expect(await layoutOf(page)).toBe(kind);
+
+		// Owned folder `Work` and its tag `#workonly` are absent from the sidebar.
+		const sidebar = page.locator('.sidebar-wrap');
+		await expect(sidebar.getByRole('button', { name: /^All Notes 1$/ })).toBeVisible();
+		await expect(sidebar).not.toContainText('Work');
+		await expect(sidebar).not.toContainText('workonly');
+		await expect(sidebar).toContainText('general');
+
+		// All Notes and search omit `Work/plan.md`.
+		await sidebar.getByRole('button', { name: /^All Notes/ }).click();
+		const list = page.locator('.list-wrap');
+		await expect(list).toContainText('Hello');
+		await expect(list).not.toContainText('Plan');
+		await list.getByLabel('Search notes').fill('plan');
+		await expect(list).not.toContainText('Plan');
+		await list.getByLabel('Search notes').fill('');
+		await expect(list).toContainText('Hello');
+
+		// MoveDialog omits owned folder `Work` both from the list and as a new-folder target.
+		if (kind === 'desktop') {
+			await list.getByText('Hello', { exact: true }).click({ button: 'right' });
+			await page.getByRole('menuitem', { name: 'Move to…' }).click();
+			const picker = page.getByRole('dialog', { name: /Move/ });
+			await expect(picker).toBeVisible();
+			await expect(picker.getByRole('option', { name: /Work/ })).toHaveCount(0);
+			await picker.getByLabel('Find or create a folder').fill('Work');
+			await expect(picker).toContainText('No folders match.');
+			await picker.getByRole('button', { name: 'Cancel' }).click();
+		}
+
+		// Primary view mounts through `MountFn`, stays mounted while hidden.
+		const views = page.getByRole('group', { name: 'Views' });
+		await views.getByRole('button', { name: 'Mounted' }).click();
+		await expect(page.locator('.primary-view[data-view="mounted"] .ext-mount')).toContainText(
+			'mounted'
+		);
+		await views.getByRole('button', { name: 'Notes' }).click();
+		await expect(page.locator('.primary-views')).toBeHidden();
+		expect(
+			await page.evaluate(
+				() => (window as unknown as { __mountedDestroyed: number }).__mountedDestroyed
+			)
+		).toBe(0);
+
+		// A throwing `mount` lands in the view's retry boundary and recovers on Try again.
+		await views.getByRole('button', { name: 'Flaky' }).click();
+		const flaky = page.locator('.primary-view[data-view="flaky"]');
+		await expect(flaky.getByRole('alert')).toContainText('boom on mount');
+		await flaky.getByRole('button', { name: 'Try again' }).click();
+		await expect(flaky.locator('.ext-mount')).toContainText('recovered');
+
+		// Mounted Settings section renders, runs destroy on switch, and General omits owned folders.
+		if (kind === 'phone') {
+			await page.getByRole('button', { name: 'More' }).click();
+			await page.getByRole('menuitem', { name: 'Settings' }).click();
+		} else {
+			await views.getByRole('button', { name: 'Notes' }).click();
+			await page.getByRole('button', { name: 'Settings' }).click();
+		}
+		const settings = page.locator('.view-overlay .settings');
+		await expect(settings).toBeVisible();
+		await settings.getByRole('button', { name: /Mounted section/ }).click();
+		await expect(settings.locator('.ext-mount')).toContainText('mounted settings');
+		if (kind === 'phone') {
+			await settings.getByRole('button', { name: 'All settings' }).click();
+		}
+		await settings.getByRole('button', { name: /General/ }).click();
+		await expect(settings).not.toContainText('Hidden folders');
+		await expect(settings).not.toContainText('Work');
+		expect(
+			await page.evaluate(
+				() =>
+					(window as unknown as { __mountedSettingsDestroyed: number }).__mountedSettingsDestroyed
+			)
+		).toBe(1);
+	});
 }

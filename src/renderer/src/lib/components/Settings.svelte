@@ -16,7 +16,8 @@
 	import { ACCENTS } from '../accents';
 	import { SHORTCUTS, VIM_SHORTCUTS as vimShortcuts, shortcutOn } from '../shortcuts';
 	import { ms } from '../motion';
-	import { extensions } from '../extensions/registry';
+	import { extensions, type MountFn } from '../extensions/registry';
+	import Mounted from '../extensions/Mounted.svelte';
 	import { runStorageMigration, scanStorage, type StorageScan } from '../storage';
 	import {
 		BAR_ICONS,
@@ -38,6 +39,7 @@
 		icon: IconName;
 		desc: string;
 		component?: Component;
+		mount?: MountFn;
 	};
 	const BUILTIN_SECTIONS: Section[] = [
 		{ id: 'general', label: 'General', icon: 'note', desc: 'Notes folder, opening notes' },
@@ -75,6 +77,7 @@
 	];
 
 	const shortcuts = $derived(SHORTCUTS.filter((sc) => shortcutOn(sc, s)));
+	const visibleHiddenFolders = $derived(s.hiddenFolders.filter((f) => !app.ownedParent(f)));
 
 	const section = $derived(SECTIONS.find((x) => x.id === app.settingsSection) ?? SECTIONS[0]);
 	// Phones: a list of sections first, then one section at a time.
@@ -282,14 +285,14 @@
 								</div>
 							</div>
 						</section>
-						{#if s.hiddenFolders.length}
+						{#if visibleHiddenFolders.length}
 							<section class="group">
 								<h3>Hidden folders</h3>
 								<p class="prose">
 									Kept out of the sidebar, All Notes, tags and search. They stay on disk and keep
 									syncing.
 								</p>
-								{#each s.hiddenFolders as f (f)}
+								{#each visibleHiddenFolders as f (f)}
 									<div class="row">
 										<div class="label">
 											<span class="name">{f.split('/').pop()}</span>
@@ -690,9 +693,13 @@
 							<strong>Mod</strong> is <kbd>⌘</kbd> on macOS and <kbd>Ctrl</kbd> on Linux / Windows.
 							<kbd>Mod</kbd> + <kbd>/</kbd> shows this list anywhere.
 						</p>
-					{:else if section.component}
+					{:else if section.component || section.mount}
 						<svelte:boundary>
-							<section.component />
+							{#if section.component}
+								<section.component />
+							{:else if section.mount}
+								<Mounted mount={section.mount} />
+							{/if}
 							{#snippet failed(error, reset)}
 								<p class="prose" role="alert">
 									This section could not open: {error instanceof Error

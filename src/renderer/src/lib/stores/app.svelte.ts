@@ -43,6 +43,7 @@ import type { Editor } from '@tiptap/core';
 import type { Vault } from '../vault/vault.svelte';
 import type { SettingsSection } from '../settingsSections';
 import { createSubscriber } from 'svelte/reactivity';
+import { buildTagTree } from '../../../../main/tags';
 import { extensions, type ExtensionView } from '../extensions/registry';
 
 /**
@@ -216,7 +217,7 @@ class AppState {
 	// Index data is only ever replaced whole (fresh from the host), never
 	// mutated: raw state skips proxying every note.
 	notes = $state.raw<NoteMeta[]>([]);
-	tags = $state.raw<TagNode[]>([]);
+	private rawTags = $state.raw<TagNode[]>([]);
 	/** Every workspace sub-directory (incl. empty ones), workspace-relative. */
 	folders = $state.raw<string[]>([]);
 
@@ -359,6 +360,12 @@ class AppState {
 		return extensions.views();
 	}
 
+	/** Workspace folders claimed by extensions (kept out of notes UI, still synced & visible to AI). */
+	ownedFolders = $derived.by((): string[] => {
+		this.extTrack();
+		return extensions.ownedFolders();
+	});
+
 	/** The extension view on screen, if any (with Labs off, the first one by default). */
 	get activeView(): ExtensionView | undefined {
 		const views = this.primaryViews;
@@ -449,19 +456,34 @@ class AppState {
 	chatNotes = $derived(this.notes.filter((n) => isAppNotePath(n.id)));
 	/** The note list shows the saved AI chats. */
 	chatsOpen = $derived(this.selectedFolder !== null && isAppNotePath(this.selectedFolder));
-	/** Notes and folders the sidebar shows (hidden folders and saved chats left out). */
-	listedNotes = $derived(
-		this.notes.filter(
-			(n) =>
-				!isAppNotePath(n.id) &&
-				!(this.settings.hiddenFolders.length && this.hiddenParent(parentOf(n.id)))
-		)
-	);
-	listedFolders = $derived(
-		this.settings.hiddenFolders.length
-			? this.folders.filter((f) => !this.hiddenParent(f))
-			: this.folders
-	);
+	/** Notes and folders the sidebar shows (hidden / extension-owned folders and saved chats left out). */
+	listedNotes = $derived.by(() => {
+		const checkHidden = this.settings.hiddenFolders.length > 0;
+		const checkOwned = this.ownedFolders.length > 0;
+		return this.notes.filter((n) => {
+			if (isAppNotePath(n.id)) return false;
+			if (!checkHidden && !checkOwned) return true;
+			const dir = parentOf(n.id);
+			return !(checkHidden && this.hiddenParent(dir)) && !(checkOwned && this.ownedParent(dir));
+		});
+	});
+	listedFolders = $derived.by(() => {
+		const checkHidden = this.settings.hiddenFolders.length > 0;
+		const checkOwned = this.ownedFolders.length > 0;
+		if (!checkHidden && !checkOwned) return this.folders;
+		return this.folders.filter(
+			(f) => !(checkHidden && this.hiddenParent(f)) && !(checkOwned && this.ownedParent(f))
+		);
+	});
+	/** Tag tree shown in the sidebar (drops tags from extension-owned folders). */
+	tags = $derived.by((): TagNode[] => {
+		if (!this.ownedFolders.length) return this.rawTags;
+		return buildTagTree(
+			this.notes
+				.filter((n) => !isAppNotePath(n.id) && !this.ownedParent(parentOf(n.id)))
+				.flatMap((n) => n.tags.map((tag) => ({ tag, noteId: n.id })))
+		);
+	});
 	/** The AI may read encrypted notes now: allowed (Settings → Advanced → Encryption) and unlocked. */
 	aiReadsEncrypted = $derived(!!this.vault?.unlocked && this.settings.aiReadsEncrypted);
 	/** Notes the AI harness may see: encrypted ones only while `aiReadsEncrypted`. */
@@ -485,13 +507,20 @@ class AppState {
 			);
 		}
 		// Browsing into a hidden folder (from Settings) shows it; everything else leaves it out.
+		// Extension-owned folders are never browsable here.
 		const browsing = this.selectedFolder ? this.hiddenParent(this.selectedFolder) : null;
+		const checkHidden = this.settings.hiddenFolders.length > 0;
+		const checkOwned = this.ownedFolders.length > 0;
 		const chats = this.chatsOpen;
 		return this.notes.filter((n) => {
 			// Saved chats show only under "AI chats" (and nothing else does there).
 			if (isAppNotePath(n.id) !== chats) return false;
-			const hiddenIn = this.hiddenParent(parentOf(n.id));
-			if (hiddenIn && hiddenIn !== browsing) return false;
+			const dir = parentOf(n.id);
+			if (checkOwned && this.ownedParent(dir)) return false;
+			if (checkHidden) {
+				const hiddenIn = this.hiddenParent(dir);
+				if (hiddenIn && hiddenIn !== browsing) return false;
+			}
 			if (this.selectedFolder !== null) {
 				const folder = this.selectedFolder;
 				const dir = n.id.includes('/') ? n.id.slice(0, n.id.lastIndexOf('/')) : '';
@@ -722,7 +751,7 @@ class AppState {
 	async refresh(): Promise<void> {
 		if (!this.workspace) {
 			this.notes = [];
-			this.tags = [];
+			this.rawTags = [];
 			this.folders = [];
 			return;
 		}
@@ -733,7 +762,7 @@ class AppState {
 			platform.listFolders()
 		]);
 		this.notes = notes;
-		this.tags = tags;
+		this.rawTags = tags;
 		this.trashNotes = trash;
 		this.folders = folders;
 		// The open note was deleted under us (a pull, another app): close it, and
@@ -1838,6 +1867,12 @@ class AppState {
 		return this.settings.hiddenFolders.find((f) => path === f || path.startsWith(`${f}/`)) ?? null;
 	}
 
+	/** The extension-owned folder that keeps `path` (a folder, '' = root) out of the notes UI, or null. */
+	ownedParent(path: string): string | null {
+		if (!path) return null;
+		return this.ownedFolders.find((f) => path === f || path.startsWith(`${f}/`)) ?? null;
+	}
+
 	/** Keep a folder out of the sidebar / All Notes, or bring it back. */
 	setFolderListed(path: string, listed: boolean): void {
 		this.folderMenu = null;
@@ -1855,6 +1890,7 @@ class AppState {
 
 	/** Open a hidden folder's notes (from Settings): the list shows them while it's selected. */
 	openHiddenFolder(path: string): void {
+		if (this.ownedParent(path)) return;
 		this.view = 'editor';
 		this.trashOpen = false;
 		this.selectedTag = null;

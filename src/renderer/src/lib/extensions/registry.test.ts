@@ -7,7 +7,8 @@ import {
 	runExtensionHarness,
 	saveExtState,
 	type ExtStateStore,
-	type DocumentContext
+	type DocumentContext,
+	type MountFn
 } from './registry';
 import type { LoopOptions } from '../harness/loop';
 import { toolsForRun, type Tool, type ToolDeps } from '../harness/tools';
@@ -83,6 +84,92 @@ describe('trusted extension registry', () => {
 		unregister();
 		expect(registry.views()).toEqual([]);
 		expect(registry.shell()).toBeUndefined();
+	});
+	it('accepts mount-based views and settings sections, and rejects both or neither', () => {
+		const registry = new ExtensionRegistry();
+		const mount: MountFn = () => () => {};
+		const svelteComponent = component as unknown as Component;
+		const activate = vi.fn();
+
+		const unregister = registry.register({
+			id: 'mounted',
+			views: [{ id: 'money', label: 'Money', icon: 'ai', mount }],
+			settings: [
+				{ id: 'money-set', label: 'Money', icon: 'settings', desc: 'Ledger settings', mount }
+			]
+		});
+		expect(registry.views().map((v) => v.id)).toEqual(['money']);
+		expect(registry.settingsSections().map((s) => s.id)).toEqual(['money-set']);
+
+		// View with both or neither throws atomically.
+		expect(() =>
+			registry.register({
+				id: 'view-both',
+				views: [{ id: 'v1', label: 'V1', icon: 'ai', component: svelteComponent, mount }],
+				activate
+			})
+		).toThrow('component or mount');
+		expect(() =>
+			registry.register({
+				id: 'view-neither',
+				views: [{ id: 'v2', label: 'V2', icon: 'ai' }],
+				activate
+			})
+		).toThrow('component or mount');
+
+		// Settings section with both or neither throws atomically.
+		expect(() =>
+			registry.register({
+				id: 'sec-both',
+				settings: [
+					{
+						id: 's1',
+						label: 'S1',
+						icon: 'settings',
+						desc: 'Desc',
+						component: svelteComponent,
+						mount
+					}
+				],
+				activate
+			})
+		).toThrow('component or mount');
+		expect(() =>
+			registry.register({
+				id: 'sec-neither',
+				settings: [{ id: 's2', label: 'S2', icon: 'settings', desc: 'Desc' }],
+				activate
+			})
+		).toThrow('component or mount');
+
+		expect(activate).not.toHaveBeenCalled();
+		expect(registry.all()).toHaveLength(1);
+		unregister();
+		expect(registry.views()).toEqual([]);
+		expect(registry.settingsSections()).toEqual([]);
+	});
+	it('collects ownedFolders across extensions and empties on unregister', () => {
+		const registry = new ExtensionRegistry();
+		expect(registry.ownedFolders()).toEqual([]);
+		let moneyFolders = ['Money'];
+		const offA = registry.register({
+			id: 'a',
+			ownedFolders: () => moneyFolders
+		});
+		const offB = registry.register({
+			id: 'b',
+			ownedFolders: () => ['/Work/', '', 'Archive/2026']
+		});
+		expect(registry.ownedFolders()).toEqual(['Money', 'Work', 'Archive/2026']);
+
+		// Live updates from reactive getters are observed.
+		moneyFolders = ['Ledger'];
+		expect(registry.ownedFolders()).toEqual(['Ledger', 'Work', 'Archive/2026']);
+
+		offA();
+		expect(registry.ownedFolders()).toEqual(['Work', 'Archive/2026']);
+		offB();
+		expect(registry.ownedFolders()).toEqual([]);
 	});
 	it("keeps each extension's state in its own entry of the ext key", async () => {
 		const state: Record<string, unknown> = {};

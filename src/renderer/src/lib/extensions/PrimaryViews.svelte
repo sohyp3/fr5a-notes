@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { getAppState } from '../stores/app.svelte';
+	import Mounted from './Mounted.svelte';
 	import type { ExtensionView } from './registry';
 
 	const app = getAppState();
@@ -24,7 +25,11 @@
 			inert={view !== active}
 		>
 			<svelte:boundary>
-				<view.component />
+				{#if view.component}
+					<view.component />
+				{:else if view.mount}
+					<Mounted mount={view.mount} />
+				{/if}
 				{#snippet failed(error, reset)}
 					<div class="failed">
 						<p role="alert">
