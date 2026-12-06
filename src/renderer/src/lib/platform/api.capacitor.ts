@@ -50,6 +50,8 @@ import {
 	type StorageResult
 } from '../../../../shared/storageMigration';
 import type { PlatformApi } from './types';
+import type { ExtPackageFile, InstalledExt } from '../../../../shared/extApi';
+import { EXT_ID_RE, isValidExtFileName, parseExtPackage } from '../../../../shared/extPackage';
 import { noteSnippet } from '../../../../shared/snippet';
 import { csvSnippet } from '../../../../shared/csvMeta';
 import { isEncryptedNote } from '../../../../shared/encrypted';
@@ -75,6 +77,8 @@ import { markdownBody } from '../../../../shared/frontmatter';
 const DIR = Directory.Data;
 /** Workspace root, relative to Directory.Data. */
 export const NOTES_ROOT = 'notes';
+/** Per-device installed extensions, relative to Directory.Data (never synced). */
+export const EXT_ROOT = 'extensions';
 const TRASH_DIR = '.fr5a_trash';
 /** Hidden app folder (sessions, skills, images, maps); the walk only enters its `chats/`. */
 const META_DIR = APP_DIR;
@@ -596,6 +600,35 @@ export function createCapacitorPlatform(): PlatformApi {
 
 	/** In-flight web requests by id, for `httpAbort`. */
 	const requests = new Map<string, AbortController>();
+	/** Cached `blob:` URLs for installed extension JS files on web, keyed by `<id>/<file>`. */
+	const extBlobs = new Map<string, Promise<string>>();
+	function revokeExtBlobs(id: string): void {
+		const prefix = `${id}/`;
+		for (const [key, url] of extBlobs) {
+			if (!key.startsWith(prefix)) continue;
+			extBlobs.delete(key);
+			void url.then(
+				(u) => URL.revokeObjectURL(u),
+				() => {}
+			);
+		}
+	}
+	async function readExtText(path: string): Promise<string> {
+		const { data } = await Filesystem.readFile({ path, directory: DIR, encoding: Encoding.UTF8 });
+		return typeof data === 'string' ? data : await data.text();
+	}
+	async function readExtInstalledAt(extDir: string): Promise<number> {
+		try {
+			const raw = JSON.parse(await readExtText(`${extDir}/installed.json`)) as {
+				installedAt?: unknown;
+			};
+			return typeof raw?.installedAt === 'number' && Number.isFinite(raw.installedAt)
+				? raw.installedAt
+				: 0;
+		} catch {
+			return 0;
+		}
+	}
 	async function webStream(
 		id: string,
 		req: HttpRequest,
@@ -1169,6 +1202,136 @@ export function createCapacitorPlatform(): PlatformApi {
 		onNotesChanged(cb) {
 			changeListeners.add(cb);
 			return () => changeListeners.delete(cb);
+		},
+
+		async listExtensions(): Promise<InstalledExt[]> {
+			let entries: FileInfo[];
+			try {
+				entries = (await Filesystem.readdir({ path: EXT_ROOT, directory: DIR })).files;
+			} catch {
+				return [];
+			}
+			const installed: InstalledExt[] = [];
+			for (const entry of entries) {
+				if (entry.type !== 'directory' || !EXT_ID_RE.test(entry.name)) continue;
+				const extDir = `${EXT_ROOT}/${entry.name}`;
+				try {
+					const manifestRaw = JSON.parse(await readExtText(`${extDir}/manifest.json`)) as unknown;
+					const kids = (await Filesystem.readdir({ path: extDir, directory: DIR })).files;
+					const jsFiles = kids
+						.filter((k) => k.type === 'file' && isValidExtFileName(k.name))
+						.map((k) => k.name)
+						.sort();
+					const stubFiles: Record<string, string> = {};
+					for (const name of jsFiles) stubFiles[name] = '';
+					const check = parseExtPackage(
+						JSON.stringify({ format: 'fr5a-extension', manifest: manifestRaw, files: stubFiles })
+					);
+					if (!check.ok || check.pkg.manifest.id !== entry.name) continue;
+					const installedAt = await readExtInstalledAt(extDir);
+					installed.push({ manifest: check.pkg.manifest, files: jsFiles, installedAt });
+				} catch {
+					// Broken or incomplete extension directory: skip without blocking others.
+				}
+			}
+			return installed.sort((a, b) => a.manifest.id.localeCompare(b.manifest.id));
+		},
+
+		async installExtension(pkg: ExtPackageFile): Promise<InstalledExt> {
+			const parsed = parseExtPackage(JSON.stringify(pkg) ?? '');
+			if (!parsed.ok) throw new Error(parsed.error);
+			const { manifest, files } = parsed.pkg;
+			if (!EXT_ID_RE.test(manifest.id)) throw new Error(`Invalid extension id: ${manifest.id}`);
+			const fileNames = Object.keys(files).sort();
+			for (const name of fileNames) {
+				if (!isValidExtFileName(name)) throw new Error(`Invalid extension file: ${name}`);
+			}
+
+			const tmpPath = `${EXT_ROOT}/${manifest.id}.tmp`;
+			const finalPath = `${EXT_ROOT}/${manifest.id}`;
+			const installedAt = Date.now();
+
+			await Filesystem.rmdir({ path: tmpPath, directory: DIR, recursive: true }).catch(() => {});
+			await Filesystem.mkdir({ path: tmpPath, directory: DIR, recursive: true });
+			try {
+				for (const name of fileNames) {
+					await Filesystem.writeFile({
+						path: `${tmpPath}/${name}`,
+						directory: DIR,
+						data: files[name],
+						encoding: Encoding.UTF8
+					});
+				}
+				await Filesystem.writeFile({
+					path: `${tmpPath}/manifest.json`,
+					directory: DIR,
+					data: JSON.stringify(manifest, null, 2),
+					encoding: Encoding.UTF8
+				});
+				await Filesystem.writeFile({
+					path: `${tmpPath}/installed.json`,
+					directory: DIR,
+					data: JSON.stringify({ installedAt }, null, 2),
+					encoding: Encoding.UTF8
+				});
+				await Filesystem.rmdir({ path: finalPath, directory: DIR, recursive: true }).catch(
+					() => {}
+				);
+				await Filesystem.rename({
+					from: tmpPath,
+					to: finalPath,
+					directory: DIR,
+					toDirectory: DIR
+				});
+			} catch (err) {
+				await Filesystem.rmdir({ path: tmpPath, directory: DIR, recursive: true }).catch(() => {});
+				throw err;
+			}
+
+			if (web) revokeExtBlobs(manifest.id);
+			return { manifest, files: fileNames, installedAt };
+		},
+
+		async removeExtension(id: string): Promise<void> {
+			if (typeof id !== 'string' || !EXT_ID_RE.test(id))
+				throw new Error(`Invalid extension id: ${String(id)}`);
+			if (web) revokeExtBlobs(id);
+			await Filesystem.rmdir({ path: `${EXT_ROOT}/${id}`, directory: DIR, recursive: true }).catch(
+				() => {}
+			);
+			await Filesystem.rmdir({
+				path: `${EXT_ROOT}/${id}.tmp`,
+				directory: DIR,
+				recursive: true
+			}).catch(() => {});
+		},
+
+		async extensionFileUrl(id: string, file: string): Promise<string> {
+			if (typeof id !== 'string' || !EXT_ID_RE.test(id))
+				throw new Error(`Invalid extension id: ${String(id)}`);
+			if (typeof file !== 'string' || !isValidExtFileName(file))
+				throw new Error(`Invalid extension file: ${String(file)}`);
+			const manifestPath = `${EXT_ROOT}/${id}/manifest.json`;
+			const filePath = `${EXT_ROOT}/${id}/${file}`;
+			if (web) {
+				const key = `${id}/${file}`;
+				const hit = extBlobs.get(key);
+				if (hit) return hit;
+				const url = (async () => {
+					await Filesystem.stat({ path: manifestPath, directory: DIR });
+					const text = await readExtText(filePath);
+					return URL.createObjectURL(new Blob([text], { type: 'text/javascript' }));
+				})();
+				extBlobs.set(key, url);
+				url.catch(() => {
+					if (extBlobs.get(key) === url) extBlobs.delete(key);
+				});
+				return url;
+			}
+			await Filesystem.stat({ path: manifestPath, directory: DIR });
+			await Filesystem.stat({ path: filePath, directory: DIR });
+			const { uri } = await Filesystem.getUri({ directory: DIR, path: filePath });
+			return Capacitor.convertFileSrc(uri);
 		}
 	};
 }

@@ -13,6 +13,7 @@ import type {
 	TagNode
 } from '../../../../shared/types';
 import type { StoragePlan, StorageResult } from '../../../../shared/storageMigration';
+import type { ExtPackageFile, InstalledExt } from '../../../../shared/extApi';
 
 /**
  * Everything the renderer may ask of the host. The UI talks to this interface
@@ -169,4 +170,13 @@ export interface PlatformApi {
 	onSyncConflict(cb: (files: ConflictFile[]) => void): () => void;
 	onSyncDone(cb: () => void): () => void;
 	onNotesChanged(cb: () => void): () => void;
+
+	/** Installed extensions stored on this device (absent on hosts that cannot install). */
+	listExtensions?(): Promise<InstalledExt[]>;
+	/** Install (or replace an existing one with the same id) a `.fr5ax` package. */
+	installExtension?(pkg: ExtPackageFile): Promise<InstalledExt>;
+	/** Remove an installed extension by id. */
+	removeExtension?(id: string): Promise<void>;
+	/** Resolve a CSP-allowed script URL for one file of an installed extension. */
+	extensionFileUrl?(id: string, file: string): Promise<string>;
 }

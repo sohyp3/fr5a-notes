@@ -166,6 +166,7 @@ vi.mock('@capacitor/core', () => ({
 
 import { buildMeta, createCapacitorPlatform, safeSubdir, TOKEN_KEY } from './api.capacitor';
 import { createCapFs, setFileMtime } from './git/capFs';
+import { EXT_API, type ExtPackageFile } from '../../../../shared/extApi';
 
 /** Seed a note under the workspace (`notes/`) as if it came from a git clone. */
 function seed(id: string, data: string) {
@@ -652,5 +653,98 @@ describe('capacitor platform (web build)', () => {
 		expect(mem.files.get('notes/b.md')!.data).toBeInstanceOf(Blob);
 		expect(await fs.readFile('/notes/b.md', 'utf8')).toBe('# B');
 		expect(await createCapacitorPlatform().readNote('b.md')).toBe('# B');
+	});
+
+	it('stores extensions in IndexedDB and caches/revokes blob URLs on reinstall and remove', async () => {
+		const created: string[] = [];
+		const revoked: string[] = [];
+		const origCreate = URL.createObjectURL;
+		const origRevoke = URL.revokeObjectURL;
+		let seq = 0;
+		URL.createObjectURL = vi.fn(() => {
+			const url = `blob:ext-${++seq}`;
+			created.push(url);
+			return url;
+		});
+		URL.revokeObjectURL = vi.fn((u: string) => {
+			revoked.push(u);
+		});
+		try {
+			const api = createCapacitorPlatform();
+			const pkg: ExtPackageFile = {
+				format: 'fr5a-extension',
+				manifest: { id: 'money', name: 'Money', version: '1.0.0', api: EXT_API, main: 'main.js' },
+				files: { 'main.js': '/* v1 */' }
+			};
+			await api.installExtension!(pkg);
+			const url1 = await api.extensionFileUrl!('money', 'main.js');
+			const url1Again = await api.extensionFileUrl!('money', 'main.js');
+			expect(url1).toBe('blob:ext-1');
+			expect(url1Again).toBe(url1);
+			expect(created).toEqual(['blob:ext-1']);
+
+			// Reinstall revokes the previous blob URL and serves a fresh one.
+			await api.installExtension!({
+				...pkg,
+				manifest: { ...pkg.manifest, version: '1.1.0' },
+				files: { 'main.js': '/* v2 */' }
+			});
+			await flush();
+			expect(revoked).toEqual(['blob:ext-1']);
+			const url2 = await api.extensionFileUrl!('money', 'main.js');
+			expect(url2).toBe('blob:ext-2');
+
+			// Remove revokes cached blob URLs and deletes the files.
+			await api.removeExtension!('money');
+			await flush();
+			expect(revoked).toEqual(['blob:ext-1', 'blob:ext-2']);
+			expect(await api.listExtensions!()).toEqual([]);
+			await expect(api.extensionFileUrl!('money', 'main.js')).rejects.toThrow();
+		} finally {
+			URL.createObjectURL = origCreate;
+			URL.revokeObjectURL = origRevoke;
+		}
+	});
+});
+
+describe('capacitor platform extensions (native)', () => {
+	it('installs under Directory.Data extensions/ (never inside notes/), resolves convertFileSrc URLs, and rejects bad names', async () => {
+		const api = createCapacitorPlatform();
+		expect(await api.listExtensions!()).toEqual([]);
+
+		const pkg: ExtPackageFile = {
+			format: 'fr5a-extension',
+			manifest: { id: 'money', name: 'Money', version: '1.0.0', api: EXT_API, main: 'main.js' },
+			files: { 'main.js': '/* main */', 'grid.js': '/* grid */' }
+		};
+		const installed = await api.installExtension!(pkg);
+		expect(installed.manifest.id).toBe('money');
+		expect(installed.files).toEqual(['grid.js', 'main.js']);
+		// Stored under extensions/<id>/ outside notes/.
+		expect(mem.files.has('extensions/money/main.js')).toBe(true);
+		expect(mem.files.has('extensions/money/manifest.json')).toBe(true);
+		expect(mem.files.has('extensions/money/installed.json')).toBe(true);
+		expect([...mem.files.keys()].some((k) => k.startsWith('notes/extensions'))).toBe(false);
+
+		expect(await api.listExtensions!()).toEqual([installed]);
+		expect(await api.extensionFileUrl!('money', 'main.js')).toBe(
+			'file:///data/app/files/extensions/money/main.js'
+		);
+
+		// Invalid ids / filenames are rejected before touching storage.
+		await expect(api.extensionFileUrl!('../money', 'main.js')).rejects.toThrow();
+		await expect(api.extensionFileUrl!('money', 'manifest.json')).rejects.toThrow();
+		await expect(api.extensionFileUrl!('money', '../evil.js')).rejects.toThrow();
+		await expect(api.removeExtension!('../money')).rejects.toThrow();
+		await expect(
+			api.installExtension!({
+				...pkg,
+				manifest: { ...pkg.manifest, api: 99 as 1 }
+			})
+		).rejects.toThrow(/newer fr5a/i);
+
+		await api.removeExtension!('money');
+		expect(await api.listExtensions!()).toEqual([]);
+		await expect(api.extensionFileUrl!('money', 'main.js')).rejects.toThrow();
 	});
 });

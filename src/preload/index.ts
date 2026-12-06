@@ -1,5 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import { Channels } from '../shared/types';
+import type { ExtPackageFile, InstalledExt } from '../shared/extApi';
+import { EXT_ID_RE, isValidExtFileName } from '../shared/extPackage';
 import type { StoragePlan, StorageResult } from '../shared/storageMigration';
 import type {
 	ConflictFile,
@@ -148,6 +150,19 @@ const api = {
 	listImages: (dir: string): Promise<string[]> => ipcRenderer.invoke(Channels.assetList, dir),
 	migrateStorage: (plan: StoragePlan): Promise<StorageResult> =>
 		ipcRenderer.invoke(Channels.storageMigrate, plan),
+
+	// Installable extensions (per-device; files served over `fr5a://ext/<id>/<file>`).
+	listExtensions: (): Promise<InstalledExt[]> => ipcRenderer.invoke(Channels.extList),
+	installExtension: (pkg: ExtPackageFile): Promise<InstalledExt> =>
+		ipcRenderer.invoke(Channels.extInstall, pkg),
+	removeExtension: (id: string): Promise<void> => ipcRenderer.invoke(Channels.extRemove, id),
+	extensionFileUrl: async (id: string, file: string): Promise<string> => {
+		if (typeof id !== 'string' || !EXT_ID_RE.test(id))
+			throw new Error(`Invalid extension id: ${String(id)}`);
+		if (typeof file !== 'string' || !isValidExtFileName(file))
+			throw new Error(`Invalid extension file: ${String(file)}`);
+		return `fr5a://ext/${id}/${file}`;
+	},
 
 	/** A pull stopped on conflicts; returns an unsubscribe fn. */
 	onSyncConflict: (cb: (files: ConflictFile[]) => void): (() => void) => {

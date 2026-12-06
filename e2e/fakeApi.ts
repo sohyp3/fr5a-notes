@@ -263,6 +263,98 @@ function fakeApi(): void {
 		if (p in committed) files[p] = committed[p];
 		else delete files[p];
 	};
+	// Installable extensions: in-memory store with web-style cached blob: URLs.
+	type FakeExtManifest = {
+		id: string;
+		name: string;
+		version: string;
+		api: 1;
+		main: string;
+		description?: string;
+		permissions?: 'widget'[];
+	};
+	type FakeExtEntry = {
+		manifest: FakeExtManifest;
+		files: Record<string, string>;
+		installedAt: number;
+	};
+	const extStore: Record<string, FakeExtEntry> = {};
+	const extBlobs = new Map<string, string>();
+	(window as unknown as { __extensions: typeof extStore }).__extensions = extStore;
+	const EXT_ID_RE = /^[a-z][a-z0-9-]{1,39}$/;
+	const EXT_FILE_RE = /^[a-z0-9][a-z0-9._-]*\.js$/;
+	const EXT_SEMVER_RE = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
+	const isExtFile = (name: string) => EXT_FILE_RE.test(name) && !name.includes('..');
+	const revokeExtBlobs = (id: string) => {
+		const prefix = `${id}/`;
+		for (const [k, u] of extBlobs) {
+			if (!k.startsWith(prefix)) continue;
+			extBlobs.delete(k);
+			URL.revokeObjectURL(u);
+		}
+	};
+	const validateExtPkg = (
+		pkg: unknown
+	): { manifest: FakeExtManifest; files: Record<string, string> } => {
+		const raw = JSON.parse(JSON.stringify(pkg) ?? 'null') as Record<string, unknown> | null;
+		if (!raw || typeof raw !== 'object' || Array.isArray(raw) || raw.format !== 'fr5a-extension')
+			throw new Error('This file is not a fr5a extension package.');
+		const m = raw.manifest as Record<string, unknown> | undefined;
+		if (!m || typeof m !== 'object' || Array.isArray(m))
+			throw new Error('Extension package is missing a valid manifest.');
+		if (typeof m.id !== 'string' || !EXT_ID_RE.test(m.id)) throw new Error('Invalid extension id.');
+		if (typeof m.name !== 'string' || !m.name.trim())
+			throw new Error('Extension name cannot be empty.');
+		if (typeof m.version !== 'string' || !EXT_SEMVER_RE.test(m.version))
+			throw new Error('Extension version must be in x.y.z format.');
+		if (typeof m.api !== 'number' || !Number.isInteger(m.api))
+			throw new Error('Invalid extension API version.');
+		if (m.api > 1) throw new Error('Built for a newer fr5a.');
+		if (m.api < 1) throw new Error('Built for an older fr5a.');
+		if (m.description !== undefined && typeof m.description !== 'string')
+			throw new Error('Extension description must be text.');
+		let permissions: 'widget'[] | undefined;
+		if (m.permissions !== undefined) {
+			if (!Array.isArray(m.permissions)) throw new Error('Extension permissions must be a list.');
+			const seen = new Set<'widget'>();
+			for (const p of m.permissions) {
+				if (p !== 'widget') throw new Error(`Unknown permission: ${String(p)}.`);
+				seen.add('widget');
+			}
+			permissions = [...seen];
+		}
+		const rawFiles = raw.files as Record<string, unknown> | undefined;
+		if (!rawFiles || typeof rawFiles !== 'object' || Array.isArray(rawFiles))
+			throw new Error('Extension package is missing its files.');
+		const entries = Object.entries(rawFiles);
+		if (entries.length > 32) throw new Error('Extension package has too many files.');
+		const enc = new TextEncoder();
+		const cleanFiles: Record<string, string> = {};
+		let total = 0;
+		for (const [name, content] of entries) {
+			if (!isExtFile(name)) throw new Error(`Invalid file name: ${name}`);
+			if (typeof content !== 'string') throw new Error(`File "${name}" must be text.`);
+			total += enc.encode(content).byteLength;
+			if (total > 8 * 1024 * 1024) throw new Error('Extension package is too large.');
+			cleanFiles[name] = content;
+		}
+		if (
+			typeof m.main !== 'string' ||
+			!isExtFile(m.main) ||
+			!Object.prototype.hasOwnProperty.call(cleanFiles, m.main)
+		)
+			throw new Error('Main file is missing from the extension package.');
+		const manifest: FakeExtManifest = {
+			id: m.id,
+			name: m.name.trim(),
+			version: m.version,
+			api: 1,
+			main: m.main
+		};
+		if (m.description !== undefined) manifest.description = m.description;
+		if (permissions !== undefined) manifest.permissions = permissions;
+		return { manifest, files: cleanFiles };
+	};
 	(window as unknown as { api: unknown }).api = {
 		platform: 'linux',
 		getWorkspace: async () => '/notes',
@@ -522,7 +614,43 @@ function fakeApi(): void {
 			syncDoneListeners.add(cb);
 			return () => syncDoneListeners.delete(cb);
 		},
-		onNotesChanged: noop
+		onNotesChanged: noop,
+		listExtensions: async () =>
+			Object.values(extStore)
+				.map((e) => ({
+					manifest: e.manifest,
+					files: Object.keys(e.files).sort(),
+					installedAt: e.installedAt
+				}))
+				.sort((a, b) => a.manifest.id.localeCompare(b.manifest.id)),
+		installExtension: async (pkg: unknown) => {
+			const { manifest, files: cleanFiles } = validateExtPkg(pkg);
+			revokeExtBlobs(manifest.id);
+			const installedAt = Date.now();
+			extStore[manifest.id] = { manifest, files: cleanFiles, installedAt };
+			return { manifest, files: Object.keys(cleanFiles).sort(), installedAt };
+		},
+		removeExtension: async (id: string) => {
+			if (typeof id !== 'string' || !EXT_ID_RE.test(id))
+				throw new Error(`Invalid extension id: ${String(id)}`);
+			revokeExtBlobs(id);
+			delete extStore[id];
+		},
+		extensionFileUrl: async (id: string, file: string) => {
+			if (typeof id !== 'string' || !EXT_ID_RE.test(id))
+				throw new Error(`Invalid extension id: ${String(id)}`);
+			if (typeof file !== 'string' || !isExtFile(file))
+				throw new Error(`Invalid extension file: ${String(file)}`);
+			const entry = extStore[id];
+			if (!entry || !Object.prototype.hasOwnProperty.call(entry.files, file))
+				throw new Error(`Extension file not found: ${id}/${file}`);
+			const key = `${id}/${file}`;
+			const hit = extBlobs.get(key);
+			if (hit) return hit;
+			const url = URL.createObjectURL(new Blob([entry.files[file]], { type: 'text/javascript' }));
+			extBlobs.set(key, url);
+			return url;
+		}
 	};
 }
 

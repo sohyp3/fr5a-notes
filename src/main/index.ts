@@ -16,6 +16,8 @@ import { deleteMeta, listMeta, readMeta, writeMeta } from './metaFiles';
 import { workspaceChanges } from './gitChanges';
 import { findNestedRepos } from './repos';
 import { flushBeforeClose } from './closeGuard';
+import { createExtensionStore, type ExtensionStore } from './extensions';
+import type { ExtPackageFile } from '../shared/extApi';
 import { Channels } from '../shared/types';
 import type { HttpRequest, NoteMeta, StateKey } from '../shared/types';
 // electron-vite copies the file into the build output and rewrites this to the
@@ -73,8 +75,8 @@ const RENDERER_KEYS = new Set<StateKey>([
 	'ext'
 ]);
 
-// Workspace images in notes load as `fr5a://workspace/<path>` (see `assetPath`).
-// Schemes must be registered before the app is ready.
+// Workspace images (`fr5a://workspace/<path>`) and installed extension files
+// (`fr5a://ext/<id>/<file>`). Schemes must be registered before the app is ready.
 protocol.registerSchemesAsPrivileged([
 	{ scheme: 'fr5a', privileges: { standard: true, secure: true, stream: true } }
 ]);
@@ -272,7 +274,7 @@ let syncHandlers: ReturnType<typeof registerSyncHandlers> | null = null;
 
 // --- IPC -------------------------------------------------------------------
 
-function registerIpc(): void {
+function registerIpc(extStore: ExtensionStore): void {
 	ipcMain.handle(Channels.workspaceGet, () => fileService?.root ?? null);
 
 	ipcMain.handle(Channels.workspacePick, async () => {
@@ -402,6 +404,10 @@ function registerIpc(): void {
 		if (!fileService) throw new Error('No workspace open');
 		return fileService.migrateStorage(plan);
 	});
+	// Installable extensions (per-device under userData/extensions/).
+	ipcMain.handle(Channels.extList, () => extStore.list());
+	ipcMain.handle(Channels.extInstall, (_e, pkg: ExtPackageFile) => extStore.install(pkg));
+	ipcMain.handle(Channels.extRemove, (_e, id: string) => extStore.remove(id));
 	// Read-only git status of the notes (root + nested repos), for the Changes view.
 	ipcMain.handle(Channels.gitChanges, async () => {
 		const r = fileService?.root;
@@ -439,10 +445,34 @@ app.whenReady().then(async () => {
 	// "name" ("fr5a-notes") — that's what Electron reports as WM_CLASS/app_id.
 	app.setAppUserModelId('com.fr5a.app');
 
-	registerIpc();
-	// Images only, and only inside the open workspace.
-	protocol.handle('fr5a', (req) => {
+	const extStore = createExtensionStore(path.join(app.getPath('userData'), 'extensions'));
+	registerIpc(extStore);
+	// Workspace images (`fr5a://workspace/<path>`) and installed extension scripts (`fr5a://ext/<id>/<file>`).
+	protocol.handle('fr5a', async (req) => {
 		const url = new URL(req.url);
+		if (url.host === 'ext') {
+			const parts = url.pathname.replace(/^\/+/, '').split('/');
+			if (parts.length !== 2) return new Response(null, { status: 404 });
+			let id: string;
+			let file: string;
+			try {
+				id = decodeURIComponent(parts[0]);
+				file = decodeURIComponent(parts[1]);
+			} catch {
+				return new Response(null, { status: 404 });
+			}
+			const abs = await extStore.filePath(id, file);
+			if (!abs) return new Response(null, { status: 404 });
+			try {
+				const body = await fs.readFile(abs, 'utf8');
+				return new Response(body, {
+					status: 200,
+					headers: { 'Content-Type': 'text/javascript; charset=utf-8' }
+				});
+			} catch {
+				return new Response(null, { status: 404 });
+			}
+		}
 		let abs: string | null | undefined = null;
 		try {
 			if (url.host === 'workspace') abs = fileService?.assetPath(decodeURIComponent(url.pathname));

@@ -230,6 +230,10 @@ export const Channels = {
 	assetList: 'asset:list',
 	/** Run a storage plan: move app files into `.fr5a/`, rewrite links, keep mtimes. */
 	storageMigrate: 'storage:migrate',
+	// Installable extensions (per-device under userData/extensions/).
+	extList: 'ext:list',
+	extInstall: 'ext:install',
+	extRemove: 'ext:remove',
 	// main -> renderer push
 	/** A streamed HTTP body chunk: (requestId, text). */
 	httpChunk: 'http:chunk',
