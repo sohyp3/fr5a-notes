@@ -1,0 +1,440 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+// Vitest does not compile Svelte 5 runes in `.svelte.ts` files; stub them before module evaluation.
+const mocks = vi.hoisted(() => {
+	const state = Object.assign(<T>(value: T) => value, {
+		raw: <T>(value: T) => value,
+		snapshot: <T>(value: T) => value
+	});
+	const effect = Object.assign((fn: () => void) => fn(), {
+		root: (fn: () => void) => {
+			fn();
+			return () => {};
+		}
+	});
+	(globalThis as Record<string, unknown>).$state = state;
+	(globalThis as Record<string, unknown>).$effect = effect;
+
+	const platform = {
+		platform: 'linux',
+		readNote: vi.fn(async () => ''),
+		writeNote: vi.fn(async () => {}),
+		createNote: vi.fn(async (title: string, folder = '') => ({
+			id: folder ? `${folder}/${title}.md` : `${title}.md`,
+			absPath: '',
+			title,
+			snippet: '',
+			mtime: 1,
+			tags: [],
+			pinned: false,
+			locked: false,
+			aiLocal: false,
+			encrypted: false
+		})),
+		createFolder: vi.fn(async () => ''),
+		getState: vi.fn(async () => null),
+		setState: vi.fn(async () => {}),
+		listExtensions: vi.fn(async () => []),
+		installExtension: vi.fn(),
+		removeExtension: vi.fn(async () => {}),
+		extensionFileUrl: vi.fn(async (id: string, file: string) => `fr5a://ext/${id}/${file}`)
+	};
+
+	const dismissers: (() => boolean | void)[] = [];
+	const app = {
+		notes: [] as {
+			id: string;
+			title: string;
+			mtime: number;
+			encrypted: boolean;
+			aiLocal: boolean;
+		}[],
+		activeId: null as string | null,
+		draft: false,
+		layout: 'desktop' as 'phone' | 'tablet' | 'desktop',
+		touch: false,
+		primaryView: 'notes',
+		settings: { encryption: false },
+		vault: null as null | {
+			hasKey: boolean;
+			unlocked: boolean;
+			encrypt(s: string): Promise<string>;
+		},
+		replaceActiveContent: vi.fn(),
+		refresh: vi.fn(async () => {}),
+		folderExists: vi.fn(() => false),
+		folderEncrypted: vi.fn(() => false),
+		setFolderEncrypted: vi.fn(async () => true),
+		hideFolderFromAi: vi.fn(async () => true),
+		unhideFolderFromAi: vi.fn(async () => {}),
+		aiHideBlocked: vi.fn(() => null as string | null),
+		ensureUnlocked: vi.fn(async () => true),
+		notify: vi.fn(),
+		confirm: vi.fn(async () => true),
+		prompt: vi.fn(async () => 'typed'),
+		setPrimaryView: vi.fn(),
+		onRefreshed: vi.fn(() => () => {}),
+		onDismiss: vi.fn((cb: () => boolean | void) => {
+			dismissers.push(cb);
+			return () => {
+				const i = dismissers.indexOf(cb);
+				if (i >= 0) dismissers.splice(i, 1);
+			};
+		}),
+		dismissers
+	};
+
+	const aiConfig = { localOnlyFolders: [] as string[] };
+	return { platform, app, aiConfig };
+});
+
+vi.mock('../icons', () => ({
+	ICONS: { ai: {}, settings: {}, puzzle: {}, folder: {} }
+}));
+vi.mock('../platform', () => ({
+	platform: mocks.platform,
+	hostPlatform: mocks.platform,
+	isMobile: false
+}));
+vi.mock('../stores/app.svelte', () => ({
+	getAppState: () => mocks.app
+}));
+vi.mock('../harness/config.svelte', () => ({
+	getAiSettings: () => ({ config: mocks.aiConfig })
+}));
+
+import {
+	EXT_API,
+	type ExtManifest,
+	type ExtensionHost,
+	type InstalledExt
+} from '../../../../shared/extApi';
+import { ExtensionRegistry, extensions } from './registry';
+import {
+	createHost,
+	loadAllInstalled,
+	loadErrors,
+	resolveExtIcon,
+	runScript,
+	toAppExtension,
+	uninstall
+} from './installed.svelte';
+
+const manifest: ExtManifest = {
+	id: 'money',
+	name: 'Money',
+	version: '1.0.0',
+	api: EXT_API,
+	main: 'main.js'
+};
+
+interface FakeScriptEl {
+	src: string;
+	async: boolean;
+	onload: (() => void) | null;
+	onerror: (() => void) | null;
+	removed: boolean;
+	remove(): void;
+}
+
+function mockDocument(onAppend: (el: FakeScriptEl) => void) {
+	const scripts: FakeScriptEl[] = [];
+	const doc = {
+		createElement: vi.fn(() => {
+			const el: FakeScriptEl = {
+				src: '',
+				async: true,
+				onload: null,
+				onerror: null,
+				removed: false,
+				remove() {
+					el.removed = true;
+				}
+			};
+			scripts.push(el);
+			return el;
+		}),
+		head: {
+			appendChild: vi.fn((el: FakeScriptEl) => {
+				onAppend(el);
+				return el;
+			})
+		}
+	};
+	vi.stubGlobal('document', doc);
+	return { doc, scripts };
+}
+
+beforeEach(() => {
+	vi.clearAllMocks();
+	mocks.app.notes = [];
+	mocks.app.activeId = null;
+	mocks.app.draft = false;
+	mocks.app.primaryView = 'notes';
+	mocks.app.vault = null;
+	mocks.app.dismissers.length = 0;
+	mocks.app.folderEncrypted.mockReturnValue(false);
+	mocks.app.folderExists.mockReturnValue(false);
+	mocks.aiConfig.localOnlyFolders = [];
+	for (const key of Object.keys(loadErrors)) delete loadErrors[key];
+});
+
+afterEach(() => {
+	vi.unstubAllGlobals();
+	// Re-restore rune stubs after unstubAllGlobals.
+	(globalThis as Record<string, unknown>).$state = Object.assign(<T>(v: T) => v, {
+		raw: <T>(v: T) => v
+	});
+	(globalThis as Record<string, unknown>).$effect = Object.assign((fn: () => void) => fn(), {
+		root: (fn: () => void) => {
+			fn();
+			return () => {};
+		}
+	});
+});
+
+describe('resolveExtIcon', () => {
+	it('keeps known host icon names and falls back to puzzle for unknown or prototype keys', () => {
+		expect(resolveExtIcon('ai')).toBe('ai');
+		expect(resolveExtIcon('settings')).toBe('settings');
+		expect(resolveExtIcon('unknown-icon')).toBe('puzzle');
+		expect(resolveExtIcon('')).toBe('puzzle');
+		expect(resolveExtIcon('toString')).toBe('puzzle');
+		expect(resolveExtIcon('__proto__')).toBe('puzzle');
+	});
+});
+
+describe('toAppExtension', () => {
+	it('namespaces extension, view and settings ids, maps icons, and wraps mount/activate cleanup', () => {
+		const host = {} as ExtensionHost;
+		const viewMount = vi.fn(() => () => {});
+		const settingsMount = vi.fn(() => () => {});
+		const extCleanup = vi.fn();
+		const hostDispose = vi.fn();
+		const activate = vi.fn(() => extCleanup);
+
+		const appExt = toAppExtension(
+			manifest,
+			{
+				views: [{ id: 'home', label: 'Money', icon: 'not-real', mount: viewMount }],
+				settings: [
+					{ id: 'prefs', label: 'Money', icon: 'settings', desc: 'Books', mount: settingsMount }
+				],
+				activate
+			},
+			host,
+			() => ['Money'],
+			hostDispose
+		);
+
+		expect(appExt.id).toBe('ext.money');
+		expect(appExt.views).toHaveLength(1);
+		expect(appExt.views![0]).toMatchObject({
+			id: 'ext.money.home',
+			label: 'Money',
+			icon: 'puzzle'
+		});
+		expect(appExt.settings).toHaveLength(1);
+		expect(appExt.settings![0]).toMatchObject({
+			id: 'ext.money.prefs',
+			label: 'Money',
+			icon: 'settings',
+			desc: 'Books'
+		});
+		expect(appExt.ownedFolders?.()).toEqual(['Money']);
+
+		const fakeEl = {} as HTMLElement;
+		appExt.views![0].mount!(fakeEl);
+		expect(viewMount).toHaveBeenCalledWith(fakeEl, host);
+		appExt.settings![0].mount!(fakeEl);
+		expect(settingsMount).toHaveBeenCalledWith(fakeEl, host);
+
+		const stop = appExt.activate!() as () => void;
+		expect(activate).toHaveBeenCalledWith(host);
+		stop();
+		expect(extCleanup).toHaveBeenCalledTimes(1);
+		expect(hostDispose).toHaveBeenCalledTimes(1);
+	});
+
+	it('disposes the host even if activate() throws', () => {
+		const hostDispose = vi.fn();
+		const appExt = toAppExtension(
+			manifest,
+			{
+				activate() {
+					throw new Error('init failed');
+				}
+			},
+			{} as ExtensionHost,
+			() => [],
+			hostDispose
+		);
+		expect(() => appExt.activate!()).toThrow('init failed');
+		expect(hostDispose).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe('runScript', () => {
+	it('serializes scripts strictly one at a time, removes tags, and cleans __fr5a', async () => {
+		const order: string[] = [];
+		const pending: FakeScriptEl[] = [];
+		mockDocument((el) => {
+			order.push(`append:${el.src}`);
+			pending.push(el);
+		});
+
+		const p1 = runScript('blob:one');
+		const p2 = runScript('blob:two');
+
+		// Queue starts on a microtask; only the first script is appended until it finishes.
+		await Promise.resolve();
+		expect(order).toEqual(['append:blob:one']);
+		expect(pending).toHaveLength(1);
+
+		const g = globalThis as { __fr5a?: { define(v: unknown): void } };
+		g.__fr5a!.define({ name: 'first' });
+		pending[0].onload!();
+
+		expect(await p1).toEqual({ name: 'first' });
+		expect(pending[0].removed).toBe(true);
+
+		// Now the second script has been appended with a fresh __fr5a.
+		await Promise.resolve();
+		expect(order).toEqual(['append:blob:one', 'append:blob:two']);
+		expect(pending).toHaveLength(2);
+		g.__fr5a!.define({ name: 'second' });
+		pending[1].onload!();
+
+		expect(await p2).toEqual({ name: 'second' });
+		expect(pending[1].removed).toBe(true);
+		expect(g.__fr5a).toBeUndefined();
+	});
+
+	it('rejects on load error or missing define(), and keeps the queue moving', async () => {
+		const pending: FakeScriptEl[] = [];
+		mockDocument((el) => pending.push(el));
+
+		const failLoad = runScript('blob:err');
+		const noDefine = runScript('blob:empty');
+		const ok = runScript('blob:ok');
+
+		await Promise.resolve();
+		pending[0].onerror!();
+		await expect(failLoad).rejects.toThrow('Failed to load');
+		expect(pending[0].removed).toBe(true);
+
+		await Promise.resolve();
+		pending[1].onload!();
+		await expect(noDefine).rejects.toThrow('define');
+		expect(pending[1].removed).toBe(true);
+
+		await Promise.resolve();
+		(globalThis as { __fr5a?: { define(v: unknown): void } }).__fr5a!.define(42);
+		pending[2].onload!();
+		expect(await ok).toBe(42);
+	});
+});
+
+describe('createHost & ownedFolders reactivity', () => {
+	it('updates registry.ownedFolders() when host.notes.own() changes and clears on unregister', () => {
+		const registry = new ExtensionRegistry();
+		let owned: string[] = [];
+		const host = createHost(manifest, {
+			onOwn: (folders) => {
+				owned = folders;
+			}
+		});
+		const unregister = registry.register(toAppExtension(manifest, {}, host, () => owned));
+
+		expect(registry.ownedFolders()).toEqual([]);
+		host.notes.own(['Money']);
+		expect(registry.ownedFolders()).toEqual(['Money']);
+		host.notes.own(['/Finance/', 'Money/Personal']);
+		expect(registry.ownedFolders()).toEqual(['Finance', 'Money/Personal']);
+
+		unregister();
+		expect(registry.ownedFolders()).toEqual([]);
+	});
+
+	it('applies AI-local marker and encrypts before writing when creating in a private/encrypted folder', async () => {
+		mocks.aiConfig.localOnlyFolders = ['Money/Personal'];
+		mocks.app.folderEncrypted.mockReturnValue(true);
+		mocks.app.vault = {
+			hasKey: true,
+			unlocked: false,
+			encrypt: vi.fn(async (plain: string) => `CIPHER(${plain})`)
+		};
+
+		const host = createHost(manifest);
+		const id = await host.notes.create('Money/Personal', 'log-dev1.md', 'entry 1');
+
+		expect(id).toBe('Money/Personal/log-dev1.md');
+		expect(mocks.app.vault.encrypt).toHaveBeenCalledWith('<!-- ai: local -->\nentry 1');
+		expect(mocks.platform.createNote).toHaveBeenCalledWith(
+			'log-dev1',
+			'Money/Personal',
+			'CIPHER(<!-- ai: local -->\nentry 1)'
+		);
+		expect(mocks.app.refresh).toHaveBeenCalledTimes(1);
+	});
+
+	it('refuses creating in an encrypted folder without an encryption key', async () => {
+		mocks.app.folderEncrypted.mockReturnValue(true);
+		mocks.app.vault = null;
+		const host = createHost(manifest);
+		await expect(host.notes.create('Secret', 'x.md', 'plain')).rejects.toThrow(/key/i);
+		expect(mocks.platform.createNote).not.toHaveBeenCalled();
+	});
+
+	it('routes showView and onBack through the store', () => {
+		const host = createHost(manifest);
+		host.ui.showView('home');
+		expect(mocks.app.setPrimaryView).toHaveBeenCalledWith('ext.money.home');
+
+		const handler = vi.fn(() => false);
+		const off = host.ui.onBack(handler);
+		expect(mocks.app.dismissers).toHaveLength(1);
+		expect(mocks.app.dismissers[0]()).toBe(false);
+		expect(handler).toHaveBeenCalledTimes(1);
+		off();
+		expect(mocks.app.dismissers).toHaveLength(0);
+	});
+});
+
+describe('loadAllInstalled error isolation', () => {
+	it('records loadErrors for a broken package while still registering valid siblings', async () => {
+		mockDocument((el) => {
+			queueMicrotask(() => {
+				if (el.src.includes('broken')) {
+					el.onerror!();
+				} else {
+					(globalThis as { __fr5a?: { define(v: unknown): void } }).__fr5a!.define({
+						views: [{ id: 'v', label: 'Good', icon: 'ai', mount: () => () => {} }]
+					});
+					el.onload!();
+				}
+			});
+		});
+
+		const list: InstalledExt[] = [
+			{
+				manifest: { id: 'broken', name: 'Broken', version: '1.0.0', api: EXT_API, main: 'main.js' },
+				files: ['main.js'],
+				installedAt: 1
+			},
+			{
+				manifest: { id: 'good', name: 'Good', version: '1.0.0', api: EXT_API, main: 'main.js' },
+				files: ['main.js'],
+				installedAt: 2
+			}
+		];
+
+		await loadAllInstalled(list);
+		expect(loadErrors.broken).toMatch(/Failed to load/);
+		expect(loadErrors.good).toBeUndefined();
+		expect(extensions.views().map((v) => v.id)).toContain('ext.good.v');
+
+		await uninstall('good');
+		expect(extensions.views().map((v) => v.id)).not.toContain('ext.good.v');
+	});
+});

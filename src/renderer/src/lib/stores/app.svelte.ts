@@ -441,8 +441,16 @@ class AppState {
 	/** A move / rename in flight: saves wait for it, then write to the new path. */
 	private moving: Promise<unknown> | null = null;
 	private moveListeners: ((from: string, to: string) => void)[] = [];
-	/** Close functions of open menus (ActionMenu), newest last: Android back closes them first. */
-	private dismissers: (() => void)[] = [];
+	/** Close functions of open menus (ActionMenu) and extension back handlers, newest last. */
+	private dismissers: (() => boolean | void)[] = [];
+	/** Listeners notified after each `refresh()` finishes (e.g. installed extensions). */
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- never read reactively
+	private refreshListeners = new Set<() => void>();
+	private resolveExtensionsLoaded: (() => void) | null = null;
+	/** Resolves once installed extensions (if any) have finished loading at startup. */
+	extensionsLoaded: Promise<void> = new Promise<void>((resolve) => {
+		this.resolveExtensionsLoaded = resolve;
+	});
 
 	/** The open note (or draft) is encrypted. */
 	activeEncrypted = $derived.by(() => {
@@ -640,6 +648,23 @@ class AppState {
 		else if (!this.labs) this.viewsLoaded = true;
 		this.booted = true;
 		void this.refreshChanges();
+		void this.loadInstalledExtensions();
+	}
+
+	/** Load any installed extension packages after first paint (zero cost when none are installed). */
+	private async loadInstalledExtensions(): Promise<void> {
+		try {
+			const installed = await platform.listExtensions?.();
+			if (installed?.length) {
+				const { loadAllInstalled } = await import('../extensions/installed.svelte');
+				await loadAllInstalled(installed);
+			}
+		} catch (err) {
+			console.error('[fr5a] failed to load installed extensions:', err);
+		} finally {
+			this.resolveExtensionsLoaded?.();
+			this.resolveExtensionsLoaded = null;
+		}
 	}
 
 	// --- changes (git status) -------------------------------------------------
@@ -774,6 +799,7 @@ class AppState {
 			t !== null && t !== this.activeId && !notes.some((n) => n.id === t);
 		if (!this.moving && this.tabs.some(gone)) this.setTabs(this.tabs.filter((t) => !gone(t)));
 		this.scheduleChanges();
+		for (const cb of [...this.refreshListeners]) cb();
 	}
 
 	async pickWorkspace(): Promise<void> {
@@ -1260,10 +1286,8 @@ class AppState {
 			this.answerPrompt(null);
 			return true;
 		}
-		const menu = this.dismissers[this.dismissers.length - 1];
-		if (menu) {
-			menu();
-			return true;
+		for (let i = this.dismissers.length - 1; i >= 0; i--) {
+			if (this.dismissers[i]() !== false) return true;
 		}
 		if (this.moveRequest || this.folderMenu) {
 			this.moveRequest = null;
@@ -1761,22 +1785,22 @@ class AppState {
 	}
 
 	/** Encrypt every note in a folder (and below), or turn them all back into plain text. */
-	async setFolderEncrypted(path: string, on: boolean): Promise<void> {
+	async setFolderEncrypted(path: string, on: boolean): Promise<boolean> {
 		this.folderMenu = null;
 		const v = this.vault;
-		if (!v) return;
+		if (!v) return false;
 		if (!v.hasKey) {
 			this.notify('error', 'Create or import a key first.');
 			this.openSettings('encryption');
-			return;
+			return false;
 		}
 		const ids = this.notesUnder(path)
 			.filter((n) => n.encrypted !== on)
 			.map((n) => n.id);
-		if (!ids.length) return;
+		if (!ids.length) return true;
 		const name = baseOf(path);
 		const count = `${ids.length} ${ids.length === 1 ? 'note' : 'notes'}`;
-		if (!on && !(await this.ensureUnlocked())) return;
+		if (!on && !(await this.ensureUnlocked())) return false;
 		const ok = await this.confirm(
 			on
 				? {
@@ -1791,7 +1815,7 @@ class AppState {
 						danger: true
 					}
 		);
-		if (!ok) return;
+		if (!ok) return false;
 		const failed = await this.convertAll(ids, on, v);
 		await this.refresh();
 		if (failed)
@@ -1800,6 +1824,7 @@ class AppState {
 				`${failed} of ${count} couldn’t be ${on ? 'encrypted' : 'decrypted'} (encrypted with another key?)`
 			);
 		else this.notify('ok', on ? `Encrypted ${count} in “${name}”` : `${count} saved as plain text`);
+		return !failed;
 	}
 
 	/** The open draft will be written encrypted from its first save. */
@@ -1907,12 +1932,21 @@ class AppState {
 		this.moveRequest = { kind, path };
 	}
 
-	/** An open menu, closed by Android back before anything else; returns an unregister. */
-	onDismiss(close: () => void): () => void {
+	/**
+	 * An open menu or extension back handler, run by Back before anything else.
+	 * Returning `false` lets Back fall through; returns an unregister.
+	 */
+	onDismiss(close: () => boolean | void): () => void {
 		this.dismissers.push(close);
 		return () => {
 			this.dismissers = this.dismissers.filter((x) => x !== close);
 		};
+	}
+
+	/** Subscribe to note-list refreshes (fires after each `refresh()` finishes); returns unsubscribe. */
+	onRefreshed(cb: () => void): () => void {
+		this.refreshListeners.add(cb);
+		return () => this.refreshListeners.delete(cb);
 	}
 
 	/** Subscribe to moves (`from` → `to`, a note or a folder); returns an unsubscribe. */

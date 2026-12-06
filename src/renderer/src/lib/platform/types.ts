@@ -179,4 +179,6 @@ export interface PlatformApi {
 	removeExtension?(id: string): Promise<void>;
 	/** Resolve a CSP-allowed script URL for one file of an installed extension. */
 	extensionFileUrl?(id: string, file: string): Promise<string>;
+	/** Save a text file through the host's native save/share dialog (optional; web falls back to download). */
+	saveFile?(name: string, text: string, mime: string): Promise<'saved' | 'downloaded' | null>;
 }

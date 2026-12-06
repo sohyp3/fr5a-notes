@@ -355,6 +355,18 @@ function fakeApi(): void {
 		if (permissions !== undefined) manifest.permissions = permissions;
 		return { manifest, files: cleanFiles };
 	};
+	const syncFakeInstalled = () => {
+		const w = window as unknown as { __fakeInstalled?: unknown[] };
+		if (!Array.isArray(w.__fakeInstalled)) return;
+		const seeded = w.__fakeInstalled;
+		w.__fakeInstalled = undefined;
+		for (const pkg of seeded) {
+			const { manifest, files: cleanFiles } = validateExtPkg(pkg);
+			if (!(manifest.id in extStore))
+				extStore[manifest.id] = { manifest, files: cleanFiles, installedAt: Date.now() };
+		}
+	};
+	syncFakeInstalled();
 	(window as unknown as { api: unknown }).api = {
 		platform: 'linux',
 		getWorkspace: async () => '/notes',
@@ -615,14 +627,16 @@ function fakeApi(): void {
 			return () => syncDoneListeners.delete(cb);
 		},
 		onNotesChanged: noop,
-		listExtensions: async () =>
-			Object.values(extStore)
+		listExtensions: async () => {
+			syncFakeInstalled();
+			return Object.values(extStore)
 				.map((e) => ({
 					manifest: e.manifest,
 					files: Object.keys(e.files).sort(),
 					installedAt: e.installedAt
 				}))
-				.sort((a, b) => a.manifest.id.localeCompare(b.manifest.id)),
+				.sort((a, b) => a.manifest.id.localeCompare(b.manifest.id));
+		},
 		installExtension: async (pkg: unknown) => {
 			const { manifest, files: cleanFiles } = validateExtPkg(pkg);
 			revokeExtBlobs(manifest.id);
