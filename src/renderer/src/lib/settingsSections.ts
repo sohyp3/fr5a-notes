@@ -8,6 +8,7 @@ export const BUILTIN_SETTINGS_IDS = [
 	'editor',
 	'linkedNotes',
 	'toolbar',
+	'extensions',
 	'advanced',
 	'shortcuts'
 ] as const;

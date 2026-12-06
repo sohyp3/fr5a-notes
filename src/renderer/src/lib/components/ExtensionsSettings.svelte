@@ -1,0 +1,365 @@
+<script lang="ts">
+	import { onMount } from 'svelte';
+	import type { InstalledExt } from '../../../../shared/extApi';
+	import { compareVersions, parseExtPackage } from '../../../../shared/extPackage';
+	import { installNow, loadErrors, reload, uninstall } from '../extensions/installed.svelte';
+	import { platform } from '../platform';
+	import { getAppState } from '../stores/app.svelte';
+	import ActionMenu, { type MenuItem } from './ActionMenu.svelte';
+	import Icon from './Icon.svelte';
+
+	const TRUST_BODY =
+		'Extensions run inside fr5a and can read and change all your notes, including encrypted ones while unlocked. Only install files you trust.';
+
+	const app = getAppState();
+	let installed = $state.raw<InstalledExt[] | null>(null);
+	let busy = $state(false);
+	let picking = false;
+	let fileInput = $state<HTMLInputElement | null>(null);
+	let menu = $state<{ ext: InstalledExt; at: { x: number; y: number } } | null>(null);
+	let menuTrigger = $state<HTMLElement | null>(null);
+
+	async function refreshList(): Promise<InstalledExt[]> {
+		const list = (await platform.listExtensions?.()) ?? [];
+		installed = list;
+		return list;
+	}
+
+	onMount(() => {
+		void refreshList();
+	});
+
+	async function onFilePicked(): Promise<void> {
+		const file = fileInput?.files?.[0];
+		if (fileInput) fileInput.value = '';
+		if (!file || busy || picking) return;
+		picking = true;
+		try {
+			let text: string;
+			try {
+				text = await file.text();
+			} catch (err) {
+				app.notify('error', err instanceof Error ? err.message : 'Could not read the file.');
+				return;
+			}
+			const parsed = parseExtPackage(text);
+			if (!parsed.ok) {
+				app.notify('error', parsed.error);
+				return;
+			}
+
+			const { pkg } = parsed;
+			const { id, name, version } = pkg.manifest;
+			const current = installed ?? (await refreshList());
+			const existing = current.find((e) => e.manifest.id === id);
+
+			let title: string;
+			let confirm: string;
+			let danger = false;
+			if (!existing) {
+				title = `Install ${name} ${version}?`;
+				confirm = 'Install';
+			} else if (compareVersions(version, existing.manifest.version) < 0) {
+				title = `Replace ${name} ${existing.manifest.version} with older ${version}?`;
+				confirm = 'Replace';
+				danger = true;
+			} else {
+				title = `Update ${name} ${existing.manifest.version} → ${version}?`;
+				confirm = 'Update';
+			}
+
+			const ok = await app.confirm({
+				title,
+				body: TRUST_BODY,
+				confirm,
+				danger
+			});
+			if (!ok) return;
+
+			busy = true;
+			try {
+				await installNow(pkg);
+				await refreshList();
+				if (loadErrors[id]) {
+					app.notify('error', `Installed ${name}, but it failed to load: ${loadErrors[id]}`);
+				} else {
+					app.notify('ok', `Installed ${name}`);
+				}
+			} catch (err) {
+				app.notify('error', err instanceof Error ? err.message : String(err));
+			} finally {
+				busy = false;
+			}
+		} finally {
+			picking = false;
+		}
+	}
+
+	async function handleReload(ext: InstalledExt): Promise<void> {
+		busy = true;
+		try {
+			await reload(ext.manifest.id);
+			await refreshList();
+			if (loadErrors[ext.manifest.id]) {
+				app.notify('error', loadErrors[ext.manifest.id]);
+			} else {
+				app.notify('ok', `Reloaded ${ext.manifest.name}`);
+			}
+		} catch (err) {
+			app.notify('error', err instanceof Error ? err.message : String(err));
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function handleRemove(ext: InstalledExt): Promise<void> {
+		const ok = await app.confirm({
+			title: `Remove ${ext.manifest.name}?`,
+			body: 'Its data in your notes stays.',
+			confirm: 'Remove',
+			danger: true
+		});
+		if (!ok) return;
+		busy = true;
+		try {
+			await uninstall(ext.manifest.id);
+			await refreshList();
+			app.notify('ok', `Removed ${ext.manifest.name}`);
+		} catch (err) {
+			app.notify('error', err instanceof Error ? err.message : String(err));
+		} finally {
+			busy = false;
+		}
+	}
+
+	function openMenu(e: MouseEvent, ext: InstalledExt): void {
+		const el = e.currentTarget as HTMLElement;
+		if (menu?.ext.manifest.id === ext.manifest.id) {
+			menu = null;
+			return;
+		}
+		const r = el.getBoundingClientRect();
+		menuTrigger = el;
+		menu = { ext, at: { x: r.right - 190, y: r.bottom + 4 } };
+	}
+
+	function menuItems(ext: InstalledExt): MenuItem[] {
+		return [
+			{
+				label: 'Reload',
+				icon: 'retry',
+				disabled: busy,
+				action: () => void handleReload(ext)
+			},
+			{
+				label: 'Remove',
+				icon: 'trash',
+				danger: true,
+				divider: true,
+				disabled: busy,
+				action: () => void handleRemove(ext)
+			}
+		];
+	}
+</script>
+
+<section class={['group', { phone: app.layout === 'phone' }]}>
+	{#if installed && installed.length > 0}
+		<div class="list">
+			{#each installed as ext (ext.manifest.id)}
+				{@const err = loadErrors[ext.manifest.id]}
+				<div class="row">
+					<div class="label">
+						<span class="head">
+							<span class="name">{ext.manifest.name}</span>
+							<span class="ver">{ext.manifest.version}</span>
+						</span>
+						{#if ext.manifest.description}
+							<span class="desc">{ext.manifest.description}</span>
+						{/if}
+						{#if err}
+							<span class="err" role="alert">{err}</span>
+						{/if}
+					</div>
+					<button
+						type="button"
+						class="more"
+						disabled={busy}
+						aria-label={`Actions for ${ext.manifest.name}`}
+						aria-haspopup="menu"
+						aria-expanded={menu?.ext.manifest.id === ext.manifest.id}
+						onclick={(e) => openMenu(e, ext)}
+					>
+						<Icon name="more" size={16} />
+					</button>
+				</div>
+			{/each}
+		</div>
+	{:else if installed !== null}
+		<p class="empty">No extensions installed.</p>
+	{/if}
+
+	<div class="actions">
+		<button type="button" class="btn" disabled={busy} onclick={() => fileInput?.click()}>
+			Install from file…
+		</button>
+	</div>
+
+	<input
+		bind:this={fileInput}
+		class="file-input"
+		type="file"
+		accept=".fr5ax,application/json"
+		tabindex="-1"
+		aria-hidden="true"
+		onchange={onFilePicked}
+	/>
+</section>
+
+{#if menu}
+	<ActionMenu
+		items={menuItems(menu.ext)}
+		at={menu.at}
+		sheet={app.layout === 'phone'}
+		title={menu.ext.manifest.name}
+		label={`Actions for ${menu.ext.manifest.name}`}
+		trigger={menuTrigger}
+		onclose={() => (menu = null)}
+	/>
+{/if}
+
+<style>
+	.group {
+		margin-bottom: 26px;
+	}
+	.list {
+		margin-bottom: 14px;
+	}
+	.row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+		padding: 12px 0;
+		box-shadow: inset 0 -1px 0 var(--bg-hover);
+	}
+	.row:last-child {
+		box-shadow: none;
+	}
+	:global(html[data-touch]) .row {
+		min-height: var(--tap);
+	}
+	.label {
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+		min-width: 0;
+	}
+	.head {
+		display: flex;
+		align-items: baseline;
+		flex-wrap: wrap;
+		gap: 6px;
+	}
+	.name {
+		font-size: 14px;
+		font-weight: 500;
+		color: var(--text-strong);
+	}
+	.phone .name {
+		font-size: 15px;
+	}
+	.ver {
+		font-size: 12px;
+		color: var(--text-faint);
+		font-variant-numeric: tabular-nums;
+	}
+	.desc {
+		font-size: 12px;
+		line-height: 1.45;
+		color: var(--text-muted);
+		overflow-wrap: anywhere;
+	}
+	.err {
+		font-size: 12px;
+		line-height: 1.45;
+		color: var(--danger);
+		overflow-wrap: anywhere;
+	}
+	.empty {
+		margin: 0 0 14px;
+		font-size: 13px;
+		line-height: 1.5;
+		color: var(--text-muted);
+	}
+	.actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+	}
+	.btn {
+		flex: 0 0 auto;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		min-height: var(--btn-h-dense);
+		padding: 0 14px;
+		border-radius: var(--btn-radius);
+		background: var(--bg-hover);
+		color: var(--text);
+		font-size: 13px;
+		font-weight: 500;
+		transition:
+			background var(--dur-fast) ease,
+			transform var(--dur-fast) ease;
+	}
+	:global(html[data-touch]) .btn {
+		min-height: var(--tap);
+	}
+	.btn:active:not(:disabled) {
+		transform: scale(var(--press));
+	}
+	.btn:disabled {
+		opacity: 0.5;
+	}
+	.more {
+		flex: 0 0 auto;
+		display: grid;
+		place-items: center;
+		width: var(--btn-h-dense);
+		height: var(--btn-h-dense);
+		border-radius: var(--btn-radius);
+		color: var(--text-muted);
+		transition:
+			background var(--dur-fast) ease,
+			color var(--dur-fast) ease,
+			transform var(--dur-fast) ease;
+	}
+	:global(html[data-touch]) .more {
+		width: var(--tap);
+		height: var(--tap);
+	}
+	.more:active:not(:disabled) {
+		transform: scale(var(--press-icon));
+	}
+	.more:disabled {
+		opacity: 0.5;
+	}
+	@media (hover: hover) {
+		.btn:hover:not(:disabled) {
+			background: var(--bg-active);
+		}
+		.more:hover:not(:disabled) {
+			background: var(--bg-hover);
+			color: var(--text);
+		}
+	}
+	.btn:focus-visible,
+	.more:focus-visible {
+		outline: 2px solid var(--focus-ring);
+		outline-offset: 1px;
+	}
+	.file-input {
+		display: none;
+	}
+</style>

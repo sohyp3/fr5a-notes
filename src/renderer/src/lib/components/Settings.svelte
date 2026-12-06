@@ -52,6 +52,16 @@
 			desc: 'Note links & graph, mind maps'
 		},
 		{ id: 'toolbar', label: 'Toolbar', icon: 'toolbar', desc: 'Buttons in the bar or in its menu' },
+		...(platform.installExtension
+			? [
+					{
+						id: 'extensions' as const,
+						label: 'Extensions',
+						icon: 'puzzle' as const,
+						desc: 'Install from a file'
+					}
+				]
+			: []),
 		{
 			id: 'advanced',
 			label: 'Advanced',
@@ -579,6 +589,10 @@
 								</div>
 							</section>
 						{/if}
+					{:else if section.id === 'extensions'}
+						{#await import('./ExtensionsSettings.svelte') then m}
+							<m.default />
+						{/await}
 					{:else if section.id === 'advanced'}
 						<div class="advanced-tabs" role="tablist" aria-label="Advanced settings">
 							{#each ADVANCED_SECTIONS as item (item.id)}
