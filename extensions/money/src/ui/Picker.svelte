@@ -344,7 +344,12 @@
 					/>
 				</div>
 
-				<ul id={listboxId} class="option-list sheet-list" role="listbox" aria-label="{label} options">
+				<ul
+					id={listboxId}
+					class="option-list sheet-list"
+					role="listbox"
+					aria-label="{label} options"
+				>
 					{#each filtered.matches as item, i (item.id)}
 						{#if showGroupHeaders && (i === 0 || filtered.matches[i - 1].group !== item.group)}
 							<li class="group-heading" role="presentation">{groupHeading(item.group)}</li>

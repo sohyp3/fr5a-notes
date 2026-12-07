@@ -169,12 +169,31 @@ test('desktop: keyboard-only add, one-match blur, presets, edit (same id), and d
 	await expect(view.getByRole('region', { name: 'Totals' })).toContainText('$600.00');
 	await expect(accounts).toContainText('$100.00');
 
-	// 1) Keyboard-only expense entry: type 12.5, Enter (jumps to To), gro + Tab (auto-selects Groceries),
-	// Tab through Date to Note, Enter on Note -> submits and keeps form ready.
+	// 1) Validation: Add button stays enabled and focuses first invalid field on empty submit.
 	const amountInput = view.getByLabel('Amount');
 	const toInput = view.getByLabel('To', { exact: true });
 	const noteInput = view.getByLabel('Note');
 
+	await view.getByRole('button', { name: 'Add', exact: true }).click();
+	await expect(amountInput).toBeFocused();
+	await expect(view).toContainText('Amount must be greater than zero');
+
+	// First-char '+' and '-' flip direction without entering text into Amount.
+	await page.keyboard.type('+');
+	await expect(view.getByRole('button', { name: 'Money in' })).toHaveAttribute(
+		'aria-pressed',
+		'true'
+	);
+	await expect(amountInput).toHaveValue('');
+	await page.keyboard.type('-');
+	await expect(view.getByRole('button', { name: 'Money out' })).toHaveAttribute(
+		'aria-pressed',
+		'true'
+	);
+	await expect(amountInput).toHaveValue('');
+
+	// 2) Keyboard-only expense entry: type 12.5, Enter (jumps to To), gro + Tab (auto-selects Groceries),
+	// Tab through Date to Note, Enter on Note -> submits and keeps form ready.
 	await expect(amountInput).toBeFocused();
 	await page.keyboard.type('12.5');
 	await page.keyboard.press('Enter');
@@ -211,8 +230,14 @@ test('desktop: keyboard-only add, one-match blur, presets, edit (same id), and d
 	expect(linesAfterAdd[0]).toContain('"amount":"12.50"');
 	expect(linesAfterAdd[0]).toContain('"to":"c-groc"');
 
-	// 2) One-match-blur by clicking outside.
-	await amountInput.fill('5');
+	// 3) Multiple matches + blur keeps text and marks invalid; one-match-blur by clicking outside selects it.
+	await amountInput.fill('3+2');
+	await toInput.click();
+	await toInput.fill('e');
+	await view.getByRole('heading', { name: 'Personal' }).click();
+	await expect(toInput).toHaveValue('e');
+	await expect(toInput).toHaveAttribute('aria-invalid', 'true');
+
 	await toInput.click();
 	await toInput.fill('eat');
 	await view.getByRole('heading', { name: 'Personal' }).click();
@@ -220,7 +245,19 @@ test('desktop: keyboard-only add, one-match blur, presets, edit (same id), and d
 	await view.getByRole('button', { name: 'Add', exact: true }).click();
 	await expect(accounts).toContainText('$82.50');
 
-	// 3) Preset tap fills fields and focuses the first empty field.
+	// Create '<text>' row creates a new expense category on Enter and Undo reverts the added tx.
+	await amountInput.fill('2.00');
+	await toInput.click();
+	await toInput.fill('Parking');
+	await expect(view.getByRole('option', { name: "Create 'Parking'" })).toBeVisible();
+	await page.keyboard.press('Enter');
+	await expect(toInput).toHaveValue('Parking');
+	await view.getByRole('button', { name: 'Add', exact: true }).click();
+	await expect(accounts).toContainText('$80.50');
+	await view.getByRole('button', { name: 'Undo' }).click();
+	await expect(accounts).toContainText('$82.50');
+
+	// 4) Preset tap fills fields and focuses the first empty field.
 	await view.getByRole('button', { name: /Lunch/ }).click();
 	await expect(amountInput).toBeFocused();
 	await expect(toInput).toHaveValue('Eating out');
@@ -235,28 +272,39 @@ test('desktop: keyboard-only add, one-match blur, presets, edit (same id), and d
 	await expect(recent).toContainText('Morning coffee');
 
 	// Capture the added coffee tx id from the log.
-	await expect.poll(async () => (await readDeviceLogLines(page)).length).toBe(3);
+	await expect
+		.poll(async () => (await readDeviceLogLines(page)).some((l) => l.includes('Morning coffee')))
+		.toBe(true);
 	const linesAfterCoffee = await readDeviceLogLines(page);
 	const coffeeAddLine = linesAfterCoffee.find((l) => l.includes('Morning coffee'))!;
 	const coffeeId = coffeeAddLine.split(' ')[3];
 	expect(coffeeId).toMatch(/^t-/);
 
-	// 4) Edit changes the amount and appends an op with the SAME id.
+	// 5) Edit changes the amount and appends an op with the SAME id; Escape cancels edit mode.
 	await recent.getByRole('button', { name: /Morning coffee/ }).click();
 	await expect(view.getByRole('heading', { name: 'Edit transaction' })).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(view.getByRole('heading', { name: 'Edit transaction' })).toHaveCount(0);
+
+	await recent.getByRole('button', { name: /Morning coffee/ }).click();
 	await expect(amountInput).toHaveValue('3.50');
 	await amountInput.fill('4.50');
 	await view.getByRole('button', { name: 'Save', exact: true }).click();
 	await expect(accounts).toContainText('$78.00');
 	await expect(recent.getByRole('button', { name: /Morning coffee/ })).toContainText('−$4.50');
 
-	await expect.poll(async () => (await readDeviceLogLines(page)).length).toBe(4);
+	await expect
+		.poll(
+			async () =>
+				(await readDeviceLogLines(page)).filter((l) => l.split(' ')[3] === coffeeId).length
+		)
+		.toBe(2);
 	const linesAfterEdit = await readDeviceLogLines(page);
 	const sameIdOps = linesAfterEdit.filter((l) => l.split(' ')[3] === coffeeId);
 	expect(sameIdOps).toHaveLength(2);
 	expect(sameIdOps[1]).toContain('"amount":"4.50"');
 
-	// 5) Delete removes the transaction and appends a `del` op with the same id.
+	// 6) Delete removes the transaction and appends a `del` op with the same id.
 	await recent.getByRole('button', { name: /Morning coffee/ }).click();
 	await view.getByRole('button', { name: 'Delete', exact: true }).click();
 	const confirmDialog = page.getByRole('alertdialog');
@@ -266,9 +314,11 @@ test('desktop: keyboard-only add, one-match blur, presets, edit (same id), and d
 
 	await expect(accounts).toContainText('$82.50');
 	await expect(recent).not.toContainText('Morning coffee');
-	await expect.poll(async () => (await readDeviceLogLines(page)).length).toBe(5);
-	const linesAfterDel = await readDeviceLogLines(page);
-	expect(linesAfterDel[4]).toContain(` del ${coffeeId} {}`);
+	await expect
+		.poll(async () =>
+			(await readDeviceLogLines(page)).some((l) => l.includes(` del ${coffeeId} {}`))
+		)
+		.toBe(true);
 
 	expect(pageErrors).toEqual([]);
 	await page.context().close();
