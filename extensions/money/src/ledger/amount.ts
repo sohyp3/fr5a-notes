@@ -29,6 +29,15 @@ const FORMATTER_CACHE = new Map<string, Intl.NumberFormat>();
 
 /** Number of fractional decimal digits for a currency code (default 2). */
 export function currencyDigits(currency: string): number {
+	if (currency.length === 3) {
+		const c0 = currency.charCodeAt(0);
+		const c1 = currency.charCodeAt(1);
+		const c2 = currency.charCodeAt(2);
+		if (c0 >= 65 && c0 <= 90 && c1 >= 65 && c1 <= 90 && c2 >= 65 && c2 <= 90) {
+			const d = CURRENCY_DIGITS[currency];
+			return typeof d === 'number' ? d : 2;
+		}
+	}
 	const code = normalizeCurrency(currency);
 	return Object.prototype.hasOwnProperty.call(CURRENCY_DIGITS, code) ? CURRENCY_DIGITS[code] : 2;
 }
@@ -231,12 +240,73 @@ const CANONICAL_DECIMAL_RE = /^([+-])?(?:(\d+)(?:\.(\d+))?|\.(\d+))$/;
  * and non-numeric strings.
  */
 export function fromDecimal(text: string, currency: string): number | null {
-	const trimmed = text.trim();
+	const digits = currencyDigits(currency);
+	let start = 0;
+	let end = text.length;
+	while (start < end && text.charCodeAt(start) <= 32) start++;
+	while (end > start && text.charCodeAt(end - 1) <= 32) end--;
+	if (start >= end) return null;
+
+	let neg = false;
+	const first = text.charCodeAt(start);
+	if (first === 45) {
+		neg = true;
+		start++;
+	} else if (first === 43) {
+		start++;
+	}
+	if (start >= end) return null;
+
+	// Fast integer-only path (<= 12 significant digits + <= 3 fractional digits fits well inside MAX_SAFE_INTEGER).
+	let val = 0;
+	let sigDigits = 0;
+	let wholeCount = 0;
+	let fracCount = 0;
+	let sawDot = false;
+	let overflowFast = false;
+
+	for (let i = start; i < end; i++) {
+		const code = text.charCodeAt(i);
+		if (code === 46) {
+			if (sawDot) return null;
+			sawDot = true;
+			continue;
+		}
+		if (code < 48 || code > 57) return null;
+		const d = code - 48;
+		if (sawDot) {
+			fracCount++;
+			if (fracCount > digits) return null;
+		} else {
+			wholeCount++;
+		}
+		if (val !== 0 || d !== 0) {
+			sigDigits++;
+			if (sigDigits > 12) {
+				overflowFast = true;
+				break;
+			}
+		}
+		val = val * 10 + d;
+	}
+
+	if (!overflowFast) {
+		if (wholeCount === 0 && fracCount === 0) return null;
+		if (sawDot && fracCount === 0) return null;
+		if (val === 0) return 0;
+		const pad = digits - fracCount;
+		if (pad === 1) val *= 10;
+		else if (pad === 2) val *= 100;
+		else if (pad === 3) val *= 1000;
+		else if (pad > 3) val *= 10 ** pad;
+		return neg ? -val : val;
+	}
+
+	// Exact BigInt fallback for very large values near Number.MAX_SAFE_INTEGER.
+	const trimmed = text.slice(start - (neg || first === 43 ? 1 : 0), end);
 	const match = CANONICAL_DECIMAL_RE.exec(trimmed);
 	if (!match) return null;
 
-	const digits = currencyDigits(currency);
-	const neg = match[1] === '-';
 	const whole = match[2] ?? '0';
 	const frac = match[3] ?? match[4] ?? '';
 	const abs = digitsToMinorBigInt(whole, frac, digits);

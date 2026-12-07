@@ -134,6 +134,11 @@ describe('toDecimal and fromDecimal', () => {
 		expect(fromDecimal('12.', 'USD')).toBeNull();
 		expect(fromDecimal('abc', 'USD')).toBeNull();
 		expect(fromDecimal('99999999999999999999', 'USD')).toBeNull();
+		// Exact MAX_SAFE_INTEGER boundary and leading zeros use the BigInt fallback accurately.
+		expect(fromDecimal('90071992547409.91', 'USD')).toBe(Number.MAX_SAFE_INTEGER);
+		expect(fromDecimal('90071992547409.92', 'USD')).toBeNull();
+		expect(fromDecimal('0000000000000001.50', 'USD')).toBe(150);
+		expect(fromDecimal(' .5 ', 'USD')).toBe(50);
 	});
 
 	it('throws RangeError if toDecimal receives non-integer floats', () => {

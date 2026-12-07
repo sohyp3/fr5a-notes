@@ -378,6 +378,29 @@ describe('createHost & ownedFolders reactivity', () => {
 		expect(mocks.app.refresh).toHaveBeenCalledTimes(1);
 	});
 
+	it('encrypts the first note created in an empty folder marked encrypted beforehand', async () => {
+		mocks.app.folderEncrypted.mockReturnValue(false);
+		mocks.app.setFolderEncrypted.mockResolvedValue(true);
+		mocks.app.vault = {
+			hasKey: true,
+			unlocked: true,
+			encrypt: vi.fn(async (plain: string) => `CIPHER(${plain})`)
+		};
+
+		const host = createHost(manifest);
+		expect(await host.privacy.setEncrypted('Money/Secret', true)).toBe(true);
+		expect(host.privacy.folder('Money/Secret').encrypted).toBe(true);
+
+		const id = await host.notes.create('Money/Secret', 'log-dev1.md', 'entry 1');
+		expect(id).toBe('Money/Secret/log-dev1.md');
+		expect(mocks.app.vault.encrypt).toHaveBeenCalledWith('entry 1');
+		expect(mocks.platform.createNote).toHaveBeenCalledWith(
+			'log-dev1',
+			'Money/Secret',
+			'CIPHER(entry 1)'
+		);
+	});
+
 	it('refuses creating in an encrypted folder without an encryption key', async () => {
 		mocks.app.folderEncrypted.mockReturnValue(true);
 		mocks.app.vault = null;

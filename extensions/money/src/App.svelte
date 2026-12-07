@@ -1,19 +1,347 @@
 <script lang="ts">
+	import EyeOff from '@lucide/svelte/icons/eye-off';
+	import Lock from '@lucide/svelte/icons/lock';
+	import Plus from '@lucide/svelte/icons/plus';
 	import Wallet from '@lucide/svelte/icons/wallet';
+	import X from '@lucide/svelte/icons/x';
+	import { onDestroy, untrack } from 'svelte';
 	import type { ExtensionHost } from './host';
+	import { DEFAULT_CURRENCY, formatAmount } from './ledger/amount';
+	import { createMoney } from './store.svelte';
+
+	const CURRENCIES = [
+		'USD',
+		'EUR',
+		'GBP',
+		'CAD',
+		'AUD',
+		'JPY',
+		'CHF',
+		'CNY',
+		'INR',
+		'BRL',
+		'MXN',
+		'SAR',
+		'AED',
+		'EGP',
+		'KWD',
+		'BHD',
+		'KRW',
+		'SGD',
+		'HKD',
+		'SEK',
+		'NOK',
+		'PLN',
+		'TRY'
+	] as const;
 
 	let { host }: { host: ExtensionHost } = $props();
-	const bookCount: number = 0;
+
+	const extHost = untrack(() => host);
+	const store = createMoney(extHost);
+
+	onDestroy(() => {
+		void store.destroy();
+	});
+
+	let creatingExtra = $state(false);
+	let formName = $state('Personal');
+	let formCurrency = $state<string>(DEFAULT_CURRENCY);
+	let formEncrypted = $state(false);
+	let formHiddenFromAi = $state(false);
+	let submitting = $state(false);
+	let unlocking = $state(false);
+
+	const effectiveEncrypted = $derived(formEncrypted || formHiddenFromAi);
+	const isFirstBook = $derived(store.books.length === 0);
+	const showCreateForm = $derived(store.ready && (isFirstBook || creatingExtra));
+	const visibleAccounts = $derived(store.accounts.filter((a) => !a.archived));
+	const totalEntries = $derived([...store.totals.entries()]);
+
+	function openNewBookForm(): void {
+		store.error = null;
+		formName = '';
+		formCurrency = store.currency || DEFAULT_CURRENCY;
+		formEncrypted = false;
+		formHiddenFromAi = false;
+		creatingExtra = true;
+	}
+
+	function closeNewBookForm(): void {
+		store.error = null;
+		creatingExtra = false;
+	}
+
+	function onHiddenFromAiChange(checked: boolean): void {
+		formHiddenFromAi = checked;
+		if (checked) formEncrypted = true;
+	}
+
+	async function handleCreateBook(event: SubmitEvent): Promise<void> {
+		event.preventDefault();
+		if (submitting) return;
+		submitting = true;
+		try {
+			const created = await store.createBook(formName, {
+				currency: formCurrency,
+				encrypted: effectiveEncrypted,
+				hiddenFromAi: formHiddenFromAi
+			});
+			if (created) {
+				creatingExtra = false;
+				formName = 'Personal';
+				formCurrency = DEFAULT_CURRENCY;
+				formEncrypted = false;
+				formHiddenFromAi = false;
+			}
+		} finally {
+			submitting = false;
+		}
+	}
+
+	async function handleSwitchBook(event: Event): Promise<void> {
+		const target = event.currentTarget as HTMLSelectElement;
+		if (target.value) {
+			await store.openBook(target.value);
+		}
+	}
+
+	async function handleUnlock(): Promise<void> {
+		if (unlocking) return;
+		unlocking = true;
+		try {
+			await store.unlock();
+		} finally {
+			unlocking = false;
+		}
+	}
 </script>
 
-<main class="money" data-ext={host.extId}>
-	<section class="card" aria-labelledby="money-heading">
-		<div class="badge" aria-hidden="true">
-			<Wallet size={22} strokeWidth={1.75} />
+<main class="money" data-ext={extHost.extId} data-layout={store.layout}>
+	{#if !store.ready}
+		<div class="center-shell">
+			<section class="card" aria-busy="true">
+				<div class="badge" aria-hidden="true">
+					<Wallet size={22} strokeWidth={1.75} />
+				</div>
+				<h1 class="card-title">Money</h1>
+				<p class="muted">Loading books…</p>
+			</section>
 		</div>
-		<h1 id="money-heading">Money</h1>
-		<p class="status">Ready · {bookCount} {bookCount === 1 ? 'book' : 'books'}</p>
-	</section>
+	{:else if showCreateForm}
+		<div class="center-shell">
+			<section class="card form-card" aria-labelledby="money-create-heading">
+				<div class="card-head">
+					<div class="badge" aria-hidden="true">
+						<Wallet size={22} strokeWidth={1.75} />
+					</div>
+					{#if !isFirstBook}
+						<button
+							type="button"
+							class="icon-btn"
+							aria-label="Cancel"
+							onclick={closeNewBookForm}
+							disabled={submitting}
+						>
+							<X size={18} strokeWidth={1.75} />
+						</button>
+					{/if}
+				</div>
+
+				<h1 id="money-create-heading" class="card-title">
+					{isFirstBook ? 'Create your first book' : 'New book'}
+				</h1>
+				<p class="muted">
+					Books keep accounts and transactions in synced Markdown logs under {store.root}/.
+				</p>
+
+				<form class="book-form" onsubmit={handleCreateBook}>
+					<label class="field">
+						<span class="field-label">Book name</span>
+						<input
+							type="text"
+							name="name"
+							bind:value={formName}
+							placeholder="Personal"
+							autocomplete="off"
+							disabled={submitting}
+							required
+						/>
+					</label>
+
+					<label class="field">
+						<span class="field-label">Currency</span>
+						<select name="currency" bind:value={formCurrency} disabled={submitting}>
+							{#each CURRENCIES as code (code)}
+								<option value={code}>{code}</option>
+							{/each}
+						</select>
+					</label>
+
+					<fieldset class="privacy-group">
+						<legend class="field-label">Privacy</legend>
+
+						<label class="toggle-row">
+							<input
+								type="checkbox"
+								checked={effectiveEncrypted}
+								disabled={submitting || formHiddenFromAi}
+								onchange={(e) => {
+									formEncrypted = (e.currentTarget as HTMLInputElement).checked;
+								}}
+							/>
+							<span class="toggle-text">
+								<span class="toggle-title">Encrypt book</span>
+								<span class="toggle-sub">Save and sync logs as ciphertext</span>
+							</span>
+						</label>
+
+						<label class="toggle-row">
+							<input
+								type="checkbox"
+								checked={formHiddenFromAi}
+								disabled={submitting}
+								onchange={(e) => {
+									onHiddenFromAiChange((e.currentTarget as HTMLInputElement).checked);
+								}}
+							/>
+							<span class="toggle-text">
+								<span class="toggle-title">Hide from AI</span>
+								<span class="toggle-sub">Keep this book out of cloud AI context</span>
+							</span>
+						</label>
+
+						<p class="privacy-note">Hiding from AI also encrypts the book.</p>
+					</fieldset>
+
+					{#if store.error}
+						<p class="error" role="alert">{store.error}</p>
+					{/if}
+
+					<div class="form-actions">
+						{#if !isFirstBook}
+							<button
+								type="button"
+								class="btn secondary"
+								onclick={closeNewBookForm}
+								disabled={submitting}
+							>
+								Cancel
+							</button>
+						{/if}
+						<button type="submit" class="btn primary" disabled={submitting || !formName.trim()}>
+							{submitting ? 'Creating…' : 'Create book'}
+						</button>
+					</div>
+				</form>
+			</section>
+		</div>
+	{:else}
+		<div class="book-shell">
+			<header class="book-header">
+				<div class="book-title-row">
+					<span class="header-icon" aria-hidden="true">
+						<Wallet size={19} strokeWidth={1.75} />
+					</span>
+
+					{#if store.books.length > 1}
+						<select
+							class="book-switcher"
+							aria-label="Book"
+							value={store.activeBook ?? ''}
+							onchange={handleSwitchBook}
+						>
+							{#each store.books as book (book.name)}
+								<option value={book.name}>{book.name}</option>
+							{/each}
+						</select>
+					{:else}
+						<h1 class="book-name">{store.activeBook}</h1>
+					{/if}
+
+					{#if store.activePrivacy.encrypted}
+						<span class="pill" title="Encrypted">
+							<Lock size={13} strokeWidth={1.9} />
+							<span>Encrypted</span>
+						</span>
+					{/if}
+					{#if store.activePrivacy.hiddenFromAi}
+						<span class="pill" title="Hidden from AI">
+							<EyeOff size={13} strokeWidth={1.9} />
+							<span>Hidden from AI</span>
+						</span>
+					{/if}
+				</div>
+
+				<button type="button" class="btn secondary dense" onclick={openNewBookForm}>
+					<Plus size={16} strokeWidth={1.9} />
+					<span>New book</span>
+				</button>
+			</header>
+
+			{#if store.locked}
+				<div class="center-shell inner">
+					<section class="card locked-card" aria-labelledby="money-locked-heading">
+						<div class="badge" aria-hidden="true">
+							<Lock size={22} strokeWidth={1.75} />
+						</div>
+						<h2 id="money-locked-heading" class="card-title">This book is encrypted</h2>
+						<p class="muted">Unlock your vault to view accounts and transactions.</p>
+						<button
+							type="button"
+							class="btn primary"
+							onclick={() => void handleUnlock()}
+							disabled={unlocking}
+						>
+							{unlocking ? 'Unlocking…' : 'Unlock'}
+						</button>
+					</section>
+				</div>
+			{:else}
+				<section class="panel" aria-label="Totals">
+					<h2 class="section-label">Totals</h2>
+					{#if totalEntries.length === 0}
+						<p class="muted">No active accounts yet.</p>
+					{:else}
+						<div class="totals-row">
+							{#each totalEntries as [currency, minor] (currency)}
+								<div class="total-chip">
+									<span class="total-cur">{currency}</span>
+									<span class={['total-val', { neg: minor < 0 }]}>
+										{formatAmount(minor, currency)}
+									</span>
+								</div>
+							{/each}
+						</div>
+					{/if}
+				</section>
+
+				<section class="panel" aria-label="Accounts">
+					<h2 class="section-label">Accounts</h2>
+					{#if visibleAccounts.length === 0}
+						<p class="muted">No accounts in this book.</p>
+					{:else}
+						<ul class="account-list">
+							{#each visibleAccounts as acc (acc.id)}
+								{@const bal = store.balanceOf(acc.id)}
+								<li class="account-row">
+									<div class="account-info">
+										<span class="account-name">{acc.name}</span>
+										<span class="account-kind">
+											{acc.kind === 'liability' ? 'Liability' : 'Asset'} · {acc.currency}
+										</span>
+									</div>
+									<span class={['account-bal', { neg: bal < 0 }]}>
+										{formatAmount(bal, acc.currency)}
+									</span>
+								</li>
+							{/each}
+						</ul>
+					{/if}
+				</section>
+			{/if}
+		</div>
+	{/if}
 </main>
 
 <style>
@@ -21,23 +349,56 @@
 		flex: 1;
 		min-width: 0;
 		min-height: 0;
-		display: grid;
-		place-items: center;
-		padding: 24px 16px calc(24px + env(safe-area-inset-bottom, 0px));
+		display: flex;
+		flex-direction: column;
+		padding: 16px 16px calc(24px + env(safe-area-inset-bottom, 0px));
 		background: var(--bg-primary);
 		color: var(--text-main);
+		font-family: var(--font-ui, system-ui, sans-serif);
+		box-sizing: border-box;
 	}
+
+	.center-shell {
+		flex: 1;
+		display: grid;
+		place-items: center;
+		padding: 12px 0;
+	}
+
+	.center-shell.inner {
+		padding-top: 32px;
+	}
+
 	.card {
-		width: min(420px, 100%);
-		padding: 28px 24px;
+		width: min(440px, 100%);
+		padding: 24px;
 		border-radius: var(--dialog-radius, 14px);
 		background: var(--bg-secondary);
 		display: flex;
 		flex-direction: column;
 		align-items: center;
 		text-align: center;
-		gap: 8px;
+		gap: 10px;
+		box-sizing: border-box;
 	}
+
+	.form-card {
+		align-items: stretch;
+		text-align: left;
+		gap: 12px;
+	}
+
+	.locked-card {
+		padding: 28px 24px;
+		gap: 12px;
+	}
+
+	.card-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+	}
+
 	.badge {
 		width: 44px;
 		height: 44px;
@@ -46,18 +407,377 @@
 		border-radius: 12px;
 		background: var(--accent-soft, var(--bg-primary));
 		color: var(--accent-ink, var(--accent));
-		margin-bottom: 4px;
+		flex-shrink: 0;
 	}
-	h1 {
+
+	.card-title {
 		margin: 0;
 		font-size: 20px;
 		font-weight: 700;
 		color: var(--text-strong, var(--text-main));
 	}
-	.status {
+
+	.muted {
 		margin: 0;
 		font-size: 13.5px;
+		line-height: 1.45;
 		color: var(--text-muted, var(--text-main));
+	}
+
+	.book-form {
+		display: flex;
+		flex-direction: column;
+		gap: 14px;
+		margin-top: 4px;
+	}
+
+	.field {
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+	}
+
+	.field-label {
+		font-size: 12.5px;
+		font-weight: 600;
+		color: var(--text-muted, var(--text-main));
+	}
+
+	input[type='text'],
+	select {
+		font: inherit;
+		font-size: 14.5px;
+		color: var(--text-strong, var(--text-main));
+		background: var(--bg-primary);
+		border: 1px solid var(--rule, rgba(128, 128, 128, 0.3));
+		border-radius: var(--btn-radius, 9px);
+		min-height: var(--btn-h, 36px);
+		padding: 0 12px;
+		box-sizing: border-box;
+		width: 100%;
+	}
+
+	input[type='text']:focus-visible,
+	select:focus-visible {
+		outline: none;
+		box-shadow: var(--focus-ring);
+	}
+
+	.privacy-group {
+		margin: 0;
+		padding: 12px;
+		border: 1px solid var(--rule, rgba(128, 128, 128, 0.25));
+		border-radius: var(--btn-radius, 9px);
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+	}
+
+	.privacy-group legend {
+		padding: 0 4px;
+	}
+
+	.toggle-row {
+		display: flex;
+		align-items: flex-start;
+		gap: 10px;
+		cursor: pointer;
+	}
+
+	.toggle-row input[type='checkbox'] {
+		margin: 2px 0 0;
+		width: 18px;
+		height: 18px;
+		accent-color: var(--accent);
+		flex-shrink: 0;
+	}
+
+	.toggle-text {
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+	}
+
+	.toggle-title {
+		font-size: 14px;
+		font-weight: 600;
+		color: var(--text-strong, var(--text-main));
+	}
+
+	.toggle-sub {
+		font-size: 12.5px;
+		color: var(--text-muted, var(--text-main));
+	}
+
+	.privacy-note {
+		margin: 0;
+		font-size: 12.5px;
+		color: var(--text-faint, var(--text-muted, var(--text-main)));
+	}
+
+	.error {
+		margin: 0;
+		font-size: 13px;
+		color: #c23b2b;
+	}
+
+	.form-actions {
+		display: flex;
+		justify-content: flex-end;
+		gap: 8px;
+		margin-top: 4px;
+	}
+
+	.btn {
+		font: inherit;
+		font-size: 14px;
+		font-weight: 600;
+		min-height: var(--btn-h, 36px);
+		padding: 0 14px;
+		border-radius: var(--btn-radius, 9px);
+		border: 1px solid transparent;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: 6px;
+		cursor: pointer;
+		transition:
+			background-color var(--dur-fast, 120ms) var(--ease-out, ease),
+			transform var(--dur-fast, 120ms) var(--ease-out, ease);
+	}
+
+	.btn.dense {
+		min-height: var(--btn-h-dense, 32px);
+		padding: 0 11px;
+		font-size: 13px;
+	}
+
+	.btn.primary {
+		background: var(--accent);
+		color: #ffffff;
+	}
+
+	.btn.secondary {
+		background: transparent;
+		color: var(--text-main);
+		border-color: var(--rule, rgba(128, 128, 128, 0.35));
+	}
+
+	.icon-btn {
+		width: var(--btn-h, 36px);
+		height: var(--btn-h, 36px);
+		display: grid;
+		place-items: center;
+		background: transparent;
+		color: var(--text-muted, var(--text-main));
+		border: 0;
+		border-radius: var(--btn-radius, 9px);
+		cursor: pointer;
+		transition:
+			background-color var(--dur-fast, 120ms) var(--ease-out, ease),
+			transform var(--dur-fast, 120ms) var(--ease-out, ease);
+	}
+
+	@media (hover: hover) {
+		.btn.primary:hover:not(:disabled) {
+			filter: brightness(0.95);
+		}
+		.btn.secondary:hover:not(:disabled),
+		.icon-btn:hover:not(:disabled) {
+			background: var(--bg-hover, rgba(0, 0, 0, 0.05));
+		}
+	}
+
+	.btn:active:not(:disabled) {
+		transform: scale(var(--press, 0.97));
+	}
+
+	.icon-btn:active:not(:disabled) {
+		transform: scale(var(--press-icon, 0.94));
+	}
+
+	.btn:focus-visible,
+	.icon-btn:focus-visible {
+		outline: none;
+		box-shadow: var(--focus-ring);
+	}
+
+	.btn:disabled,
+	.icon-btn:disabled {
+		opacity: 0.55;
+		cursor: not-allowed;
+	}
+
+	.book-shell {
+		width: min(760px, 100%);
+		margin: 0 auto;
+		display: flex;
+		flex-direction: column;
+		gap: 16px;
+		flex: 1;
+	}
+
+	.book-header {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+		flex-wrap: wrap;
+	}
+
+	.book-title-row {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		flex-wrap: wrap;
+		min-width: 0;
+	}
+
+	.header-icon {
+		width: 34px;
+		height: 34px;
+		border-radius: 9px;
+		display: grid;
+		place-items: center;
+		background: var(--accent-soft, var(--bg-secondary));
+		color: var(--accent-ink, var(--accent));
+		flex-shrink: 0;
+	}
+
+	.book-name {
+		margin: 0;
+		font-size: 20px;
+		font-weight: 700;
+		color: var(--text-strong, var(--text-main));
+	}
+
+	.book-switcher {
+		width: auto;
+		min-width: 150px;
+		font-weight: 600;
+		background: var(--bg-secondary);
+	}
+
+	.pill {
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		font-size: 12px;
+		font-weight: 600;
+		padding: 3px 9px;
+		border-radius: 999px;
+		background: var(--bg-secondary);
+		color: var(--text-muted, var(--text-main));
+	}
+
+	.panel {
+		background: var(--bg-secondary);
+		border-radius: var(--dialog-radius, 14px);
+		padding: 16px;
+		display: flex;
+		flex-direction: column;
+		gap: 12px;
+	}
+
+	.section-label {
+		margin: 0;
+		font-size: 12px;
+		font-weight: 700;
+		text-transform: uppercase;
+		letter-spacing: 0.04em;
+		color: var(--text-muted, var(--text-main));
+	}
+
+	.totals-row {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 10px;
+	}
+
+	.total-chip {
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+		padding: 10px 14px;
+		border-radius: var(--btn-radius, 9px);
+		background: var(--bg-primary);
+		min-width: 132px;
+	}
+
+	.total-cur {
+		font-size: 11.5px;
+		font-weight: 600;
+		color: var(--text-muted, var(--text-main));
+	}
+
+	.total-val {
+		font-size: 18px;
+		font-weight: 700;
+		color: var(--text-strong, var(--text-main));
 		font-variant-numeric: tabular-nums;
+	}
+
+	.account-list {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+	}
+
+	.account-row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+		padding: 10px 8px;
+		border-radius: var(--btn-radius, 9px);
+	}
+
+	.account-info {
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+		min-width: 0;
+	}
+
+	.account-name {
+		font-size: 14.5px;
+		font-weight: 600;
+		color: var(--text-strong, var(--text-main));
+	}
+
+	.account-kind {
+		font-size: 12px;
+		color: var(--text-muted, var(--text-main));
+	}
+
+	.account-bal {
+		font-size: 14.5px;
+		font-weight: 600;
+		color: var(--text-strong, var(--text-main));
+		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
+	}
+
+	.neg {
+		color: #c23b2b;
+	}
+
+	:global(html[data-touch]) input[type='text'],
+	:global(html[data-touch]) select,
+	:global(html[data-touch]) .btn,
+	:global(html[data-touch]) .icon-btn {
+		min-height: var(--tap, 44px);
+	}
+
+	:global(html[data-touch]) .icon-btn {
+		width: var(--tap, 44px);
+	}
+
+	:global(html[data-touch]) .toggle-row {
+		min-height: var(--tap, 44px);
+		align-items: center;
 	}
 </style>

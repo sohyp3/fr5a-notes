@@ -112,7 +112,7 @@ export type Op = KnownOp | UnknownOp;
 
 /** Type guard narrowing an `Op` to a known ledger op (excluding opaque future ops). */
 export function isKnownOp(op: Op): op is KnownOp {
-	return !('opaque' in op);
+	return (op as UnknownOp).opaque !== true;
 }
 
 /** Any op shape accepted by `opLine` (including ad-hoc opaque ops). */

@@ -258,6 +258,14 @@ export function createHost(manifest: ExtManifest, hooks?: HostHooks): ExtensionH
 	const layoutListeners = new Set<() => void>();
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- per-file script cache, not reactive
 	const loadedModules = new Map<string, Promise<unknown>>();
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- empty folders marked encrypted before their first note
+	const pendingEncrypted = new Set<string>();
+	const isPendingEncrypted = (dir: string): boolean => {
+		for (const p of pendingEncrypted) {
+			if (dir === p || dir.startsWith(`${p}/`)) return true;
+		}
+		return false;
+	};
 	let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 
 	const scheduleRefresh = () => {
@@ -285,6 +293,7 @@ export function createHost(manifest: ExtManifest, hooks?: HostHooks): ExtensionH
 	hooks?.onDispose?.(() => {
 		stopLayoutEffect();
 		layoutListeners.clear();
+		pendingEncrypted.clear();
 		if (refreshTimer) {
 			clearTimeout(refreshTimer);
 			refreshTimer = null;
@@ -334,13 +343,16 @@ export function createHost(manifest: ExtManifest, hooks?: HostHooks): ExtensionH
 				const marked = folderPrivacy(dir, getAiSettings().config.localOnlyFolders) !== null;
 				const withMarker = marked ? setAiLocal(text, true) : text;
 				let body = withMarker;
-				if (app.folderEncrypted(dir)) {
+				if (app.folderEncrypted(dir) || isPendingEncrypted(dir)) {
 					if (!app.vault?.hasKey)
 						throw new Error('Encryption key is required to create a note in an encrypted folder.');
 					body = await app.vault.encrypt(withMarker);
 				}
 				const stem = noteStem(fileName) || 'Untitled';
 				const meta = await platform.createNote(stem, dir, body);
+				for (const p of [...pendingEncrypted]) {
+					if (dir === p || dir.startsWith(`${p}/`)) pendingEncrypted.delete(p);
+				}
 				await app.refresh();
 				return meta.id;
 			},
@@ -373,16 +385,26 @@ export function createHost(manifest: ExtManifest, hooks?: HostHooks): ExtensionH
 			folder(path: string): FolderPrivacy {
 				const clean = cleanFolder(path);
 				return {
-					encrypted: app.folderEncrypted(clean),
+					encrypted: app.folderEncrypted(clean) || isPendingEncrypted(clean),
 					hiddenFromAi: folderPrivacy(clean, getAiSettings().config.localOnlyFolders) !== null
 				};
 			},
-			setEncrypted(path: string, on: boolean): Promise<boolean> {
-				return app.setFolderEncrypted(cleanFolder(path), on);
+			async setEncrypted(path: string, on: boolean): Promise<boolean> {
+				const clean = cleanFolder(path);
+				const ok = await app.setFolderEncrypted(clean, on);
+				if (ok) {
+					if (on && !app.folderEncrypted(clean)) pendingEncrypted.add(clean);
+					else if (!on) pendingEncrypted.delete(clean);
+				}
+				return ok;
 			},
 			async setHiddenFromAi(path: string, on: boolean): Promise<boolean> {
 				const clean = cleanFolder(path);
-				if (on) return app.hideFolderFromAi(clean);
+				if (on) {
+					const ok = await app.hideFolderFromAi(clean);
+					if (ok && !app.folderEncrypted(clean)) pendingEncrypted.add(clean);
+					return ok;
+				}
 				await app.unhideFolderFromAi(clean);
 				return true;
 			},

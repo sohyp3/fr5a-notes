@@ -5,7 +5,9 @@ import {
 	type AccountKind,
 	type CategoryKind,
 	type Op,
-	type PresetSign
+	type PresetSign,
+	type ReconOp,
+	type TxOp
 } from './ops';
 
 export const ADJUSTMENTS_CATEGORY_ID = 'c-adjust';
@@ -145,7 +147,8 @@ function compareOpOrder(a: Op, b: Op): number {
  */
 export function fold(ops: readonly Op[]): Ledger {
 	const winners = new Map<string, Op>();
-	for (const op of ops) {
+	for (let i = 0; i < ops.length; i++) {
+		const op = ops[i];
 		const prev = winners.get(op.id);
 		if (!prev || compareOpOrder(op, prev) >= 0) {
 			winners.set(op.id, op);
@@ -158,12 +161,22 @@ export function fold(ops: readonly Op[]): Ledger {
 	const presets = new Map<string, Preset>();
 	const txs = new Map<string, Tx>();
 	const recons = new Map<string, Recon>();
+	const txOps: TxOp[] = [];
+	const reconOps: ReconOp[] = [];
 
 	// Pass 1: book, accounts, categories, presets (txs and recons depend on account currencies).
 	for (const op of winners.values()) {
 		if (!isKnownOp(op) || op.kind === 'del') continue;
 
 		switch (op.kind) {
+			case 'tx': {
+				txOps.push(op);
+				break;
+			}
+			case 'recon': {
+				reconOps.push(op);
+				break;
+			}
 			case 'book': {
 				if (op.id === 'book') {
 					const currency = op.data.currency.trim().toUpperCase() || DEFAULT_CURRENCY;
@@ -210,58 +223,60 @@ export function fold(ops: readonly Op[]): Ledger {
 				presets.set(op.id, preset);
 				break;
 			}
-			case 'tx':
-			case 'recon':
-				break;
 		}
 	}
 
 	// Pass 2: txs and recons, converting decimal amounts with the resolved account currency.
-	for (const op of winners.values()) {
-		if (!isKnownOp(op)) continue;
+	for (let i = 0; i < txOps.length; i++) {
+		const op = txOps[i];
+		const d = op.data;
+		const fromCurrency = accounts.get(d.from)?.currency ?? null;
+		const toCurrency =
+			fromCurrency === null || d.toAmount !== undefined
+				? (accounts.get(d.to)?.currency ?? null)
+				: null;
+		const amountCurrency = fromCurrency ?? toCurrency ?? book.currency;
+		const amount = fromDecimal(d.amount, amountCurrency);
+		if (amount === null || amount <= 0) continue;
 
-		if (op.kind === 'tx') {
-			const fromCurrency = accounts.get(op.data.from)?.currency ?? null;
-			const toCurrency = accounts.get(op.data.to)?.currency ?? null;
-			const amountCurrency = fromCurrency ?? toCurrency ?? book.currency;
-			const amount = fromDecimal(op.data.amount, amountCurrency);
-			if (amount === null || amount <= 0) continue;
-
-			let toAmount: number | undefined;
-			if (op.data.toAmount !== undefined) {
-				const toAmountCurrency = toCurrency ?? amountCurrency;
-				const parsedTo = fromDecimal(op.data.toAmount, toAmountCurrency);
-				if (parsedTo === null || parsedTo <= 0) continue;
-				toAmount = parsedTo;
-			}
-
-			const tx: Tx = {
-				id: op.id,
-				date: op.data.date,
-				amount,
-				from: op.data.from,
-				to: op.data.to,
-				ts: op.ts
-			};
-			if (toAmount !== undefined) tx.toAmount = toAmount;
-			if (op.data.note !== undefined) tx.note = op.data.note;
-			if (op.data.recon !== undefined) tx.recon = op.data.recon;
-			txs.set(op.id, tx);
-		} else if (op.kind === 'recon') {
-			const currency = accounts.get(op.data.account)?.currency ?? book.currency;
-			const bal = fromDecimal(op.data.balance, currency);
-			if (bal === null) continue;
-
-			const recon: Recon = {
-				id: op.id,
-				account: op.data.account,
-				date: op.data.date,
-				balance: bal,
-				ts: op.ts
-			};
-			if (op.data.adjustment !== undefined) recon.adjustment = op.data.adjustment;
-			recons.set(op.id, recon);
+		let toAmount: number | undefined;
+		if (d.toAmount !== undefined) {
+			const toAmountCurrency = toCurrency ?? amountCurrency;
+			const parsedTo = fromDecimal(d.toAmount, toAmountCurrency);
+			if (parsedTo === null || parsedTo <= 0) continue;
+			toAmount = parsedTo;
 		}
+
+		const tx: Tx = {
+			id: op.id,
+			date: d.date,
+			amount,
+			from: d.from,
+			to: d.to,
+			ts: op.ts
+		};
+		if (toAmount !== undefined) tx.toAmount = toAmount;
+		if (d.note !== undefined) tx.note = d.note;
+		if (d.recon !== undefined) tx.recon = d.recon;
+		txs.set(op.id, tx);
+	}
+
+	for (let i = 0; i < reconOps.length; i++) {
+		const op = reconOps[i];
+		const d = op.data;
+		const currency = accounts.get(d.account)?.currency ?? book.currency;
+		const bal = fromDecimal(d.balance, currency);
+		if (bal === null) continue;
+
+		const recon: Recon = {
+			id: op.id,
+			account: d.account,
+			date: d.date,
+			balance: bal,
+			ts: op.ts
+		};
+		if (d.adjustment !== undefined) recon.adjustment = d.adjustment;
+		recons.set(op.id, recon);
 	}
 
 	return { book, accounts, categories, presets, txs, recons };
