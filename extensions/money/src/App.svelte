@@ -6,8 +6,12 @@
 	import X from '@lucide/svelte/icons/x';
 	import { onDestroy, untrack } from 'svelte';
 	import type { ExtensionHost } from './host';
-	import { DEFAULT_CURRENCY, formatAmount } from './ledger/amount';
+	import { DEFAULT_CURRENCY } from './ledger/amount';
+	import type { Tx } from './ledger/state';
 	import { createMoney } from './store.svelte';
+	import Home from './ui/Home.svelte';
+	import Sheet from './ui/Sheet.svelte';
+	import TxForm from './ui/TxForm.svelte';
 
 	const CURRENCIES = [
 		'USD',
@@ -40,10 +44,6 @@
 	const extHost = untrack(() => host);
 	const store = createMoney(extHost);
 
-	onDestroy(() => {
-		void store.destroy();
-	});
-
 	let creatingExtra = $state(false);
 	let formName = $state('Personal');
 	let formCurrency = $state<string>(DEFAULT_CURRENCY);
@@ -52,14 +52,36 @@
 	let submitting = $state(false);
 	let unlocking = $state(false);
 
+	let sheetOpen = $state(false);
+	let editingTx = $state.raw<Tx | null>(null);
+
+	const offBack = extHost.ui.onBack(() => {
+		if (creatingExtra) {
+			creatingExtra = false;
+			return true;
+		}
+		if (editingTx || sheetOpen) {
+			editingTx = null;
+			sheetOpen = false;
+			return true;
+		}
+		return false;
+	});
+
+	onDestroy(() => {
+		offBack();
+		void store.destroy();
+	});
+
 	const effectiveEncrypted = $derived(formEncrypted || formHiddenFromAi);
 	const isFirstBook = $derived(store.books.length === 0);
 	const showCreateForm = $derived(store.ready && (isFirstBook || creatingExtra));
-	const visibleAccounts = $derived(store.accounts.filter((a) => !a.archived));
-	const totalEntries = $derived([...store.totals.entries()]);
+	const isSheetLayout = $derived(store.layout === 'phone' || store.layout === 'tablet');
 
 	function openNewBookForm(): void {
 		store.error = null;
+		editingTx = null;
+		sheetOpen = false;
 		formName = '';
 		formCurrency = store.currency || DEFAULT_CURRENCY;
 		formEncrypted = false;
@@ -102,6 +124,8 @@
 	async function handleSwitchBook(event: Event): Promise<void> {
 		const target = event.currentTarget as HTMLSelectElement;
 		if (target.value) {
+			editingTx = null;
+			sheetOpen = false;
 			await store.openBook(target.value);
 		}
 	}
@@ -115,9 +139,30 @@
 			unlocking = false;
 		}
 	}
+
+	function openAddSheet(): void {
+		editingTx = null;
+		sheetOpen = true;
+	}
+
+	function handleEditTx(tx: Tx): void {
+		editingTx = tx;
+		if (isSheetLayout) {
+			sheetOpen = true;
+		}
+	}
+
+	function closeEntry(): void {
+		editingTx = null;
+		sheetOpen = false;
+	}
 </script>
 
-<main class="money" data-ext={extHost.extId} data-layout={store.layout}>
+<main
+	class={['money', { 'sheet-layout': isSheetLayout }]}
+	data-ext={extHost.extId}
+	data-layout={store.layout}
+>
 	{#if !store.ready}
 		<div class="center-shell">
 			<section class="card" aria-busy="true">
@@ -297,48 +342,66 @@
 						</button>
 					</section>
 				</div>
-			{:else}
-				<section class="panel" aria-label="Totals">
-					<h2 class="section-label">Totals</h2>
-					{#if totalEntries.length === 0}
-						<p class="muted">No active accounts yet.</p>
-					{:else}
-						<div class="totals-row">
-							{#each totalEntries as [currency, minor] (currency)}
-								<div class="total-chip">
-									<span class="total-cur">{currency}</span>
-									<span class={['total-val', { neg: minor < 0 }]}>
-										{formatAmount(minor, currency)}
-									</span>
-								</div>
-							{/each}
-						</div>
-					{/if}
-				</section>
+			{:else if isSheetLayout}
+				<Home
+					{store}
+					editingId={editingTx?.id ?? null}
+					isSheetLayout={true}
+					onEditTx={handleEditTx}
+				/>
 
-				<section class="panel" aria-label="Accounts">
-					<h2 class="section-label">Accounts</h2>
-					{#if visibleAccounts.length === 0}
-						<p class="muted">No accounts in this book.</p>
-					{:else}
-						<ul class="account-list">
-							{#each visibleAccounts as acc (acc.id)}
-								{@const bal = store.balanceOf(acc.id)}
-								<li class="account-row">
-									<div class="account-info">
-										<span class="account-name">{acc.name}</span>
-										<span class="account-kind">
-											{acc.kind === 'liability' ? 'Liability' : 'Asset'} · {acc.currency}
-										</span>
-									</div>
-									<span class={['account-bal', { neg: bal < 0 }]}>
-										{formatAmount(bal, acc.currency)}
-									</span>
-								</li>
-							{/each}
-						</ul>
-					{/if}
-				</section>
+				<button type="button" class="fab" aria-label="Add transaction" onclick={openAddSheet}>
+					<Plus size={24} strokeWidth={2.2} />
+				</button>
+
+				<Sheet
+					open={sheetOpen}
+					title={editingTx ? 'Edit transaction' : 'Add transaction'}
+					onClose={closeEntry}
+				>
+					{#key `${store.activeBook ?? ''}:${editingTx?.id ?? 'new'}`}
+						<TxForm
+							{store}
+							host={extHost}
+							tx={editingTx ?? undefined}
+							inSheet={true}
+							onSaved={closeEntry}
+							onDeleted={closeEntry}
+							onCancel={closeEntry}
+						/>
+					{/key}
+				</Sheet>
+			{:else}
+				<Home
+					{store}
+					editingId={editingTx?.id ?? null}
+					isSheetLayout={false}
+					onEditTx={handleEditTx}
+				>
+					{#snippet entry()}
+						<section
+							class={['entry-card', { editing: Boolean(editingTx) }]}
+							aria-label={editingTx ? 'Edit transaction' : 'Add transaction'}
+						>
+							{#if editingTx}
+								<div class="entry-head">
+									<h2 class="entry-title">Edit transaction</h2>
+								</div>
+							{/if}
+							{#key `${store.activeBook ?? ''}:${editingTx?.id ?? 'new'}`}
+								<TxForm
+									{store}
+									host={extHost}
+									tx={editingTx ?? undefined}
+									inSheet={false}
+									onSaved={closeEntry}
+									onDeleted={closeEntry}
+									onCancel={closeEntry}
+								/>
+							{/key}
+						</section>
+					{/snippet}
+				</Home>
 			{/if}
 		</div>
 	{/if}
@@ -356,6 +419,10 @@
 		color: var(--text-main);
 		font-family: var(--font-ui, system-ui, sans-serif);
 		box-sizing: border-box;
+	}
+
+	.money.sheet-layout {
+		padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px));
 	}
 
 	.center-shell {
@@ -449,7 +516,7 @@
 		font-size: 14.5px;
 		color: var(--text-strong, var(--text-main));
 		background: var(--bg-primary);
-		border: 1px solid var(--rule, rgba(128, 128, 128, 0.3));
+		border: 1px solid var(--table-line, rgba(128, 128, 128, 0.3));
 		border-radius: var(--btn-radius, 9px);
 		min-height: var(--btn-h, 36px);
 		padding: 0 12px;
@@ -459,14 +526,14 @@
 
 	input[type='text']:focus-visible,
 	select:focus-visible {
-		outline: none;
-		box-shadow: var(--focus-ring);
+		outline: 2px solid var(--focus-ring);
+		outline-offset: 0;
 	}
 
 	.privacy-group {
 		margin: 0;
 		padding: 12px;
-		border: 1px solid var(--rule, rgba(128, 128, 128, 0.25));
+		border: 1px solid var(--table-line, rgba(128, 128, 128, 0.25));
 		border-radius: var(--btn-radius, 9px);
 		display: flex;
 		flex-direction: column;
@@ -518,7 +585,7 @@
 	.error {
 		margin: 0;
 		font-size: 13px;
-		color: #c23b2b;
+		color: var(--danger, #c23b2b);
 	}
 
 	.form-actions {
@@ -554,13 +621,13 @@
 
 	.btn.primary {
 		background: var(--accent);
-		color: #ffffff;
+		color: var(--on-accent, #ffffff);
 	}
 
 	.btn.secondary {
 		background: transparent;
 		color: var(--text-main);
-		border-color: var(--rule, rgba(128, 128, 128, 0.35));
+		border-color: var(--table-line, rgba(128, 128, 128, 0.35));
 	}
 
 	.icon-btn {
@@ -579,7 +646,8 @@
 	}
 
 	@media (hover: hover) {
-		.btn.primary:hover:not(:disabled) {
+		.btn.primary:hover:not(:disabled),
+		.fab:hover {
 			filter: brightness(0.95);
 		}
 		.btn.secondary:hover:not(:disabled),
@@ -592,14 +660,16 @@
 		transform: scale(var(--press, 0.97));
 	}
 
-	.icon-btn:active:not(:disabled) {
+	.icon-btn:active:not(:disabled),
+	.fab:active {
 		transform: scale(var(--press-icon, 0.94));
 	}
 
 	.btn:focus-visible,
-	.icon-btn:focus-visible {
-		outline: none;
-		box-shadow: var(--focus-ring);
+	.icon-btn:focus-visible,
+	.fab:focus-visible {
+		outline: 2px solid var(--focus-ring);
+		outline-offset: 2px;
 	}
 
 	.btn:disabled,
@@ -609,11 +679,11 @@
 	}
 
 	.book-shell {
-		width: min(760px, 100%);
+		width: min(920px, 100%);
 		margin: 0 auto;
 		display: flex;
 		flex-direction: column;
-		gap: 16px;
+		gap: 14px;
 		flex: 1;
 	}
 
@@ -670,99 +740,52 @@
 		color: var(--text-muted, var(--text-main));
 	}
 
-	.panel {
+	.entry-card {
 		background: var(--bg-secondary);
 		border-radius: var(--dialog-radius, 14px);
 		padding: 16px;
 		display: flex;
 		flex-direction: column;
-		gap: 12px;
-	}
-
-	.section-label {
-		margin: 0;
-		font-size: 12px;
-		font-weight: 700;
-		text-transform: uppercase;
-		letter-spacing: 0.04em;
-		color: var(--text-muted, var(--text-main));
-	}
-
-	.totals-row {
-		display: flex;
-		flex-wrap: wrap;
 		gap: 10px;
 	}
 
-	.total-chip {
-		display: flex;
-		flex-direction: column;
-		gap: 2px;
-		padding: 10px 14px;
-		border-radius: var(--btn-radius, 9px);
-		background: var(--bg-primary);
-		min-width: 132px;
+	.entry-card.editing {
+		outline: 2px solid var(--accent-soft, var(--accent));
 	}
 
-	.total-cur {
-		font-size: 11.5px;
-		font-weight: 600;
-		color: var(--text-muted, var(--text-main));
-	}
-
-	.total-val {
-		font-size: 18px;
-		font-weight: 700;
-		color: var(--text-strong, var(--text-main));
-		font-variant-numeric: tabular-nums;
-	}
-
-	.account-list {
-		list-style: none;
-		margin: 0;
-		padding: 0;
-		display: flex;
-		flex-direction: column;
-		gap: 2px;
-	}
-
-	.account-row {
+	.entry-head {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: 12px;
-		padding: 10px 8px;
-		border-radius: var(--btn-radius, 9px);
 	}
 
-	.account-info {
-		display: flex;
-		flex-direction: column;
-		gap: 2px;
-		min-width: 0;
+	.entry-title {
+		margin: 0;
+		font-size: 13px;
+		font-weight: 700;
+		text-transform: uppercase;
+		letter-spacing: 0.04em;
+		color: var(--accent-ink, var(--accent));
 	}
 
-	.account-name {
-		font-size: 14.5px;
-		font-weight: 600;
-		color: var(--text-strong, var(--text-main));
-	}
-
-	.account-kind {
-		font-size: 12px;
-		color: var(--text-muted, var(--text-main));
-	}
-
-	.account-bal {
-		font-size: 14.5px;
-		font-weight: 600;
-		color: var(--text-strong, var(--text-main));
-		font-variant-numeric: tabular-nums;
-		white-space: nowrap;
-	}
-
-	.neg {
-		color: #c23b2b;
+	.fab {
+		position: fixed;
+		right: 18px;
+		bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+		z-index: 20;
+		width: max(54px, var(--tap, 44px));
+		height: max(54px, var(--tap, 44px));
+		border: 0;
+		border-radius: 999px;
+		background: var(--accent);
+		color: var(--on-accent, #ffffff);
+		box-shadow: var(--shadow-pane, 0 4px 16px rgba(0, 0, 0, 0.2));
+		display: grid;
+		place-items: center;
+		cursor: pointer;
+		transition:
+			filter var(--dur-fast, 120ms) var(--ease-out, ease),
+			transform var(--dur-fast, 120ms) var(--ease-out, ease);
 	}
 
 	:global(html[data-touch]) input[type='text'],
