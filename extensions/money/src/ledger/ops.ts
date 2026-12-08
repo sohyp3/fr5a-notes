@@ -17,6 +17,8 @@ export interface AccountData {
 	/** Signed canonical decimal string in the account's currency. */
 	opening: string;
 	archived?: boolean;
+	/** Display position among the book's accounts (lower first); unset sorts last. */
+	order?: number;
 }
 
 export interface CategoryData {
@@ -188,6 +190,8 @@ function parseKnownOp(
 				opening: d.opening.trim()
 			};
 			if (d.archived !== undefined) data.archived = d.archived;
+			// A bad `order` only loses the position, never the account.
+			if (typeof d.order === 'number' && Number.isSafeInteger(d.order)) data.order = d.order;
 			return { ts, kind: 'account', id, data, file };
 		}
 		case 'category': {

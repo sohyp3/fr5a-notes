@@ -1,6 +1,7 @@
 import { DEFAULT_CURRENCY, fromDecimal, toDecimal } from './amount';
 import {
 	isKnownOp,
+	type AccountData,
 	isValidDate,
 	type AccountKind,
 	type CategoryKind,
@@ -24,6 +25,8 @@ export interface Account {
 	/** Signed integer minor units. */
 	opening: number;
 	archived: boolean;
+	/** Display position (lower first); unset sorts after every ordered account. */
+	order?: number;
 	ts: string;
 }
 
@@ -188,7 +191,7 @@ export function fold(ops: readonly Op[]): Ledger {
 				const currency = op.data.currency.trim().toUpperCase() || DEFAULT_CURRENCY;
 				const opening = fromDecimal(op.data.opening, currency);
 				if (opening === null) break;
-				accounts.set(op.id, {
+				const account: Account = {
 					id: op.id,
 					name: op.data.name,
 					kind: op.data.kind,
@@ -196,7 +199,9 @@ export function fold(ops: readonly Op[]): Ledger {
 					opening,
 					archived: Boolean(op.data.archived),
 					ts: op.ts
-				});
+				};
+				if (op.data.order !== undefined) account.order = op.data.order;
+				accounts.set(op.id, account);
 				break;
 			}
 			case 'category': {
@@ -643,4 +648,43 @@ export function reconcile(
 	});
 
 	return { diff, ops };
+}
+
+/** The op data that writes `acc` back as it is (for edits that change one field). */
+export function accountData(acc: Account): AccountData {
+	const data: AccountData = {
+		name: acc.name,
+		kind: acc.kind,
+		currency: acc.currency,
+		opening: toDecimal(acc.opening, acc.currency)
+	};
+	if (acc.archived) data.archived = true;
+	if (acc.order !== undefined) data.order = acc.order;
+	return data;
+}
+
+/** Accounts in display order: by `order`, unordered ones after, otherwise as folded. */
+export function sortAccounts(accounts: Iterable<Account>): Account[] {
+	const list = [...accounts];
+	const key = (a: Account) => (a.order === undefined ? Number.POSITIVE_INFINITY : a.order);
+	return list
+		.map((acc, i) => ({ acc, i }))
+		.sort((x, y) => key(x.acc) - key(y.acc) || x.i - y.i)
+		.map((x) => x.acc);
+}
+
+/**
+ * How many transactions and reconciliations reference `id` (an account or a
+ * category). Presets don't count: a preset pointing at a deleted entity just
+ * leaves that field empty.
+ */
+export function refCount(ledger: Ledger, id: string): number {
+	let n = 0;
+	for (const tx of ledger.txs.values()) {
+		if (tx.from === id || tx.to === id) n++;
+	}
+	for (const r of ledger.recons.values()) {
+		if (r.account === id) n++;
+	}
+	return n;
 }

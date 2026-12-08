@@ -399,3 +399,203 @@ test('phone & tablet: layout, sheet entry, preset tap, edit, and delete', async 
 	await expect(recent.getByRole('button', { name: /Morning coffee/ })).toContainText('−$5.00');
 	expect(pageErrors).toEqual([]);
 });
+
+async function readMoneyNote(page: Page, re: RegExp): Promise<string> {
+	return page.evaluate(async (source) => {
+		const api = (
+			window as unknown as {
+				api: {
+					listNotes(): Promise<{ id: string }[]>;
+					readNote(id: string): Promise<string>;
+				};
+			}
+		).api;
+		const pattern = new RegExp(source);
+		const notes = await api.listNotes();
+		const hit = notes.find((n) => pattern.test(n.id));
+		return hit ? api.readNote(hit.id) : '';
+	}, re.source);
+}
+
+test('desktop: manage accounts, categories, presets and book encryption', async ({
+	browser
+}, info) => {
+	test.skip(info.project.name !== 'phone 390x844', 'desktop context runs once');
+	const page = await desktopPage(browser);
+	const pageErrors: string[] = [];
+	page.on('pageerror', (err) => pageErrors.push(err.message));
+
+	await bootWithSeededMoney(page);
+	const view = page.locator('.primary-view[data-view="ext.money.money"]');
+	const nav = view.getByRole('navigation', { name: 'Money sections' });
+	await nav.getByRole('button', { name: 'Manage' }).click();
+	await expect(nav.getByRole('button', { name: 'Manage' })).toHaveAttribute('aria-current', 'page');
+
+	const sections = view.getByRole('group', { name: 'Manage sections' });
+	const list = view.getByRole('region', { name: 'Accounts' });
+	const rowNames = () => list.locator('.row-name').allTextContents();
+	expect(await rowNames()).toEqual(['Cash', 'Bank', 'Credit card']);
+
+	// Add a USD account (the book's currency is the default) and a EUR account.
+	await list.getByRole('button', { name: 'New account' }).click();
+	let form = view.getByRole('form', { name: 'New account' });
+	await expect(form.getByLabel('Currency')).toHaveValue('USD');
+	await form.getByLabel('Name').fill('Checking');
+	await form.getByLabel('Opening balance').fill('250');
+	await form.getByRole('button', { name: 'Add account' }).click();
+	await expect(list).toContainText('$250.00');
+	// The saved account stays open on wide screens.
+	await expect(view.getByRole('form', { name: 'Edit account' })).toBeVisible();
+
+	await list.getByRole('button', { name: 'New account' }).click();
+	form = view.getByRole('form', { name: 'New account' });
+	await form.getByLabel('Name').fill('Euro wallet');
+	await form.getByLabel('Currency').fill('eur');
+	await form.getByLabel('Opening balance').fill('40');
+	// A credit card asks what you owe instead.
+	await form.getByLabel('Kind').selectOption('liability');
+	await expect(form.getByLabel('Currently owe')).toHaveValue('40');
+	await form.getByLabel('Kind').selectOption('asset');
+	await form.getByRole('button', { name: 'Add account' }).click();
+	await expect(list).toContainText('€40.00');
+	expect(await rowNames()).toEqual(['Cash', 'Bank', 'Credit card', 'Checking', 'Euro wallet']);
+
+	// Up / down ordering.
+	await list.getByRole('button', { name: 'Move Euro wallet up' }).click();
+	await expect.poll(rowNames).toEqual(['Cash', 'Bank', 'Credit card', 'Euro wallet', 'Checking']);
+	await expect(list.getByRole('button', { name: 'Move Cash up' })).toBeDisabled();
+
+	// Archive Bank (unused, so Delete is offered too).
+	await list.getByRole('button', { name: /^Bank/ }).click();
+	form = view.getByRole('form', { name: 'Edit account' });
+	await expect(form.getByRole('button', { name: 'Delete' })).toBeVisible();
+	await form.getByRole('button', { name: 'Archive' }).click();
+	await expect(list.getByRole('button', { name: /^Bank/ })).toContainText('Archived');
+	await expect(form.getByRole('button', { name: 'Unarchive' })).toBeVisible();
+
+	// Rename a category.
+	await sections.getByRole('button', { name: 'Categories' }).click();
+	const cats = view.getByRole('region', { name: 'Categories' });
+	await cats.getByRole('button', { name: /^Eating out/ }).click();
+	form = view.getByRole('form', { name: 'Edit category' });
+	await form.getByLabel('Name').fill('Restaurants');
+	await form.getByRole('button', { name: 'Save' }).click();
+	await expect(cats).toContainText('Restaurants');
+	await expect(cats).not.toContainText('Eating out');
+
+	// Create a preset with the fuzzy pickers and check its preview line.
+	await sections.getByRole('button', { name: 'Presets' }).click();
+	const presets = view.getByRole('region', { name: 'Presets' });
+	await expect(presets).toContainText('Coffee · −3.50 · Cash → Restaurants');
+	await presets.getByRole('button', { name: 'New preset' }).click();
+	form = view.getByRole('form', { name: 'New preset' });
+	await form.getByLabel('Name').fill('Bus');
+	await form.getByLabel('Amount (optional)').fill('2.75');
+	const fromBox = form.getByLabel('From', { exact: true });
+	await fromBox.click();
+	await fromBox.fill('chec');
+	await form.getByRole('option', { name: /Checking/ }).click();
+	const toBox = form.getByLabel('To', { exact: true });
+	await toBox.click();
+	await toBox.fill('gro');
+	await form.getByRole('option', { name: 'Groceries' }).click();
+	await expect(form.getByLabel('Preview')).toHaveText('Bus · −2.75 · Checking → Groceries');
+	await form.getByRole('button', { name: 'Add preset' }).click();
+	await expect(presets).toContainText('Bus · −2.75 · Checking → Groceries');
+
+	// Back home: the preset fills the add form, and the archived account is gone from the picker.
+	await nav.getByRole('button', { name: 'Home' }).click();
+	const accounts = view.getByRole('region', { name: 'Accounts' });
+	await expect(accounts).not.toContainText('Bank');
+	await view.getByRole('button', { name: /Bus/ }).click();
+	await expect(view.getByLabel('Amount')).toHaveValue('2.75');
+	await expect(view.getByLabel('From', { exact: true })).toHaveValue('Checking');
+	await expect(view.getByLabel('To', { exact: true })).toHaveValue('Groceries');
+	await view.getByRole('button', { name: 'Add', exact: true }).click();
+	await expect(page.locator('.notice')).toContainText('Added −$2.75 · Groceries');
+	await expect(accounts).toContainText('$247.25');
+
+	const homeFrom = view.getByLabel('From', { exact: true });
+	await homeFrom.click();
+	await homeFrom.fill('');
+	await expect(view.getByRole('option', { name: /Checking/ })).toBeVisible();
+	await expect(view.getByRole('option', { name: /^Bank/ })).toHaveCount(0);
+	await page.keyboard.press('Escape');
+
+	// Every change went into this device's log as ops.
+	const lines = await readDeviceLogLines(page);
+	expect(lines.some((l) => l.includes('"name":"Restaurants"'))).toBe(true);
+	expect(lines.some((l) => l.includes('"archived":true') && l.includes('"name":"Bank"'))).toBe(
+		true
+	);
+	expect(lines.some((l) => l.includes('"order":'))).toBe(true);
+	expect(lines.some((l) => / preset p-/.test(l) && l.includes('"name":"Bus"'))).toBe(true);
+
+	// Encrypt the book: set up a key in Settings, then toggle it in Manage → Book.
+	await page.keyboard.press('Control+,');
+	const settings = page.locator('.view-overlay .settings');
+	await settings
+		.getByRole('navigation', { name: 'Settings sections' })
+		.getByRole('button', { name: /Advanced/ })
+		.click();
+	await page.getByRole('tab', { name: 'Encryption', exact: true }).click();
+	await page.getByRole('switch', { name: 'Encrypt notes' }).click();
+	await page.getByLabel('Passphrase', { exact: true }).fill('correct horse');
+	await page.getByLabel('Repeat passphrase').fill('correct horse');
+	await page.getByRole('button', { name: 'Create key' }).click();
+	await expect(page.getByText('Unlocked', { exact: true })).toBeVisible();
+	await settings.getByRole('button', { name: 'Close settings' }).click();
+	await expect(settings).toHaveCount(0);
+
+	await nav.getByRole('button', { name: 'Manage' }).click();
+	await sections.getByRole('button', { name: 'Book' }).click();
+	await expect(view).toContainText('Money/Personal/');
+	await expect(view).toContainText('Hiding from AI also encrypts the book.');
+	const encrypt = view.getByRole('checkbox', { name: /Encrypt this book/ });
+	await expect(encrypt).not.toBeChecked();
+	await encrypt.click();
+	const dialog = page.getByRole('alertdialog');
+	await dialog.getByRole('button', { name: 'Encrypt all' }).click();
+	await expect(encrypt).toBeChecked();
+	await expect(view.locator('.pill', { hasText: 'Encrypted' })).toBeVisible();
+	await expect
+		.poll(() => readMoneyNote(page, /^Money\/Personal\/log-seed\.md$/))
+		.toContain('-----BEGIN PGP MESSAGE-----');
+
+	expect(pageErrors).toEqual([]);
+	await page.context().close();
+});
+
+test('phone: manage pushes and pops screens from the bottom tab bar', async ({ page }, info) => {
+	test.skip(info.project.name !== 'phone 390x844', 'phone layout only');
+	const pageErrors: string[] = [];
+	page.on('pageerror', (err) => pageErrors.push(err.message));
+
+	await bootWithSeededMoney(page);
+	expect(await layoutOf(page)).toBe('phone');
+	const view = page.locator('.primary-view[data-view="ext.money.money"]');
+	const nav = view.getByRole('navigation', { name: 'Money sections' });
+	await nav.getByRole('button', { name: 'Manage' }).click();
+
+	const list = view.getByRole('region', { name: 'Accounts' });
+	await list.getByRole('button', { name: 'New account' }).click();
+	await expect(list).toHaveCount(0);
+	const form = view.getByRole('form', { name: 'New account' });
+	await form.getByLabel('Name').fill('Savings');
+	await form.getByLabel('Opening balance').fill('1000');
+	await form.getByRole('button', { name: 'Add account' }).click();
+
+	// Saving pops back to the list.
+	await expect(list).toContainText('Savings');
+	await expect(list).toContainText('$1,000.00');
+
+	await list.getByRole('button', { name: /^Cash/ }).click();
+	await expect(view.getByRole('form', { name: 'Edit account' })).toBeVisible();
+	await view.getByRole('button', { name: 'Back', exact: true }).click();
+	await expect(list).toBeVisible();
+
+	await nav.getByRole('button', { name: 'Home' }).click();
+	await expect(view.getByRole('region', { name: 'Accounts' })).toContainText('Savings');
+	await expect(view.getByRole('button', { name: 'Add transaction' })).toBeVisible();
+	expect(pageErrors).toEqual([]);
+});

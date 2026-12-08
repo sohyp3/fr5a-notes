@@ -16,8 +16,10 @@ import {
 	type TxData
 } from './ledger/ops';
 import {
+	accountData,
 	balance as computeBalance,
 	fold,
+	sortAccounts,
 	totals as computeTotals,
 	type Account,
 	type Category,
@@ -230,14 +232,7 @@ function snapshotEntityForUndo(
 
 	const acc = ledger.accounts.get(id);
 	if (acc) {
-		const data: AccountData = {
-			name: acc.name,
-			kind: acc.kind,
-			currency: acc.currency,
-			opening: toDecimal(acc.opening, acc.currency)
-		};
-		if (acc.archived) data.archived = true;
-		return { template: { kind: 'account', id, data }, ts: acc.ts };
+		return { template: { kind: 'account', id, data: accountData(acc) }, ts: acc.ts };
 	}
 
 	const cat = ledger.categories.get(id);
@@ -432,8 +427,9 @@ export class MoneyStore {
 		return `log-${this.device}.md`;
 	}
 
+	/** Accounts in display order (see `moveAccount`). */
 	get accounts(): Account[] {
-		return [...this.ledger.accounts.values()];
+		return sortAccounts(this.ledger.accounts.values());
 	}
 
 	get categories(): Category[] {
@@ -1146,6 +1142,35 @@ export class MoneyStore {
 	}
 	removeAccount(id: string): void {
 		this.remove(id);
+	}
+
+	/**
+	 * Move an account one place up (`-1`) or down (`1`) in the display order.
+	 * Writes an `order` for every account whose position changes, as one commit
+	 * (one undo step). Returns false at either end.
+	 */
+	moveAccount(id: string, delta: -1 | 1): boolean {
+		if (!this.activeBook) throw new Error('No active book.');
+		if (this.locked) throw new Error('Book is locked.');
+		const list = this.accounts;
+		const from = list.findIndex((a) => a.id === id);
+		const to = from + delta;
+		if (from < 0 || to < 0 || to >= list.length) return false;
+		[list[from], list[to]] = [list[to], list[from]];
+		const file = this.myLogFileName;
+		const ops: Op[] = [];
+		list.forEach((acc, order) => {
+			if (acc.order === order) return;
+			ops.push({
+				ts: this.#nextTs(acc.ts),
+				kind: 'account',
+				id: acc.id,
+				data: { ...accountData(acc), order },
+				file
+			});
+		});
+		this.commit(ops);
+		return true;
 	}
 
 	addCategory(data: CategoryData): string {

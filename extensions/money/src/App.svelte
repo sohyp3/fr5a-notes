@@ -1,7 +1,9 @@
 <script lang="ts">
 	import EyeOff from '@lucide/svelte/icons/eye-off';
 	import Lock from '@lucide/svelte/icons/lock';
+	import House from '@lucide/svelte/icons/house';
 	import Plus from '@lucide/svelte/icons/plus';
+	import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
 	import Wallet from '@lucide/svelte/icons/wallet';
 	import X from '@lucide/svelte/icons/x';
 	import { onDestroy, untrack } from 'svelte';
@@ -10,34 +12,10 @@
 	import type { Tx } from './ledger/state';
 	import { createMoney } from './store.svelte';
 	import Home from './ui/Home.svelte';
+	import Manage from './ui/Manage.svelte';
 	import Sheet from './ui/Sheet.svelte';
 	import TxForm from './ui/TxForm.svelte';
-
-	const CURRENCIES = [
-		'USD',
-		'EUR',
-		'GBP',
-		'CAD',
-		'AUD',
-		'JPY',
-		'CHF',
-		'CNY',
-		'INR',
-		'BRL',
-		'MXN',
-		'SAR',
-		'AED',
-		'EGP',
-		'KWD',
-		'BHD',
-		'KRW',
-		'SGD',
-		'HKD',
-		'SEK',
-		'NOK',
-		'PLN',
-		'TRY'
-	] as const;
+	import { CURRENCIES } from './ui/currencies';
 
 	let { host }: { host: ExtensionHost } = $props();
 
@@ -51,6 +29,13 @@
 	let formHiddenFromAi = $state(false);
 	let submitting = $state(false);
 	let unlocking = $state(false);
+
+	type Tab = 'home' | 'manage';
+	const TABS: { id: Tab; label: string }[] = [
+		{ id: 'home', label: 'Home' },
+		{ id: 'manage', label: 'Manage' }
+	];
+	let tab = $state<Tab>('home');
 
 	let sheetOpen = $state(false);
 	let editingTx = $state.raw<Tx | null>(null);
@@ -77,6 +62,14 @@
 	const isFirstBook = $derived(store.books.length === 0);
 	const showCreateForm = $derived(store.ready && (isFirstBook || creatingExtra));
 	const isSheetLayout = $derived(store.layout === 'phone' || store.layout === 'tablet');
+	const isPhone = $derived(store.layout === 'phone');
+
+	function switchTab(next: Tab): void {
+		if (next === tab) return;
+		editingTx = null;
+		sheetOpen = false;
+		tab = next;
+	}
 
 	function openNewBookForm(): void {
 		store.error = null;
@@ -318,6 +311,10 @@
 					{/if}
 				</div>
 
+				{#if !isPhone && !store.locked}
+					{@render nav('top')}
+				{/if}
+
 				<button type="button" class="btn secondary dense" onclick={openNewBookForm}>
 					<Plus size={16} strokeWidth={1.9} />
 					<span>New book</span>
@@ -342,6 +339,8 @@
 						</button>
 					</section>
 				</div>
+			{:else if tab === 'manage'}
+				<Manage {store} host={extHost} />
 			{:else if isSheetLayout}
 				<Home
 					{store}
@@ -350,7 +349,12 @@
 					onEditTx={handleEditTx}
 				/>
 
-				<button type="button" class="fab" aria-label="Add transaction" onclick={openAddSheet}>
+				<button
+					type="button"
+					class={['fab', { 'above-tabs': isPhone }]}
+					aria-label="Add transaction"
+					onclick={openAddSheet}
+				>
 					<Plus size={24} strokeWidth={2.2} />
 				</button>
 
@@ -403,9 +407,35 @@
 					{/snippet}
 				</Home>
 			{/if}
+
+			{#if isPhone && !store.locked}
+				{@render nav('bottom')}
+			{/if}
 		</div>
 	{/if}
 </main>
+
+{#snippet nav(where: 'top' | 'bottom')}
+	<nav class={['tabs', where]} aria-label="Money sections">
+		{#each TABS as t (t.id)}
+			<button
+				type="button"
+				class={['tab', { on: tab === t.id }]}
+				aria-current={tab === t.id ? 'page' : undefined}
+				onclick={() => switchTab(t.id)}
+			>
+				{#if where === 'bottom'}
+					{#if t.id === 'home'}
+						<House size={20} strokeWidth={1.8} />
+					{:else}
+						<SlidersHorizontal size={20} strokeWidth={1.8} />
+					{/if}
+				{/if}
+				<span>{t.label}</span>
+			</button>
+		{/each}
+	</nav>
+{/snippet}
 
 <style>
 	.money {
@@ -423,6 +453,96 @@
 
 	.money.sheet-layout {
 		padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px));
+	}
+
+	.money[data-layout='phone'] {
+		padding-bottom: calc(144px + env(safe-area-inset-bottom, 0px));
+	}
+
+	.tabs.top {
+		display: flex;
+		padding: 3px;
+		gap: 3px;
+		border-radius: var(--btn-radius, 9px);
+		background: var(--bg-secondary);
+		margin-left: auto;
+	}
+
+	.tabs.top .tab {
+		font: inherit;
+		font-size: 13px;
+		font-weight: 600;
+		min-height: calc(var(--btn-h-dense, 32px) - 6px);
+		padding: 0 14px;
+		border: 0;
+		border-radius: calc(var(--btn-radius, 9px) - 2px);
+		background: transparent;
+		color: var(--text-muted, var(--text-main));
+		cursor: pointer;
+		transition: background-color var(--dur-fast, 120ms) var(--ease-out, ease);
+	}
+
+	.tabs.top .tab.on {
+		background: var(--bg-primary);
+		color: var(--text-strong, var(--text-main));
+		box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+	}
+
+	.tabs.bottom {
+		position: fixed;
+		left: 0;
+		right: 0;
+		bottom: 0;
+		z-index: 15;
+		display: flex;
+		padding: 4px 8px env(safe-area-inset-bottom, 0px);
+		background: var(--bg-secondary);
+		border-top: 1px solid var(--table-line, rgba(128, 128, 128, 0.2));
+	}
+
+	.tabs.bottom .tab {
+		flex: 1;
+		font: inherit;
+		font-size: 11.5px;
+		font-weight: 600;
+		min-height: max(52px, var(--tap, 44px));
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		gap: 2px;
+		border: 0;
+		background: transparent;
+		color: var(--text-muted, var(--text-main));
+		cursor: pointer;
+		transition: transform var(--dur-fast, 120ms) var(--ease-out, ease);
+	}
+
+	.tabs.bottom .tab.on {
+		color: var(--accent-ink, var(--accent));
+	}
+
+	.tab:focus-visible {
+		outline: 2px solid var(--focus-ring);
+		outline-offset: 1px;
+	}
+
+	.tabs.bottom .tab:active {
+		transform: scale(var(--press-icon, 0.94));
+	}
+
+	@media (hover: hover) {
+		.tabs.top .tab:not(.on):hover {
+			background: var(--bg-hover, rgba(0, 0, 0, 0.05));
+		}
+	}
+
+	:global(html[data-touch]) .tabs.top .tab {
+		min-height: calc(var(--tap, 44px) - 6px);
+	}
+
+	.fab.above-tabs {
+		bottom: calc(18px + 60px + env(safe-area-inset-bottom, 0px));
 	}
 
 	.center-shell {

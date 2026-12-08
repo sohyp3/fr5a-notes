@@ -1,13 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { opLine, parseLog, type Op } from './ops';
 import {
+	accountData,
 	ADJUSTMENTS_CATEGORY_ID,
 	balance,
 	categoryTotals,
 	currencyOf,
 	fold,
 	reconcile,
+	refCount,
 	signedFor,
+	sortAccounts,
 	totals,
 	txKind,
 	usage,
@@ -566,5 +569,66 @@ describe('reconcile', () => {
 			kind: 'recon',
 			data: { account: 'a-jpy', balance: '5250', adjustment: 't-adj-jpy' }
 		});
+	});
+});
+
+describe('account order, accountData and refCount', () => {
+	it('reads `order` from the log, ignores a bad one and sorts unordered accounts last', () => {
+		const lines = [
+			'- 2026-11-01T08:00:00.000Z account a-1 {"currency":"USD","kind":"asset","name":"One","opening":"0.00"}',
+			'- 2026-11-01T08:00:01.000Z account a-2 {"currency":"USD","kind":"asset","name":"Two","opening":"0.00","order":1}',
+			'- 2026-11-01T08:00:02.000Z account a-3 {"currency":"USD","kind":"asset","name":"Three","opening":"0.00","order":0}',
+			'- 2026-11-01T08:00:03.000Z account a-4 {"currency":"USD","kind":"asset","name":"Four","opening":"0.00","order":"x"}'
+		].join('\n');
+		const ledger = fold(parseLog(lines, 'log-a.md'));
+		expect(ledger.accounts.get('a-4')?.name).toBe('Four');
+		expect(ledger.accounts.get('a-4')?.order).toBeUndefined();
+		expect(sortAccounts(ledger.accounts.values()).map((a) => a.id)).toEqual([
+			'a-3',
+			'a-2',
+			'a-1',
+			'a-4'
+		]);
+	});
+
+	it('round-trips an account through accountData and opLine', () => {
+		const ledger = fold(
+			parseLog(
+				'- 2026-11-01T08:00:00.000Z account a-v {"archived":true,"currency":"USD","kind":"liability","name":"Visa","opening":"-12.50","order":2}',
+				'log-a.md'
+			)
+		);
+		const acc = ledger.accounts.get('a-v')!;
+		const data = accountData(acc);
+		expect(data).toEqual({
+			name: 'Visa',
+			kind: 'liability',
+			currency: 'USD',
+			opening: '-12.50',
+			archived: true,
+			order: 2
+		});
+		const again = fold(
+			parseLog(opLine({ ts: acc.ts, kind: 'account', id: 'a-v', data }), 'log-a.md')
+		);
+		expect(again.accounts.get('a-v')).toEqual(acc);
+	});
+
+	it('counts transactions and reconciliations that use an account or category', () => {
+		const ledger = fold([
+			...baseOps(),
+			{
+				ts: '2026-11-02T08:00:00.000Z',
+				kind: 'recon',
+				id: 'r-1',
+				data: { account: 'a-cash', date: '2026-11-02', balance: '100.00' },
+				file: 'log-a.md'
+			}
+		]);
+		const cashTxs = [...ledger.txs.values()].filter(
+			(t) => t.from === 'a-cash' || t.to === 'a-cash'
+		).length;
+		expect(refCount(ledger, 'a-cash')).toBe(cashTxs + 1);
+		expect(refCount(ledger, 'nope')).toBe(0);
 	});
 });

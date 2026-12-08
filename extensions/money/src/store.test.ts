@@ -788,3 +788,44 @@ describe('locked / encrypted flow and book privacy', () => {
 		await store.destroy();
 	});
 });
+
+describe('moveAccount', () => {
+	it('swaps display order in one undoable commit and keeps the order through a reload', async () => {
+		const host = createTestHost({
+			initialState: { device: 'dev1', deviceLabel: 'Laptop', root: 'Money' }
+		});
+		const store = createMoney(host);
+		await store.whenReady();
+		await store.createBook('Personal');
+
+		const names = () => store.accounts.map((a) => a.name);
+		expect(names()).toEqual(DEFAULT_ACCOUNTS.map((a) => a.name));
+
+		expect(store.moveAccount(store.accounts[0].id, -1)).toBe(false);
+		expect(store.moveAccount(store.accounts[2].id, 1)).toBe(false);
+
+		expect(store.moveAccount(store.accounts[2].id, -1)).toBe(true);
+		expect(names()).toEqual(['Cash', 'Credit card', 'Bank']);
+
+		const added = store.addAccount({
+			name: 'Wallet',
+			kind: 'asset',
+			currency: 'EUR',
+			opening: '0.00'
+		});
+		expect(names()).toEqual(['Cash', 'Credit card', 'Bank', 'Wallet']);
+		expect(store.moveAccount(added, -1)).toBe(true);
+		expect(names()).toEqual(['Cash', 'Credit card', 'Wallet', 'Bank']);
+
+		expect(store.undoLast()).toBe(true);
+		expect(names()).toEqual(['Cash', 'Credit card', 'Bank', 'Wallet']);
+
+		await store.flush();
+		await store.destroy();
+
+		const again = createMoney(host);
+		await again.whenReady();
+		expect(again.accounts.map((a) => a.name)).toEqual(['Cash', 'Credit card', 'Bank', 'Wallet']);
+		await again.destroy();
+	});
+});
