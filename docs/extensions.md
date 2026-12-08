@@ -1,6 +1,11 @@
 # Extending fr5a
 
-The extension API is for **trusted, bundled TypeScript/Svelte code**, registered before the app mounts in `src/renderer/src/lib/extensions/setup.ts`. It is not a marketplace, executable Markdown loader, sandbox or installation UI. The only ones shipped are the Labs office formats (`lib/office/`: Marp slides, the CSV grid).
+fr5a has two kinds of extensions, both going through the one registry below:
+
+- **Bundled** `AppExtension`s: trusted TypeScript/Svelte code compiled into the app and registered before it mounts in `src/renderer/src/lib/extensions/setup.ts` (the Labs office formats in `lib/office/`: Marp slides, the CSV grid). Everything from "Document views and flags" to "Storage and publication invariants" describes them.
+- **Installed** extensions: a `.fr5ax` package file installed per device from Settings → Extensions, loaded at startup and turned into an `AppExtension` by the host (see "Installable extensions"). The first one is Money (`extensions/money/`, user guide in its `README.md`).
+
+Neither is a marketplace, executable Markdown loader or sandbox.
 
 `AppExtension` and `ExtensionRegistry` live in `extensions/registry.ts`. Import your extension and call `extensions.register(extension)` in `setupExtensions()`. Keep the returned function to unregister it; it removes contributions and calls the activation cleanup once. Activation must clean up its own work if it throws. Contribution IDs must be unique within their category across all registered extensions; tool names cannot shadow built-in tools. Treat registered contribution objects as immutable.
 
@@ -103,9 +108,66 @@ shell: {
 
 Extensions own their domain schema and migrations. Namespaced metadata avoids collisions with existing Markdown flags. Account credentials and unpublished private data must not leak into synced notes. Future immutable publication should use separate immutable snapshots with stable IDs and content hashes, plus append-only revisions linking to previous snapshots; a UI read-only flag alone cannot enforce immutability. Enforcement belongs at every writer and the authoritative storage service. This foundation does not claim immutable storage or implement publishing, trading, account integration or investment features.
 
+## Installable extensions
+
+An installed extension is its own isolated bundle with its own copy of the Svelte runtime. It never imports host code: it gets a plain-object host API (`ExtensionHost`) and renders into an element the host gives it. So a package keeps working across host upgrades, and with nothing installed the host carries no extension code — `app.loadInstalledExtensions()` makes one `platform.listExtensions()` call and imports the loader (`lib/extensions/installed.svelte.ts`) only when something is installed.
+
+**Package.** A `.fr5ax` file is JSON `{ format: 'fr5a-extension', manifest, files: { 'main.js': '…', 'app.js': '…' } }` (`ExtPackageFile`, `src/shared/extApi.ts`). Every file is a classic IIFE script that calls `globalThis.__fr5a.define(value)` exactly once; the loader runs scripts one at a time so each `define` is unambiguous, and a script that throws or never calls it is a load error. `manifest.main` runs at startup and must define an `ExtDefinition`: `{ views?, settings?, activate?(host) }`. Any other file loads on demand through `host.load(file)`, which resolves with whatever that file passed to `define` (cached per file).
+
+**Manifest** (`ExtManifest`, validated by `parseExtPackage` in `src/shared/extPackage.ts`, whose messages Settings shows as they are):
+
+| Field         | Rule                                                                                |
+| ------------- | ----------------------------------------------------------------------------------- |
+| `id`          | `/^[a-z][a-z0-9-]{1,39}$/`; registered as the `AppExtension` `ext.<id>`             |
+| `name`        | non-empty (trimmed)                                                                 |
+| `version`     | `x.y.z`; Settings compares it (`compareVersions`) to offer an update or a downgrade |
+| `api`         | must equal `EXT_API` (1): newer asks to update fr5a, older is refused               |
+| `main`        | a file name in `files`                                                              |
+| `description` | optional text, shown on the install screen and in Settings                          |
+| `permissions` | optional; only `'widget'` exists                                                    |
+
+Files: at most 32 (`MAX_EXT_FILES`), 8 MiB of UTF-8 in all (`MAX_EXT_BYTES`), flat names matching `/^[a-z0-9][a-z0-9._-]*\.js$/` without `..`, text only. Unknown manifest keys are dropped.
+
+**Host API** (`ExtensionHost`, built per extension by `createHost`):
+
+| Member                                               | Maps to                                                                                                                                           |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `api`, `extId`, `platform`                           | `EXT_API`, `manifest.id`, `platform.platform`                                                                                                     |
+| `notes.list()`                                       | `app.notes` (every note, owned folders included) as `ExtNote` (`id`, `title`, `mtime`, `encrypted`, `aiLocal`)                                    |
+| `notes.read(id)`                                     | `platform.readNote` (through the vault wrapper: decrypts, throws `VaultLockedError` while locked)                                                 |
+| `notes.write(id, text)`                              | the open note: `app.replaceActiveContent`; others `platform.writeNote` (re-encrypts an encrypted file) and a debounced `app.refresh()`            |
+| `notes.create(folder, name, text)`                   | `platform.createNote`, with `materializeDraft`'s rules: the AI-local marker in a hidden folder, encrypted first in an encrypted one (needs a key) |
+| `notes.createFolder(path)`                           | `platform.createFolder` per missing segment                                                                                                       |
+| `notes.onChanged(cb)`                                | `app.onRefreshed` (after each index refresh: local saves, pulls, outside edits)                                                                   |
+| `notes.own(folders)`                                 | the extension's `ownedFolders` (below)                                                                                                            |
+| `privacy.folder(path)`                               | `app.folderEncrypted` + `folderPrivacy` (hidden from AI itself or via a parent)                                                                   |
+| `privacy.setEncrypted(path, on)`                     | `app.setFolderEncrypted`                                                                                                                          |
+| `privacy.setHiddenFromAi(path, on)`                  | `app.hideFolderFromAi` (always encrypts) / `unhideFolderFromAi`                                                                                   |
+| `privacy.encryptionReady()`, `locked()`, `unlock()`  | the vault: encryption on with a key, locked now, the unlock prompt                                                                                |
+| `state.load()` / `save(v)`                           | `loadExtState` / `saveExtState` under `ext.<id>` (per device, never synced)                                                                       |
+| `ui.notify`, `confirm`, `prompt`                     | `app.notify`, `app.confirm`, `app.prompt`                                                                                                         |
+| `ui.layout()`, `touch()`, `onLayout(cb)`             | `app.layout`, `app.touch` and their changes                                                                                                       |
+| `ui.onBack(cb)`                                      | `app.onDismiss`: return `true` to take the Back press (close a sheet) before the host goes back                                                   |
+| `ui.showView(id)`                                    | `app.setPrimaryView('ext.<id>.<view>')`                                                                                                           |
+| `files.save(name, text, mime)`, `files.pick(accept)` | `platform.saveFile` / a download, a hidden file input (details below)                                                                             |
+| `widget?`                                            | `platform.setWidget` / `onWidgetAction` (Android, manifest `'widget'`; below)                                                                     |
+| `load(file)`                                         | `platform.extensionFileUrl` + a classic `<script>`                                                                                                |
+
+Listeners and timers a host hands out are released when the extension unloads (uninstall, reinstall). `ExtViewDef` / `ExtSettingsDef` are the `views` / `settings` sockets with `mount(el, host) → destroy` instead of a Svelte `component` (the registry takes exactly one of the two; `Mounted.svelte` renders them); their ids become `ext.<id>.<view id>`, and `icon` is a `lib/icons.ts` name (unknown names fall back to a default).
+
+**Storage.** Installs are per device, never in the workspace or git: desktop `userData/extensions/<id>/` (`main/extensions.ts`, tmp-then-swap) served as `fr5a://ext/<id>/<file>`; Android / iOS `Directory.Data` `extensions/<id>/` loaded through `Capacitor.convertFileSrc` (same origin); web the same Capacitor Filesystem paths in IndexedDB, loaded as cached `blob:` URLs; `e2e/fakeApi.ts` an in-memory map (`window.__extensions`). The CSP allows `script-src 'self' fr5a: blob:`.
+
+**Trust.** Installing shows a screen saying the extension can read and change all notes, encrypted ones included while unlocked: it runs in the app's own page with the full host API. There's no signing yet. A package installs on one device only; each device installs its own copy.
+
+**Owned folders.** `AppExtension.ownedFolders()` (read reactively; installed extensions fill it through `host.notes.own(folders)`) lists workspace folders an extension manages itself. The store keeps them out of the sidebar tree, the note list, tags and search (`app.ownedFolders`), but they stay ordinary notes: they sync, encrypt and are read by the AI unless hidden from it (`app.aiNotes` reads `app.notes`). Claim them in `activate` so they're hidden before the view first opens.
+
+**Widget.** Only an extension whose manifest lists `'widget'` gets `host.widget`, and only on a host with a widget (Android); one extension owns the widget at a time (details below).
+
+Bundled `AppExtension`s (Marp, CSV) are unaffected and still register in `setup.ts`.
+
 ## Building an installable package
 
-`bun run ext <name>` builds `extensions/<name>/` into `out/ext/<name>.fr5ax` (`scripts/build-ext.ts`, one Chromium 92 IIFE per file through `extensions/vite.ext.config.ts`). Two build-only manifest keys never reach the package: `entries` (package file → source entry; default `main.js` ← `src/main.ts`) and `alias` (module id → replacement source, e.g. to stub a dependency's unused parts). CommonJS dependencies see `typeof require === 'function'` as true, as in the app's own builds, so their bundled `require('x')` guards run. Scoped Svelte classes are `<ext name><4 base-36 chars>` (a hash of the component's path under `extensions/`, `cssHash`) rather than `svelte-<hash>`, which saved Money ~4 KB; don't select on them in tests.
+`bun run ext <name>` builds `extensions/<name>/` into `out/ext/<name>.fr5ax` (`scripts/build-ext.ts`, one Chromium 92 IIFE per file through `extensions/vite.ext.config.ts`). An extension is a folder with a `manifest.json` (the package manifest plus build keys) and its sources; it bundles its own Svelte runtime and dependencies (`@lucide/svelte` icons, tree-shaken) and imports from the host only types (`src/shared/extApi.ts`). Style with the host's CSS variables (`--bg-primary`, `--text-main`, `--accent`, `--btn-h`, `--tap`, `--dur-*`, `--ease-*`, …), which are global on `<html>`, keep to CSS Chromium 92 knows (no `color-mix()`), and respect `html[data-motion=off]` / `prefers-reduced-motion`. Two build-only manifest keys never reach the package: `entries` (package file → source entry; default `main.js` ← `src/main.ts`) and `alias` (module id → replacement source, e.g. to stub a dependency's unused parts). CommonJS dependencies see `typeof require === 'function'` as true, as in the app's own builds, so their bundled `require('x')` guards run. Scoped Svelte classes are `<ext name><4 base-36 chars>` (a hash of the component's path under `extensions/`, `cssHash`) rather than `svelte-<hash>`, which saved Money ~4 KB; don't select on them in tests.
 
 `main.js` runs at every startup, so keep it a small bootstrap: register views / settings and claim folders, then `host.load()` the UI file when a view mounts. Money does this: `main.js` (no Svelte, ~1 KB) → `app.js` (the Svelte UI and store, loaded when the Money view opens) → `grid.js` (Jspreadsheet, loaded when the Transactions grid first shows; jSuites and the formula engine are aliased to small stubs in `src/grid/`) and `csv.js` (the CSV reader, `src/csv/parse.ts`, loaded when an import starts; a small own reader rather than PapaParse, which alone would cost ~19 KB). Budgets: `main.js` under 150 KB, the package under 450 KB — Money is at ~449.6 KB, so new UI has to pay for itself (share `ui/Modal.svelte`'s dialog / sheet and its button / field styles rather than copying them).
 
