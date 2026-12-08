@@ -112,11 +112,13 @@ vi.mock('../harness/config.svelte', () => ({
 import {
 	EXT_API,
 	type ExtManifest,
+	type ExtToolContext,
 	type ExtensionHost,
 	type InstalledExt
 } from '../../../../shared/extApi';
+import { reviewProposal, type Approval, type ChangeHost } from '../harness/approval';
 import { parseFrontmatter } from '../harness/frontmatter';
-import { ExtensionRegistry, extensions } from './registry';
+import { ExtensionRegistry, extensions, type ExtensionToolRuntime } from './registry';
 import {
 	createHost,
 	formatAgentDocFile,
@@ -290,6 +292,205 @@ describe('toAppExtension', () => {
 		);
 		expect(() => appExt.activate!()).toThrow('init failed');
 		expect(hostDispose).toHaveBeenCalledTimes(1);
+	});
+
+	it('enforces <extId>_ tool prefix (hyphens as underscores) and bridges tools, modes, and agentDoc', async () => {
+		const hyphenManifest: ExtManifest = {
+			id: 'my-ledger',
+			name: 'My Ledger',
+			version: '1.0.0',
+			api: EXT_API,
+			main: 'main.js',
+			agent: {
+				doc: '  # Ledger Guide\n\nUse tools only.  ',
+				folders: ['Ledger'],
+				marker: '<!-- ledger: 1 -->'
+			}
+		};
+		const host = { extId: 'my-ledger' } as ExtensionHost;
+
+		// Wrong prefixes and duplicate names are rejected.
+		expect(() =>
+			toAppExtension(
+				hyphenManifest,
+				{
+					tools: [
+						{
+							name: 'read_note',
+							description: 'Shadow',
+							parameters: { type: 'object' },
+							run: async () => 'no'
+						}
+					]
+				},
+				host
+			)
+		).toThrow(/must start with "my_ledger_"/);
+
+		expect(() =>
+			toAppExtension(
+				hyphenManifest,
+				{
+					tools: [
+						{
+							name: 'my-ledger_add',
+							description: 'Hyphen prefix not allowed',
+							parameters: { type: 'object' },
+							run: async () => 'no'
+						}
+					]
+				},
+				host
+			)
+		).toThrow(/must start with "my_ledger_"/);
+
+		expect(() =>
+			toAppExtension(
+				hyphenManifest,
+				{
+					tools: [
+						{
+							name: 'my_ledger_add',
+							description: 'First',
+							parameters: { type: 'object' },
+							run: async () => '1'
+						},
+						{
+							name: 'my_ledger_add',
+							description: 'Dup',
+							parameters: { type: 'object' },
+							run: async () => '2'
+						}
+					]
+				},
+				host
+			)
+		).toThrow(/Duplicate extension tool/);
+
+		let owned: string[] = [];
+		const seenHosts: ExtensionHost[] = [];
+		const appExt = toAppExtension(
+			hyphenManifest,
+			{
+				tools: [
+					{
+						name: 'my_ledger_add',
+						description: 'Add a ledger entry',
+						parameters: { type: 'object', properties: { folder: { type: 'string' } } },
+						run: async (args, ctx, extHost) => {
+							seenHosts.push(extHost);
+							const denied = ctx.canAccessFolder(String(args.folder ?? 'Ledger'));
+							if (denied) return denied;
+							return ctx.propose({
+								label: 'Ledger · Personal',
+								summary: ['Add $12 Coffee'],
+								apply: async () => 'Added $12 Coffee'
+							});
+						}
+					}
+				],
+				modes: [
+					{
+						name: 'ledger-review',
+						description: 'Review spending',
+						tools: ['my_ledger_add'],
+						prompt: 'Check spending carefully.'
+					},
+					{
+						name: 'ledger-all',
+						description: 'All tools',
+						prompt: 'Full access.'
+					}
+				]
+			},
+			host,
+			() => owned
+		);
+
+		// Modes map into Skill entries.
+		expect(appExt.modes).toEqual([
+			{
+				name: 'ledger-review',
+				description: 'Review spending',
+				tools: ['my_ledger_add'],
+				output: 'chat',
+				provider: '',
+				prompt: 'Check spending carefully.'
+			},
+			{
+				name: 'ledger-all',
+				description: 'All tools',
+				tools: null,
+				output: 'chat',
+				provider: '',
+				prompt: 'Full access.'
+			}
+		]);
+
+		// agentDoc uses manifest defaults initially, then live ownedFolders().
+		expect(appExt.agentDoc?.()).toEqual({
+			id: 'my-ledger',
+			name: 'My Ledger',
+			folders: ['Ledger'],
+			marker: '<!-- ledger: 1 -->',
+			doc: '# Ledger Guide\n\nUse tools only.'
+		});
+		owned = ['CustomLedger'];
+		expect(appExt.agentDoc?.()?.folders).toEqual(['CustomLedger']);
+		expect(toAppExtension(manifest, {}, host).agentDoc?.()).toBeNull();
+
+		// Without a runtime, extension tools fail safely.
+		const noRuntimeTool = appExt.tools!([])[0];
+		expect(await noRuntimeTool.run({})).toBe('Extension tool runtime is unavailable.');
+
+		// With a runtime wired to reviewProposal, privacy and approval cards work end-to-end.
+		const approvals: Approval[] = [];
+		let approveNext = true;
+		const changeHost: ChangeHost = {
+			approval: null,
+			entries: [{ kind: 'tool', name: 'my_ledger_add', result: null }],
+			confirm: async (a) => {
+				approvals.push(a);
+				return approveNext;
+			}
+		};
+		const runtime: ExtensionToolRuntime = {
+			forTool: (toolName: string): ExtToolContext => ({
+				localProvider: false,
+				aiReadsEncrypted: false,
+				canAccessFolder: (folder) =>
+					folder === 'Private' ? '"Private" is hidden from cloud AI.' : null,
+				markSensitive: () => {},
+				propose: (p) =>
+					reviewProposal(changeHost, toolName, 'ext-action', async () => ({
+						label: p.label,
+						summary: p.summary,
+						before: p.before ?? '',
+						after: p.after ?? '',
+						apply: () => p.apply()
+					}))
+			})
+		};
+
+		const bridgedTool = appExt.tools!([], runtime)[0];
+		expect(await bridgedTool.run({ folder: 'Private' })).toMatch(/hidden from cloud AI/);
+		expect(approvals).toHaveLength(0);
+
+		approveNext = false;
+		expect(await bridgedTool.run({ folder: 'Ledger' })).toMatch(/rejected this change/);
+		expect(approvals).toHaveLength(1);
+		expect(approvals[0]).toMatchObject({
+			mode: 'ext-action',
+			label: 'Ledger · Personal',
+			summary: ['Add $12 Coffee'],
+			diff: [],
+			added: 0,
+			removed: 0
+		});
+
+		approveNext = true;
+		expect(await bridgedTool.run({ folder: 'Ledger' })).toBe('Added $12 Coffee');
+		expect(seenHosts).toEqual([host, host, host]);
 	});
 });
 
@@ -852,6 +1053,86 @@ describe('agent doc sync, installed snapshots, and onInstalledChanged', () => {
 		} finally {
 			off();
 			await uninstall('syncable');
+		}
+	});
+
+	it('isolates invalid tools and modes definitions in loadErrors and exposes registered agentDoc via extensions.agentDocs()', async () => {
+		mockDocument((el) => {
+			queueMicrotask(() => {
+				const def = (globalThis as { __fr5a?: { define(v: unknown): void } }).__fr5a!.define;
+				if (el.src.includes('bad-tool')) {
+					def({
+						tools: [{ name: 'BadName', description: 'x', parameters: {}, run: async () => '' }]
+					});
+				} else if (el.src.includes('bad-mode')) {
+					def({ modes: [{ name: '/leading-slash', description: 'x', prompt: 'p' }] });
+				} else {
+					def({
+						tools: [
+							{
+								name: 'good_ai_ping',
+								description: 'Ping',
+								parameters: { type: 'object' },
+								run: async () => 'pong'
+							}
+						],
+						modes: [{ name: 'good-mode', description: 'Run good mode', prompt: 'Do good.' }]
+					});
+				}
+				el.onload!();
+			});
+		});
+
+		const items: InstalledExt[] = [
+			{
+				manifest: {
+					id: 'bad-tool',
+					name: 'Bad Tool',
+					version: '1.0.0',
+					api: EXT_API,
+					main: 'main.js'
+				},
+				files: ['main.js'],
+				installedAt: 1
+			},
+			{
+				manifest: {
+					id: 'bad-mode',
+					name: 'Bad Mode',
+					version: '1.0.0',
+					api: EXT_API,
+					main: 'main.js'
+				},
+				files: ['main.js'],
+				installedAt: 2
+			},
+			{
+				manifest: {
+					id: 'good-ai',
+					name: 'Good AI',
+					version: '1.0.0',
+					api: EXT_API,
+					main: 'main.js',
+					agent: { doc: '# Good AI Guide', folders: ['GoodAI'] }
+				},
+				files: ['main.js'],
+				installedAt: 3
+			}
+		];
+
+		try {
+			await loadAllInstalled(items);
+			expect(loadErrors['bad-tool']).toMatch(/tool/i);
+			expect(loadErrors['bad-mode']).toMatch(/mode/i);
+			expect(loadErrors['good-ai']).toBeUndefined();
+			expect(extensions.modes().map((m) => m.name)).toContain('good-mode');
+			expect(extensions.agentDocs()).toEqual([
+				{ id: 'good-ai', name: 'Good AI', folders: ['GoodAI'], doc: '# Good AI Guide' }
+			]);
+		} finally {
+			await uninstall('good-ai');
+			expect(extensions.agentDocs()).toEqual([]);
+			expect(extensions.modes().map((m) => m.name)).not.toContain('good-mode');
 		}
 	});
 });

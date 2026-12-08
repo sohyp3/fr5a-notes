@@ -1,4 +1,4 @@
-import { extensions, runExtensionHarness } from '../extensions/registry';
+import { extensions, runExtensionHarness, type ExtensionToolRuntime } from '../extensions/registry';
 import { platform } from '../platform';
 import { SvelteSet } from 'svelte/reactivity';
 import { getAppState } from '../stores/app.svelte';
@@ -8,7 +8,7 @@ import { buildSystemPrompt, estimateTokens, today, type AttachedNote } from './c
 import { abortable, closeCalls } from './loop';
 import { describeError } from './errors';
 import { AbortError, ProviderError, chatCompletion } from './openai';
-import { blockedReason, isHidden, isLocalOnly } from './privacy';
+import { blockedReason, folderPrivacy, isHidden, isLocalOnly } from './privacy';
 import {
 	prepareDelete,
 	prepareEdit,
@@ -34,7 +34,7 @@ import {
 	type Session,
 	type Turn
 } from './session';
-import { cleanChatsFolder, cleanName, remapPath } from '../../../../shared/paths';
+import { cleanChatsFolder, cleanFolder, cleanName, remapPath } from '../../../../shared/paths';
 import {
 	BUILTIN_SKILLS,
 	SEEDED_MARKER,
@@ -360,6 +360,7 @@ class HarnessState {
 	tabs = $state<HarnessTab[]>([]);
 	active = $state(0);
 	skills = $state.raw<Skill[]>([]);
+	private diskSkills: Skill[] = [];
 	/** Recent session files, newest first. */
 	sessionFiles = $state.raw<string[]>([]);
 	sessionsLoading = $state(false);
@@ -386,6 +387,7 @@ class HarnessState {
 		await getAiSettings().load();
 		// Prices for providers that don't report a cost (models.dev, cached).
 		void getAiSettings().loadPrices();
+		extensions.subscribe(() => this.syncSkills());
 		await this.loadSkills().catch((err) => console.error('[harness] skills', err));
 		await this.refreshSessions();
 		if (!this.tabs.length) this.newTab();
@@ -406,12 +408,19 @@ class HarnessState {
 			);
 			await platform.writeMeta(SEEDED_MARKER, 'built-in skills seeded\n');
 		}
-		const loaded = await loadSkillTree({
+		this.diskSkills = await loadSkillTree({
 			list: (rel) => platform.listMeta(rel),
 			read: (rel) => platform.readMeta(rel)
 		});
+		this.syncSkills();
+	}
+
+	private syncSkills(): void {
 		const modes = extensions.modes();
-		this.skills = [...loaded.filter((s) => !modes.some((m) => m.name === s.name)), ...modes];
+		this.skills = [
+			...this.diskSkills.filter((s) => !modes.some((m) => m.name === s.name)),
+			...modes
+		];
 	}
 
 	newTab(): void {
@@ -882,6 +891,43 @@ class HarnessState {
 				...mentioned.ids,
 				...mentioned.groups.flatMap((group) => group.ids)
 			]);
+			const ext: ExtensionToolRuntime = {
+				forTool: (toolName: string) => ({
+					localProvider: profile.local,
+					aiReadsEncrypted: getAppState().aiReadsEncrypted,
+					canAccessFolder: (path: string): string | null => {
+						const clean = cleanFolder(path);
+						if (!profile.local && folderPrivacy(clean, ai.config.localOnlyFolders) !== null) {
+							return `"${clean}" is hidden from cloud AI. Switch to a local provider to access it.`;
+						}
+						const app = getAppState();
+						if (app.folderEncrypted(clean)) {
+							if (app.settings.encryption && !app.vault?.unlocked) {
+								return `"${clean}" is encrypted and the vault is locked. Unlock encrypted notes first.`;
+							}
+							if (!app.aiReadsEncrypted) {
+								return `"${clean}" is encrypted and AI access to encrypted notes is off.`;
+							}
+						}
+						return null;
+					},
+					markSensitive: () => tab.keepOnDevice(),
+					propose: (p) =>
+						this.reviewChange(
+							tab,
+							toolName,
+							'ext-action',
+							async () => ({
+								label: p.label,
+								summary: p.summary,
+								before: p.before ?? '',
+								after: p.after ?? '',
+								apply: () => p.apply()
+							}),
+							signal
+						)
+				})
+			};
 			const tools = toolsForRun(skill, {
 				profile,
 				config: ai.config,
@@ -948,7 +994,8 @@ class HarnessState {
 					: undefined,
 				search:
 					searchReady && search ? (q) => webSearch(platform, search, searchKey, q) : undefined,
-				fetchPage: search ? (url) => fetchPage(platform, url) : undefined
+				fetchPage: search ? (url) => fetchPage(platform, url) : undefined,
+				ext
 			});
 			const system = buildSystemPrompt({
 				skillPrompt: skill?.prompt,
@@ -958,7 +1005,8 @@ class HarnessState {
 				tools,
 				currentNoteAttached: tab.useCurrent && !!run.current,
 				localProvider: profile.local,
-				today: today()
+				today: today(),
+				extensionDocs: extensions.agentDocs()
 			});
 			// A new message answers calls a stopped run left open (the API wants one result each).
 			if (userText !== null)

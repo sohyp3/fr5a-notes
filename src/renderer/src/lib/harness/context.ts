@@ -65,6 +65,15 @@ export function availableTools(tools: readonly Tool[]): string {
 	return `## Available tools\n${tools.length ? tools.map((t) => `- ${t.def.name}: ${t.def.description}`).join('\n') : 'No tools are available for this run.'}`;
 }
 
+export interface PromptExtensionDoc {
+	name: string;
+	folders: readonly string[];
+	marker?: string;
+	doc: string;
+}
+
+const MAX_EXT_DOC_TOKENS = 1200;
+
 export function buildSystemPrompt(opts: {
 	skillPrompt?: string;
 	notes: AttachedNote[];
@@ -74,6 +83,7 @@ export function buildSystemPrompt(opts: {
 	localProvider: boolean;
 	tools: readonly Tool[];
 	today?: string;
+	extensionDocs?: readonly PromptExtensionDoc[];
 }): string {
 	const parts = [BASE_PROMPT];
 	if (opts.today) parts.push(`Today is ${opts.today}.`);
@@ -104,6 +114,28 @@ export function buildSystemPrompt(opts: {
 	parts.push(
 		'Only the operations in Available tools can be called; task instructions do not grant additional tools. If a task needs an unavailable tool, explain the limitation.'
 	);
+	const extDocs = (opts.extensionDocs ?? []).filter((d) => d.doc.trim().length > 0);
+	if (extDocs.length) {
+		const totalBudget = Math.max(200, Math.floor(opts.noteBudget * 0.2));
+		let remaining = totalBudget;
+		const sections: string[] = [];
+		for (let i = 0; i < extDocs.length && remaining > 0; i++) {
+			const ext = extDocs[i];
+			const left = extDocs.length - i;
+			const perDoc = Math.min(MAX_EXT_DOC_TOKENS, Math.max(1, Math.floor(remaining / left)));
+			const hints: string[] = [];
+			if (ext.folders.length) hints.push(`folders: ${ext.folders.join(', ')}`);
+			if (ext.marker) hints.push(`marker: ${ext.marker}`);
+			const heading = `### ${ext.name}${hints.length ? ` (${hints.join('; ')})` : ''}`;
+			const headCost = estimateTokens(heading) + 2;
+			if (headCost >= remaining && sections.length > 0) break;
+			const bodyBudget = Math.max(32, Math.min(perDoc, remaining - headCost));
+			const block = `${heading}\n${truncateToTokens(ext.doc.trim(), bodyBudget)}`;
+			sections.push(block);
+			remaining -= estimateTokens(block);
+		}
+		if (sections.length) parts.push(`## Installed extensions\n${sections.join('\n\n')}`);
+	}
 	if (opts.skillPrompt) parts.push(`## Task\n${opts.skillPrompt}`);
 	if (opts.notes.length) {
 		const each = Math.max(500, Math.floor(opts.noteBudget / opts.notes.length));

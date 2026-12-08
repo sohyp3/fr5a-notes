@@ -9,7 +9,13 @@ import type { WriteProposal } from './tools';
  */
 
 export type ApprovalMode =
-	WriteProposal['mode'] | 'edit' | 'delete' | 'create-map' | 'edit-map' | 'delete-map';
+	| WriteProposal['mode']
+	| 'edit'
+	| 'delete'
+	| 'create-map'
+	| 'edit-map'
+	| 'delete-map'
+	| 'ext-action';
 
 export interface Approval {
 	label: string;
@@ -56,7 +62,10 @@ export async function reviewProposal(
 	}
 	// Stop landed while prepare() was reading/flushing: do not arm a card.
 	if (signal?.aborted) throw new AbortError();
-	const lines = diffLines(prepared.before, prepared.after);
+	const lines =
+		prepared.before === '' && prepared.after === ''
+			? []
+			: diffLines(prepared.before, prepared.after);
 	const approval: Approval = {
 		label: prepared.label,
 		mode,

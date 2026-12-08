@@ -178,6 +178,64 @@ describe('context', () => {
 		expect(kept.at(-1)).toEqual({ role: 'user', content: 'last' });
 		expect(fitHistory(msgs, 100000)).toEqual(msgs);
 	});
+
+	it('includes Installed extensions in buildSystemPrompt only when extensionDocs is non-empty and caps budget', () => {
+		const tools = toolsForRun(null, toolDeps({ allowedNoteIds: new Set() }));
+		const base = buildSystemPrompt({
+			tools,
+			notes: [],
+			noteBudget: 2000,
+			readAll: false,
+			currentNoteAttached: false,
+			localProvider: false
+		});
+		const withEmpty = buildSystemPrompt({
+			tools,
+			notes: [],
+			noteBudget: 2000,
+			readAll: false,
+			currentNoteAttached: false,
+			localProvider: false,
+			extensionDocs: []
+		});
+		expect(withEmpty).toBe(base);
+		expect(base).not.toContain('## Installed extensions');
+
+		const withDocs = buildSystemPrompt({
+			tools,
+			notes: [],
+			noteBudget: 4000,
+			readAll: false,
+			currentNoteAttached: false,
+			localProvider: false,
+			extensionDocs: [
+				{
+					name: 'Notes Ext',
+					folders: ['NotesExt'],
+					marker: '<!-- fr5a-ext: 1 -->',
+					doc: '# Rules\n\nKeep lines valid.'
+				}
+			]
+		});
+		expect(withDocs).toContain('## Installed extensions');
+		expect(withDocs).toContain('### Notes Ext (folders: NotesExt; marker: <!-- fr5a-ext: 1 -->)');
+		expect(withDocs).toContain('# Rules\n\nKeep lines valid.');
+
+		// Oversized extension doc is truncated to stay within the prompt budget.
+		const huge = 'word '.repeat(5000);
+		const capped = buildSystemPrompt({
+			tools,
+			notes: [],
+			noteBudget: 2000,
+			readAll: false,
+			currentNoteAttached: false,
+			localProvider: false,
+			extensionDocs: [{ name: 'Huge Ext', folders: [], doc: huge }]
+		});
+		expect(capped).toContain('## Installed extensions');
+		expect(capped).toContain('truncated');
+		expect(estimateTokens(capped) - estimateTokens(base)).toBeLessThan(600);
+	});
 });
 
 const meta = (id: string, overrides: Partial<NoteMeta> = {}): NoteMeta => ({

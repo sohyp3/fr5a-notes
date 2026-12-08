@@ -1,4 +1,5 @@
 import type { Component } from 'svelte';
+import type { ExtToolContext } from '../../../../shared/extApi';
 import type { Skill } from '../harness/skills';
 import type { Tool } from '../harness/tools';
 import type { LoopOptions } from '../harness/loop';
@@ -60,6 +61,20 @@ export interface ExtensionShell {
 	/** View to open at start ('notes' = the normal app). */
 	startView(): string;
 }
+/** Compact agent guide contributed by an extension for AI prompt injection. */
+export interface ExtensionAgentDoc {
+	id: string;
+	name: string;
+	folders: readonly string[];
+	marker?: string;
+	doc: string;
+}
+
+/** Per-run privacy and approval bridge passed by the harness to extension tools. */
+export interface ExtensionToolRuntime {
+	forTool(toolName: string): ExtToolContext;
+}
+
 export interface AppExtension {
 	id: string;
 	documentTypes?: readonly DocumentType[];
@@ -74,8 +89,10 @@ export interface AppExtension {
 	shell?: ExtensionShell;
 	/** Workspace folder paths (no leading/trailing `/`) owned by this extension; read reactively. */
 	ownedFolders?(): readonly string[];
+	/** Optional AI agent guide describing this extension's files and safe rules. */
+	agentDoc?(): ExtensionAgentDoc | null;
 	/** Only guarded host tools are supplied. Names must not shadow built-ins. */
-	tools?(hostTools: readonly Tool[]): readonly Tool[];
+	tools?(hostTools: readonly Tool[], runtime?: ExtensionToolRuntime): readonly Tool[];
 	/** Register resources here and release them when unregistered. */
 	activate?(): void | (() => void);
 }
@@ -178,16 +195,24 @@ export class ExtensionRegistry {
 	modes(): Skill[] {
 		return this.all().flatMap((e) => e.modes ?? []);
 	}
+	agentDocs(): ExtensionAgentDoc[] {
+		const docs: ExtensionAgentDoc[] = [];
+		for (const extension of this.all()) {
+			const doc = extension.agentDoc?.();
+			if (doc && doc.doc.trim()) docs.push(doc);
+		}
+		return docs;
+	}
 	adapter(providerId: string): HarnessAdapter | undefined {
 		return this.all()
 			.flatMap((e) => e.harnesses ?? [])
 			.find((h) => h.id === providerId);
 	}
-	tools(hostTools: Tool[]): Tool[] {
+	tools(hostTools: Tool[], runtime?: ExtensionToolRuntime): Tool[] {
 		const result = [...hostTools];
 		const names = new Set(result.map((t) => t.def.name));
 		for (const extension of this.all()) {
-			for (const tool of extension.tools?.(Object.freeze([...hostTools])) ?? []) {
+			for (const tool of extension.tools?.(Object.freeze([...hostTools]), runtime) ?? []) {
 				if (!tool.def.name.trim() || names.has(tool.def.name))
 					throw new Error(`Duplicate tool: ${tool.def.name}`);
 				names.add(tool.def.name);

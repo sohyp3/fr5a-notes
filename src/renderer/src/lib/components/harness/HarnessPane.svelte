@@ -58,7 +58,8 @@
 		delete: 'delete',
 		'create-map': 'Create map',
 		'edit-map': 'Edit map',
-		'delete-map': 'Delete map'
+		'delete-map': 'Delete map',
+		'ext-action': 'Apply'
 	};
 
 	let inputEl: HTMLTextAreaElement | undefined = $state();
@@ -1012,16 +1013,18 @@
 					<span class="dock-title"
 						>{a.mode.endsWith('-map') ? 'Review map change' : 'Review change'}</span
 					>
-					<span class="stat add">+{a.added}</span><span class="stat del">−{a.removed}</span>
+					{#if a.added > 0 || a.removed > 0 || a.mode !== 'ext-action'}
+						<span class="stat add">+{a.added}</span><span class="stat del">−{a.removed}</span>
+					{/if}
 				</div>
 				<p class="what"><strong>{MODE_LABEL[a.mode] ?? a.mode}</strong> → {a.label}</p>
 				{#if a.summary?.length}
 					<ul class="change-list">
-						{#each a.summary as line (line)}
+						{#each a.summary as line, i (i)}
 							<li>{line}</li>
 						{/each}
 					</ul>
-				{:else}
+				{:else if a.diff.length}
 					<div class="dock-body">
 						<DiffView lines={a.diff} numbers={false} />
 					</div>

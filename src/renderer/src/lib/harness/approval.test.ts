@@ -113,4 +113,30 @@ describe('reviewProposal', () => {
 		expect(result).toBe('Edited map “Atlas”.');
 		expect(signal).toBe(controller.signal);
 	});
+
+	it('handles ext-action proposals with empty before/after cleanly', async () => {
+		const entry: ChangeHost['entries'][number] = {
+			kind: 'tool',
+			name: 'demo_add',
+			result: null
+		};
+		const { h, approvals } = host(async () => true, [entry]);
+		const result = await reviewProposal(h, 'demo_add', 'ext-action', async () => ({
+			label: 'Demo · Workspace',
+			summary: ['Add one item'],
+			before: '',
+			after: '',
+			apply: async () => 'Added item.'
+		}));
+		expect(result).toBe('Added item.');
+		expect(approvals[0]).toEqual({
+			label: 'Demo · Workspace',
+			mode: 'ext-action',
+			diff: [],
+			added: 0,
+			removed: 0,
+			summary: ['Add one item']
+		});
+		expect(entry.write?.applied).toBe(true);
+	});
 });

@@ -88,12 +88,66 @@ export interface ExtSettingsDef {
 	mount: ExtMount;
 }
 
+/** User-approved change proposed by an extension AI tool. */
+export interface ExtToolProposal {
+	/** Short card title shown in the AI approval header (e.g. `'Extension · Workspace'`). */
+	label: string;
+	/** Human-readable bullet lines describing the change. */
+	summary?: string[];
+	/** Optional before/after text for the raw diff toggle (defaults to empty string). */
+	before?: string;
+	after?: string;
+	/** Called only after the user clicks Apply. Returns the tool result string. */
+	apply(): Promise<string>;
+}
+
+/** Per-run privacy and approval context handed by the host to an extension AI tool. */
+export interface ExtToolContext {
+	/** True when the active AI provider runs locally on the user's hardware. */
+	localProvider: boolean;
+	/** True when the user allows AI to read unlocked encrypted notes in this session. */
+	aiReadsEncrypted: boolean;
+	/**
+	 * Check whether the active AI run may read/write data in workspace folder `path`.
+	 * Returns `null` when allowed, or a human-readable refusal reason (hidden from cloud AI,
+	 * vault locked, or encrypted notes blocked for AI).
+	 */
+	canAccessFolder(path: string): string | null;
+	/** Mark this chat session as sensitive (keep on device / encrypt if saved) when reading encrypted data. */
+	markSensitive(): void;
+	/** Show the host's native approval card and run `proposal.apply()` only if the user approves. */
+	propose(proposal: ExtToolProposal): Promise<string>;
+}
+
+/** AI tool contributed by an installed extension. */
+export interface ExtToolDef {
+	/** Tool name matching `/^[a-z][a-z0-9_-]{1,63}$/`, prefixed with `<extId>_` (hyphens as `_`). */
+	name: string;
+	description: string;
+	parameters: Record<string, unknown>;
+	run(args: Record<string, unknown>, ctx: ExtToolContext, host: ExtensionHost): Promise<string>;
+}
+
+/** Slash-command mode contributed by an installed extension. */
+export interface ExtModeDef {
+	/** Slash-command name (without leading `/`). */
+	name: string;
+	description: string;
+	/** Allowed tool names, or `null`/omitted for all tools. */
+	tools?: string[] | null;
+	prompt: string;
+}
+
 /** Value that `main.js` passes to `globalThis.__fr5a.define(...)`. */
 export interface ExtDefinition {
 	/** Optional primary views added to the title bar switcher. */
 	views?: ExtViewDef[];
 	/** Optional Settings sections listed after built-in sections. */
 	settings?: ExtSettingsDef[];
+	/** Optional AI tools registered into the harness (prefixed `<extId>_`). */
+	tools?: ExtToolDef[];
+	/** Optional slash-command modes registered into the harness skill picker. */
+	modes?: ExtModeDef[];
 	/** Optional startup hook; may return a cleanup function run on uninstall/unload. */
 	activate?(host: ExtensionHost): void | (() => void);
 }

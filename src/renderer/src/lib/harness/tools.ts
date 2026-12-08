@@ -1,4 +1,4 @@
-import { extensions } from '../extensions/registry';
+import { extensions, type ExtensionToolRuntime } from '../extensions/registry';
 import type { NoteMeta } from '../../../../shared/types';
 import { blockedReason, isHidden } from './privacy';
 import { formatResults, type SearchResult } from './web';
@@ -58,6 +58,8 @@ export interface ToolDeps {
 	/** Absent when no search provider is configured. */
 	search?(query: string): Promise<SearchResult[]>;
 	fetchPage?(url: string): Promise<string>;
+	/** Per-run privacy and approval bridge for installable extension tools. */
+	ext?: ExtensionToolRuntime;
 }
 
 export interface Tool {
@@ -68,7 +70,7 @@ export interface Tool {
 /** Exactly the tools handed to the model and accepted by the loop for this run. */
 export function toolsForRun(skill: Skill | null, deps: ToolDeps): Tool[] {
 	return deps.profile.tools
-		? allowedTools(skill, extensions.tools(createTools(deps)), (tool) => tool.def.name)
+		? allowedTools(skill, extensions.tools(createTools(deps), deps.ext), (tool) => tool.def.name)
 		: [];
 }
 

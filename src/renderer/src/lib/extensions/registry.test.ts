@@ -6,10 +6,12 @@ import {
 	loadExtState,
 	runExtensionHarness,
 	saveExtState,
-	type ExtStateStore,
 	type DocumentContext,
+	type ExtStateStore,
+	type ExtensionToolRuntime,
 	type MountFn
 } from './registry';
+import type { ExtToolContext } from '../../../../shared/extApi';
 import type { LoopOptions } from '../harness/loop';
 import { toolsForRun, type Tool, type ToolDeps } from '../harness/tools';
 
@@ -222,6 +224,89 @@ describe('trusted extension registry', () => {
 		expect(registry.tools([host]).map((t) => t.def.name)).toEqual(['read_note', 'example_task']);
 		registry.register({ id: 'collision', tools: () => [tool('read_note')] });
 		expect(() => registry.tools([host])).toThrow('Duplicate tool');
+	});
+	it('forwards ExtensionToolRuntime through tools() and toolsForRun()', async () => {
+		const registry = new ExtensionRegistry();
+		const seen: string[] = [];
+		const makeRuntime = (): ExtensionToolRuntime => ({
+			forTool: (name: string): ExtToolContext => {
+				seen.push(name);
+				return {
+					localProvider: true,
+					aiReadsEncrypted: false,
+					canAccessFolder: () => null,
+					markSensitive: () => {},
+					propose: async (p) => p.apply()
+				};
+			}
+		});
+		registry.register({
+			id: 'ext.demo',
+			tools: (_hostTools, runtime) => [
+				{
+					def: { name: 'demo_ping', description: 'Ping', parameters: { type: 'object' } },
+					run: async () => (runtime ? String(runtime.forTool('demo_ping').localProvider) : 'none')
+				}
+			]
+		});
+		const runtime = makeRuntime();
+		const list = registry.tools([], runtime);
+		expect(await list[0].run({})).toBe('true');
+		expect(seen).toEqual(['demo_ping']);
+
+		const unregister = extensions.register({
+			id: 'ext.forwarded',
+			tools: (_hostTools, rt) => [
+				{
+					def: { name: 'forwarded_run', description: 'Run', parameters: { type: 'object' } },
+					run: async () => (rt ? `local:${rt.forTool('forwarded_run').localProvider}` : 'missing')
+				}
+			]
+		});
+		try {
+			const runTools = toolsForRun(null, { profile: { tools: true }, ext: runtime } as ToolDeps);
+			const forwarded = runTools.find((t) => t.def.name === 'forwarded_run')!;
+			expect(await forwarded.run({})).toBe('local:true');
+			expect(seen).toEqual(['demo_ping', 'forwarded_run']);
+		} finally {
+			unregister();
+		}
+	});
+	it('collects agentDocs across extensions and drops them on unregister', () => {
+		const registry = new ExtensionRegistry();
+		expect(registry.agentDocs()).toEqual([]);
+
+		let folders: string[] = ['NotesExt'];
+		const offA = registry.register({
+			id: 'ext.a',
+			agentDoc: () => ({
+				id: 'a',
+				name: 'Ext A',
+				folders,
+				marker: '<!-- ext-a: 1 -->',
+				doc: '# Ext A'
+			})
+		});
+		const offB = registry.register({
+			id: 'ext.b',
+			agentDoc: () => null
+		});
+		const offC = registry.register({
+			id: 'ext.c',
+			agentDoc: () => ({ id: 'c', name: 'Ext C', folders: [], doc: '   ' })
+		});
+
+		expect(registry.agentDocs()).toEqual([
+			{ id: 'a', name: 'Ext A', folders: ['NotesExt'], marker: '<!-- ext-a: 1 -->', doc: '# Ext A' }
+		]);
+
+		folders = ['Renamed'];
+		expect(registry.agentDocs()[0].folders).toEqual(['Renamed']);
+
+		offA();
+		expect(registry.agentDocs()).toEqual([]);
+		offB();
+		offC();
 	});
 	it('adds extension tasks through existing skill tool restrictions', () => {
 		const unregister = extensions.register({

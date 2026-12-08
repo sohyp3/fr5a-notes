@@ -16,10 +16,17 @@ import { setAiLocal } from '../editor/markdown';
 import { getAiSettings } from '../harness/config.svelte';
 import { stringifyFrontmatter } from '../harness/frontmatter';
 import { folderPrivacy } from '../harness/privacy';
+import type { Tool } from '../harness/tools';
 import { ICONS, type IconName } from '../icons';
 import { platform } from '../platform';
 import { getAppState } from '../stores/app.svelte';
-import { extensions, loadExtState, saveExtState, type AppExtension } from './registry';
+import {
+	extensions,
+	loadExtState,
+	saveExtState,
+	type AppExtension,
+	type ExtensionToolRuntime
+} from './registry';
 
 const REFRESH_DEBOUNCE_MS = 300;
 
@@ -352,20 +359,24 @@ export function resolveExtIcon(name: string): IconName {
 	return Object.prototype.hasOwnProperty.call(ICONS, name) ? (name as IconName) : 'puzzle';
 }
 
+const EXT_TOOL_NAME_RE = /^[a-z][a-z0-9_-]{1,63}$/;
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+	return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 function validateDefinition(raw: unknown): ExtDefinition {
-	if (typeof raw !== 'object' || raw === null || Array.isArray(raw))
-		throw new Error('Extension entry must define an object.');
-	const def = raw as Record<string, unknown>;
+	if (!isPlainObject(raw)) throw new Error('Extension entry must define an object.');
+	const def = raw;
 	if (def.views !== undefined) {
 		if (!Array.isArray(def.views)) throw new Error('Extension views must be an array.');
 		for (const v of def.views) {
 			if (
-				typeof v !== 'object' ||
-				v === null ||
-				typeof (v as { id?: unknown }).id !== 'string' ||
-				!(v as { id: string }).id.trim() ||
-				typeof (v as { label?: unknown }).label !== 'string' ||
-				typeof (v as { mount?: unknown }).mount !== 'function'
+				!isPlainObject(v) ||
+				typeof v.id !== 'string' ||
+				!v.id.trim() ||
+				typeof v.label !== 'string' ||
+				typeof v.mount !== 'function'
 			) {
 				throw new Error('Invalid extension view definition.');
 			}
@@ -376,15 +387,54 @@ function validateDefinition(raw: unknown): ExtDefinition {
 			throw new Error('Extension settings sections must be an array.');
 		for (const s of def.settings) {
 			if (
-				typeof s !== 'object' ||
-				s === null ||
-				typeof (s as { id?: unknown }).id !== 'string' ||
-				!(s as { id: string }).id.trim() ||
-				typeof (s as { label?: unknown }).label !== 'string' ||
-				typeof (s as { desc?: unknown }).desc !== 'string' ||
-				typeof (s as { mount?: unknown }).mount !== 'function'
+				!isPlainObject(s) ||
+				typeof s.id !== 'string' ||
+				!s.id.trim() ||
+				typeof s.label !== 'string' ||
+				typeof s.desc !== 'string' ||
+				typeof s.mount !== 'function'
 			) {
 				throw new Error('Invalid extension settings section definition.');
+			}
+		}
+	}
+	if (def.tools !== undefined) {
+		if (!Array.isArray(def.tools)) throw new Error('Extension tools must be an array.');
+		for (const t of def.tools) {
+			if (
+				!isPlainObject(t) ||
+				typeof t.name !== 'string' ||
+				!EXT_TOOL_NAME_RE.test(t.name) ||
+				typeof t.description !== 'string' ||
+				!t.description.trim() ||
+				!isPlainObject(t.parameters) ||
+				typeof t.run !== 'function'
+			) {
+				throw new Error('Invalid extension tool definition.');
+			}
+		}
+	}
+	if (def.modes !== undefined) {
+		if (!Array.isArray(def.modes)) throw new Error('Extension modes must be an array.');
+		for (const m of def.modes) {
+			const name = typeof m === 'object' && m !== null ? (m as { name?: unknown }).name : undefined;
+			const tools =
+				typeof m === 'object' && m !== null ? (m as { tools?: unknown }).tools : undefined;
+			if (
+				!isPlainObject(m) ||
+				typeof name !== 'string' ||
+				!name.trim() ||
+				name.trim().startsWith('/') ||
+				/\s/.test(name.trim()) ||
+				typeof m.description !== 'string' ||
+				!m.description.trim() ||
+				typeof m.prompt !== 'string' ||
+				!m.prompt.trim() ||
+				(tools !== undefined &&
+					tools !== null &&
+					(!Array.isArray(tools) || tools.some((x) => typeof x !== 'string' || !x.trim())))
+			) {
+				throw new Error('Invalid extension mode definition.');
 			}
 		}
 	}
@@ -402,6 +452,17 @@ export function toAppExtension(
 	onDispose?: () => void
 ): AppExtension {
 	const prefix = `ext.${manifest.id}`;
+	const toolPrefix = `${manifest.id.replace(/-/g, '_')}_`;
+	const extTools = def.tools ?? [];
+	const seenTools: string[] = [];
+	for (const t of extTools) {
+		if (typeof t.name !== 'string' || !EXT_TOOL_NAME_RE.test(t.name))
+			throw new Error(`Invalid extension tool name "${String(t.name)}".`);
+		if (!t.name.startsWith(toolPrefix))
+			throw new Error(`Extension tool "${t.name}" must start with "${toolPrefix}".`);
+		if (seenTools.includes(t.name)) throw new Error(`Duplicate extension tool "${t.name}".`);
+		seenTools.push(t.name);
+	}
 	return {
 		id: prefix,
 		views: (def.views ?? []).map((v) => ({
@@ -417,7 +478,49 @@ export function toAppExtension(
 			desc: s.desc,
 			mount: (el) => s.mount(el, host)
 		})),
+		...(def.modes?.length
+			? {
+					modes: def.modes.map((m) => ({
+						name: m.name.trim(),
+						description: m.description.trim(),
+						tools: m.tools ? [...m.tools] : null,
+						output: 'chat' as const,
+						provider: '',
+						prompt: m.prompt.trim()
+					}))
+				}
+			: {}),
+		...(extTools.length
+			? {
+					tools: (_hostTools: readonly Tool[], runtime?: ExtensionToolRuntime): readonly Tool[] =>
+						extTools.map((t) => ({
+							def: {
+								name: t.name,
+								description: t.description.trim(),
+								parameters: t.parameters
+							},
+							run: async (args: Record<string, unknown>): Promise<string> => {
+								if (!runtime) return 'Extension tool runtime is unavailable.';
+								const ctx = runtime.forTool(t.name);
+								const out = await t.run(args, ctx, host);
+								return typeof out === 'string' ? out : String(out ?? '');
+							}
+						}))
+				}
+			: {}),
 		ownedFolders,
+		agentDoc: () => {
+			const agent = manifest.agent;
+			if (!agent?.doc?.trim()) return null;
+			const live = ownedFolders();
+			return {
+				id: manifest.id,
+				name: manifest.name,
+				folders: live.length ? [...live] : [...(agent.folders ?? [])],
+				...(agent.marker ? { marker: agent.marker } : {}),
+				doc: agent.doc.trim()
+			};
+		},
 		activate: () => {
 			let clean: void | (() => void);
 			try {
