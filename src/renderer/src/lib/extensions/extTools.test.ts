@@ -78,4 +78,36 @@ describe('extension AI tools', () => {
 		expect(await bad.run({})).toBe('money_bad failed: boom');
 		expect(bridgeExtTools([], [])).toEqual([]);
 	});
+
+	it('offers only read tools when read only, none when off, plus a docs tool', async () => {
+		const defs: ExtToolDef[] = [{ ...tool('money_look'), access: 'read' }, tool('money_change')];
+		const names = (t: Tool[]) => t.map((x) => x.def.name);
+		const docs = async (ai: { access: string }) => `docs:${ai.access}`;
+		const all = bridgeExtTools(defs, [], { docs, prefix: 'money_' });
+		expect(names(all)).toEqual(['money_docs', 'money_look', 'money_change']);
+		expect(await all[0].run({})).toBe('docs:all');
+		const read = bridgeExtTools(defs, [], { access: 'read', docs, prefix: 'money_' });
+		expect(names(read)).toEqual(['money_docs', 'money_look']);
+		expect(await read[0].run({})).toMatch(/^docs:read\n\nThe user set .* read only/);
+		expect(bridgeExtTools(defs, [], { access: 'none', docs, prefix: 'money_' })).toEqual([]);
+		expect(() => validateExtTools([tool('money_docs')], 'money')).toThrow(/docs/);
+		expect(() => validateExtTools([{ ...tool('money_x'), access: 'all' }], 'money')).toThrow(
+			/access/
+		);
+	});
+
+	it('keeps a view only when the extension draws that kind, namespaced', async () => {
+		const views = { bars: () => () => {} };
+		const [t] = bridgeExtTools(
+			[tool('money_c', async (a) => ({ text: 'T', view: { kind: String(a.k), data: { n: 1 } } }))],
+			[],
+			{ views, viewPrefix: 'ext.money' }
+		);
+		expect(await t.runWithView?.({ k: 'bars' })).toEqual({
+			text: 'T',
+			view: { kind: 'ext.money.bars', data: { n: 1 } }
+		});
+		expect(await t.runWithView?.({ k: 'pie' })).toEqual({ text: 'T' });
+		expect(await t.run({ k: 'bars' })).toBe('T');
+	});
 });

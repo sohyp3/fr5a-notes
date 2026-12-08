@@ -107,7 +107,7 @@ Extensions own their domain schema and migrations. Namespaced metadata avoids co
 
 `bun run ext <name>` builds `extensions/<name>/` into `out/ext/<name>.fr5ax` (`scripts/build-ext.ts`, one Chromium 92 IIFE per file through `extensions/vite.ext.config.ts`). Two build-only manifest keys never reach the package: `entries` (package file → source entry; default `main.js` ← `src/main.ts`) and `alias` (module id → replacement source, e.g. to stub a dependency's unused parts). CommonJS dependencies see `typeof require === 'function'` as true, as in the app's own builds, so their bundled `require('x')` guards run.
 
-`main.js` runs at every startup, so keep it a small bootstrap: register views / settings and claim folders, then `host.load()` the UI file when a view mounts. Money does this: `main.js` (no Svelte, ~1 KB) → `app.js` (the Svelte UI and store, loaded when the Money view opens) → `grid.js` (Jspreadsheet, loaded when the Transactions grid first shows; jSuites and the formula engine are aliased to small stubs in `src/grid/`) and `csv.js` (the CSV reader, `src/csv/parse.ts`, loaded when an import starts; a small own reader rather than PapaParse, which alone would cost ~19 KB). Budgets: `main.js` under 150 KB, the package under 450 KB — Money is at ~484 KB since Budgets (~18 KB) and its AI tools (~9 KB) went in, over that budget, so new UI has to pay for itself (share `ui/Modal.svelte`'s dialog / sheet and its button / field styles rather than copying them).
+`main.js` runs at every startup, so keep it a small bootstrap: register views / settings and claim folders, then `host.load()` the UI file when a view mounts. Money does this: `main.js` (no Svelte, ~7 KB with the AI tool specs and the chat chart) → `app.js` (the Svelte UI and store, loaded when the Money view opens) → `grid.js` (Jspreadsheet, loaded when the Transactions grid first shows; jSuites and the formula engine are aliased to small stubs in `src/grid/`) and `csv.js` (the CSV reader, `src/csv/parse.ts`, loaded when an import starts; a small own reader rather than PapaParse, which alone would cost ~19 KB). Budgets: `main.js` under 150 KB, the package under 450 KB — Money is at ~505 KB since Budgets (~18 KB), its AI tools (~9 KB) and the AI docs + chat chart (~20 KB) went in, over that budget, so new UI has to pay for itself (share `ui/Modal.svelte`'s dialog / sheet and its button / field styles rather than copying them).
 
 `host.files.save(name, text, mime)` uses `platform.saveFile` when the host has one: desktop a save dialog defaulting to `~/Downloads/<name>` (`file:save`), Android / iOS `Documents/fr5a/<name>` (Filesystem `Directory.Documents`, result `'saved'`); when Android refuses that write (Android 10 and older, no storage permission) it saves to the app's own files folder `Android/data/<app>/files/fr5a/<name>` (`Directory.External`) and returns `'saved-app'` — tell the user where it went; web a download (`'downloaded'`); the fake host records into `window.__savedFiles` and returns `window.__saveFileResult ?? 'saved'`. `host.files.pick(accept)` is a hidden file input (Playwright: `waitForEvent('filechooser')`).
 
@@ -117,4 +117,37 @@ An installed extension's definition may carry `tools: ExtToolDef[]` (`shared/ext
 
 `run` gets an `ExtAiContext`: `readable(folder)` and `read(id)`, both through the run's own guarded `list_notes` / `read_note`. So "hidden from cloud AI", the encrypted-note rules and a restricted chat's mentions apply as they do to the host's tools, and reading an encrypted note marks the chat device-only. Read extension data through it, never through `host.notes.read`, or a cloud model sees what it may not. The host doesn't review extension tool calls: a tool that changes data asks first (`host.ui.confirm`, whose body keeps line breaks).
 
-Money's tools (`extensions/money/src/aiTools.ts` declares them in `main.js`; `ai.ts` runs them in `app.js`): `money_overview` (balances, categories, presets, the month's budgets and spending), `money_transactions` (with ids), `money_add_transactions` (by account / category name, all-or-nothing, one undo step), `money_edit_transaction` (change or delete; reconciliation adjustments refused) and `money_set_budget`. Writes go through the one shared store (`acquireMoney` / `releaseMoney`): each store appends to this device's log from its own cached copy, so a second store would write over the first. A write into a book other than the open one opens it for the write and switches back.
+### Docs for the AI: `docs(ai)`
+
+`ExtDefinition.docs(ai)` returns Markdown that the host offers as a `<prefix>docs` tool, ahead of the extension's other tools; the name is reserved, so a tool can't take it. It should explain where the data lives, what its fields mean, which tools to use and what the AI may not do. It runs per call with the same `ExtAiContext`, so it can describe live state, such as which books this chat may read. Don't name what the chat may not read: count it. In a read-only chat the host appends a line saying so.
+
+### What the AI may do: access, blocking, encryption
+
+- **Per tool:** `ExtToolDef.access`: `'read'` for a tool that only looks; anything else counts as `'write'`.
+- **Per extension, set by the user:** Settings → Extensions shows "AI can" on each extension that offers tools or docs:
+  - _Read and change its data_ (`all`, the default): every tool is offered.
+  - _Only read its data_ (`read`): only `read` tools are offered.
+  - _Nothing_ (`none`): no tools and no docs.
+  - The choice is kept per device (`ext` state key, entry `host.aiAccess`; `installed.svelte.ts` `getAiAccess` / `setAiAccess`). The tools see it as `ai.access`, and the extension as `host.ai.access()`.
+- **Per folder, set by the extension:** `host.ai.block(folders)` keeps folders out of every AI chat, local models included. Their notes leave `app.aiNotes` (listing, reading, search, mentions, the open note, map summaries); no encryption, and the files don't change. The registry socket is `aiBlockedFolders`. This differs from `host.privacy.setHiddenFromAi`, which hides from cloud AI only, always encrypts, and is the same on every device.
+- **Encryption status:** `host.privacy.folder(path)` reports `{ encrypted, hiddenFromAi }`, so docs can say what is ciphertext on disk.
+
+### Drawing in the chat: `chatViews`
+
+A tool may return `{ text, view: { kind, data } }` instead of a string:
+
+- `text` is all the model sees.
+- `kind` must name one of the extension's `chatViews`; a view of any other kind is dropped.
+- `data` must be JSON of at most 64 KB. It is copied, stored on the tool entry as `ext.<id>.<kind>`, and saved with the session as a `<!-- view: {json} -->` line right after the turn marker (`--` escaped, so the JSON can't end the comment).
+
+The transcript (`components/harness/ChatView.svelte`, under the tool row) calls `chatViews[kind](el, data, host)` and expects a teardown function back. While the extension isn't loaded, nothing is drawn.
+
+Draw only with `textContent` and the app's CSS variables. Treat `data` as untrusted: it comes back from a session file. Saving a chat to notes keeps only the text.
+
+Money's tools (`extensions/money/src/aiTools.ts` declares them in `main.js`; `ai.ts` runs them in `app.js`): `money_overview` (balances, categories, presets, the month's budgets and spending), `money_transactions` (with ids), `money_add_transactions` (by account / category name, all-or-nothing, one undo step), `money_edit_transaction` (change or delete; reconciliation adjustments refused) and `money_set_budget`. `money_overview`, `money_transactions` and `money_chart` are `read`.
+
+- **`money_chart`** (`budgets` or `spending`) returns a `bars` view: `chartData.ts` defines the data and checks it with `cleanBars`. The plain-DOM drawing is in `chatViews.ts` in `main.js`, so a saved chat draws before the Money view ever opens.
+- **`money_docs`** (`ai.ts` `docs`): covers the folder layout, the log line format, what accounts, categories, transactions and budgets mean, and the rules. It lists the books this chat may read and only counts the others.
+- **Book settings → "Keep out of all AI chats":** a per-device list in Money's state (`aiBlocked`). The store and `main.ts` `activate` pass it to `host.ai.block`, so it applies before the view first opens.
+
+Writes go through the one shared store (`acquireMoney` / `releaseMoney`): each store appends to this device's log from its own cached copy, so a second store would write over the first. A write into a book other than the open one opens it for the write and switches back.

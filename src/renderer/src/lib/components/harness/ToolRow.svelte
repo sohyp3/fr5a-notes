@@ -3,6 +3,7 @@
 	import type { Entry } from '../../harness/harness.svelte';
 	import { asJson, highlightJson } from '../../harness/render';
 	import DiffView from '../DiffView.svelte';
+	import ChatView from './ChatView.svelte';
 	import Icon from '../Icon.svelte';
 	import { ms } from '../../motion';
 
@@ -123,6 +124,9 @@
 				{/if}
 			{/if}
 		</div>
+	{/if}
+	{#if entry.view && entry.result !== null}
+		<ChatView view={entry.view} />
 	{/if}
 </div>
 

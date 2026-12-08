@@ -33,7 +33,7 @@ import {
 } from './ledger/state';
 import { budgetData } from './ledger/budgets';
 import type { ImportCreate, ImportTx } from './csv/map';
-import { cleanRootPath, DEFAULT_ROOT } from './root';
+import { blockedFolders, cleanBookNames, cleanRootPath, DEFAULT_ROOT } from './root';
 import { defaultFilter, type TxFilter } from './ui/filters';
 
 export { cleanRootPath, DEFAULT_ROOT };
@@ -69,6 +69,8 @@ export interface MoneyDeviceState {
 	widget?: MoneyWidgetState;
 	/** Bank CSV column mappings, keyed `<book>/<account id>` (opaque here; `csv/map.ts` checks them). */
 	csvMappings?: Record<string, unknown>;
+	/** Books kept out of every AI chat on this device (`host.ai.block`), by name. */
+	aiBlocked?: string[];
 }
 
 export interface BookInfo {
@@ -373,6 +375,8 @@ export class MoneyStore {
 	deviceLabel = $state('');
 	root = $state(DEFAULT_ROOT);
 	lastFrom = $state<string | undefined>(undefined);
+	/** Books kept out of every AI chat on this device, by name. */
+	aiBlocked = $state.raw<string[]>([]);
 	widget = $state.raw<MoneyWidgetState | undefined>(undefined);
 	#csvMappings: Record<string, unknown> = {};
 
@@ -531,6 +535,9 @@ export class MoneyStore {
 			this.#csvMappings = { ...saved.csvMappings };
 		}
 
+		this.aiBlocked = cleanBookNames(saved?.aiBlocked);
+		this.#applyAiBlock();
+
 		if (dirtyState) {
 			await this.#saveDeviceState();
 			if (this.#destroyed) return;
@@ -575,6 +582,7 @@ export class MoneyStore {
 			data.widget = w;
 		}
 		if (Object.keys(this.#csvMappings).length > 0) data.csvMappings = { ...this.#csvMappings };
+		if (this.aiBlocked.length) data.aiBlocked = [...this.aiBlocked];
 		return data;
 	}
 
@@ -989,6 +997,28 @@ export class MoneyStore {
 		return ok;
 	}
 
+	#applyAiBlock(): void {
+		this.#host.ai?.block(blockedFolders(this.root, this.aiBlocked));
+	}
+
+	/** True when `book` is kept out of every AI chat on this device. */
+	isAiBlocked(book: string): boolean {
+		return this.aiBlocked.includes(book);
+	}
+
+	/**
+	 * Keep a book out of every AI chat on this device (local models too), or let the AI read it
+	 * again. Plain folder rule: nothing is encrypted or rewritten, and other devices decide for
+	 * themselves.
+	 */
+	async setAiBlocked(book: string, on: boolean): Promise<void> {
+		const next = this.aiBlocked.filter((b) => b !== book);
+		if (on) next.push(book);
+		this.aiBlocked = next;
+		this.#applyAiBlock();
+		await this.#saveDeviceState();
+	}
+
 	/** Change the workspace root folder holding all Money books. */
 	async setRoot(nextRoot: string): Promise<void> {
 		await this.whenReady();
@@ -999,6 +1029,7 @@ export class MoneyStore {
 		await this.flush();
 		this.root = cleaned;
 		this.#host.notes.own([this.root]);
+		this.#applyAiBlock();
 		this.#scanBooks();
 		const nextBook =
 			(this.#lastBook && this.books.some((b) => b.name === this.#lastBook)

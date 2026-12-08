@@ -1131,3 +1131,59 @@ test('phone: budgets from the bottom tab bar, edited in a sheet', async ({ page 
 	expect(box!.width).toBeLessThanOrEqual(390);
 	expect(pageErrors).toEqual([]);
 });
+
+test('desktop: the AI reads Money docs and draws a chart in the chat; access setting limits tools', async ({
+	browser
+}, info) => {
+	test.skip(info.project.name !== 'phone 390x844', 'desktop context runs once');
+	const page = await desktopPage(browser);
+	const pageErrors: string[] = [];
+	page.on('pageerror', (err) => pageErrors.push(err.message));
+	await bootWithSeededMoney(page, viewerLines());
+	await page.getByRole('group', { name: 'Views' }).getByRole('button', { name: 'Notes' }).click();
+
+	await page.keyboard.press('Control+j');
+	const harness = page.getByRole('region', { name: 'AI harness' });
+	const input = harness.locator('textarea');
+	await input.fill('@Money/ money chart?');
+	await input.press('Enter');
+	const chart = harness.locator('.chat-view[data-kind="ext.money.bars"]');
+	await expect(chart).toBeVisible();
+	await expect(chart).toContainText('Personal · spending');
+	await expect(chart.getByRole('img', { name: /Groceries: 20\.00 USD/ })).toBeVisible();
+	// The model got the numbers as text, not the drawing.
+	await expect(harness).toContainText('Done: Drew the spending chart');
+
+	await input.fill('@Money/ money docs?');
+	await input.press('Enter');
+	await expect(harness).toContainText('Done: # Money: how it works');
+
+	// Settings → Extensions: read only drops the tools that change data, Nothing drops them all.
+	const toolNames = () =>
+		page.evaluate(() => {
+			const reqs = (window as unknown as { __llm: { body: string }[] }).__llm;
+			const body = JSON.parse(reqs[reqs.length - 1].body) as {
+				tools?: { function: { name: string } }[];
+			};
+			return (body.tools ?? []).map((t) => t.function.name).filter((n) => n.startsWith('money_'));
+		});
+	expect(await toolNames()).toEqual(
+		expect.arrayContaining(['money_docs', 'money_chart', 'money_add_transactions'])
+	);
+	await page.keyboard.press('Control+,');
+	await page
+		.getByRole('navigation', { name: 'Settings sections' })
+		.getByRole('button', { name: /Extensions/ })
+		.click();
+	const access = page.getByRole('combobox', { name: 'What AI can do with Money' });
+	await access.selectOption('read');
+	await page.keyboard.press('Escape');
+	await input.fill('@Money/ money chart?');
+	await input.press('Enter');
+	await expect(harness.locator('.chat-view')).toHaveCount(2);
+	const readOnly = await toolNames();
+	expect(readOnly).toContain('money_chart');
+	expect(readOnly).not.toContain('money_add_transactions');
+	expect(pageErrors).toEqual([]);
+	await page.close();
+});

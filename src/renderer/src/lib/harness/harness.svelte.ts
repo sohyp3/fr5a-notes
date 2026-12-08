@@ -43,7 +43,7 @@ import {
 	serializeSkill,
 	type Skill
 } from './skills';
-import { canWriteCurrent, toolsForRun, type WriteProposal } from './tools';
+import { canWriteCurrent, toolsForRun, type ToolView, type WriteProposal } from './tools';
 import { mapSummary } from './mapTools';
 import { prepareMapReview, findMapName, type MapReviewDeps } from './mapReview';
 import { reviewProposal, type Approval } from './approval';
@@ -93,6 +93,8 @@ export type Entry =
 			result: string | null;
 			/** write_note: the reviewed diff and whether it was applied. */
 			write?: Approval & { applied: boolean };
+			/** What an extension tool drew in the chat. */
+			view?: ToolView;
 	  }
 	/** `status`: the provider's HTTP status, when there was one. */
 	| { kind: 'error'; text: string; status?: number }
@@ -174,7 +176,13 @@ export class HarnessTab {
 				? { kind: 'you', text: t.text }
 				: t.role === 'ai'
 					? { kind: 'ai', text: t.text, streaming: false }
-					: { kind: 'tool', name: t.tool ?? 'tool', args: '', result: t.text }
+					: {
+							kind: 'tool',
+							name: t.tool ?? 'tool',
+							args: '',
+							result: t.text,
+							...(t.view ? { view: t.view } : {})
+						}
 		);
 		if (persisted) this.savedText = serializeSession(session);
 	}
@@ -253,7 +261,12 @@ export class HarnessTab {
 			if (e.kind === 'you') out.push({ role: 'you', text: e.text });
 			else if (e.kind === 'ai' && e.text.trim()) out.push({ role: 'ai', text: e.text });
 			else if (e.kind === 'tool' && e.result !== null)
-				out.push({ role: 'tool', tool: e.name, text: `${e.args}\n\n${e.result}`.trim() });
+				out.push({
+					role: 'tool',
+					tool: e.name,
+					text: `${e.args}\n\n${e.result}`.trim(),
+					...(e.view ? { view: e.view } : {})
+				});
 		}
 		return out;
 	}
@@ -934,10 +947,11 @@ class HarnessState {
 											// A link is not a new chat permission: unmentioned titles stay hidden.
 											allowedIds: tab.readAll ? null : allowedNoteIds,
 											hidden: (file, n) =>
-												!profile.local &&
-												(n
-													? isHidden(n, ai.config.localOnlyFolders)
-													: isLocalOnly(file, null, ai.config)),
+												app.aiBlockedNote(file) ||
+												(!profile.local &&
+													(n
+														? isHidden(n, ai.config.localOnlyFolders)
+														: isLocalOnly(file, null, ai.config))),
 											encryptedReadable: app.aiReadsEncrypted
 										});
 							},
@@ -1024,11 +1038,12 @@ class HarnessState {
 						result: null
 					});
 				},
-				onToolResult: (call, result) => {
+				onToolResult: (call, result, view) => {
 					for (let i = tab.entries.length - 1; i >= 0; i--) {
 						const e = tab.entries[i];
 						if (e.kind === 'tool' && e.id === call.id && e.result === null) {
 							e.result = result;
+							if (view) e.view = view;
 							break;
 						}
 					}

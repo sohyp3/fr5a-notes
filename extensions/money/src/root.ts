@@ -17,3 +17,21 @@ export function cleanRootPath(value: unknown): string {
 	}
 	return parts.join('/');
 }
+
+/** Book names a saved `aiBlocked` list holds (plain folder names, no slashes or dot names). */
+export function cleanBookNames(value: unknown): string[] {
+	if (!Array.isArray(value)) return [];
+	const out: string[] = [];
+	for (const v of value) {
+		if (typeof v !== 'string') continue;
+		const name = v.trim();
+		if (!name || name.includes('/') || name.startsWith('.') || out.includes(name)) continue;
+		out.push(name);
+	}
+	return out;
+}
+
+/** The folders of the books kept from the AI. */
+export function blockedFolders(root: string, books: readonly string[]): string[] {
+	return books.map((b) => `${root}/${b}`);
+}

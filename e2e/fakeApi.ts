@@ -118,6 +118,10 @@ function fakeApi(): void {
 				oldText: 'first line',
 				newText: 'edited line'
 			});
+		// "money chart?" → draw Money's spending chart; "money docs?" → read its docs.
+		if (last.role === 'user' && last.content.includes('money chart?'))
+			return call('money_chart', { chart: 'spending' });
+		if (last.role === 'user' && last.content.includes('money docs?')) return call('money_docs', {});
 		if (last.role === 'user' && last.content === 'trash plan?')
 			return call('delete_note', { id: 'Work/plan.md' });
 		// "context?" → report which notes the system prompt carried.

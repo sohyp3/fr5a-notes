@@ -35,6 +35,8 @@ export interface HarnessAdapter {
 }
 /** Mounts an extension UI into a host element and returns a cleanup function. */
 export type MountFn = (el: HTMLElement) => () => void;
+/** Draws a tool's saved view data into the chat transcript. */
+export type ChatViewMount = (el: HTMLElement, data: unknown) => () => void;
 /** A Settings section, listed after the built-in ones (selected as `ext:<id>`). */
 export interface ExtensionSettingsSection {
 	id: string;
@@ -76,6 +78,10 @@ export interface AppExtension {
 	ownedFolders?(): readonly string[];
 	/** Only guarded host tools are supplied. Names must not shadow built-ins. */
 	tools?(hostTools: readonly Tool[]): readonly Tool[];
+	/** Workspace folders no AI chat may see (any provider); read reactively. */
+	aiBlockedFolders?(): readonly string[];
+	/** Views its tools draw in the chat, by name; a `ToolView.kind` is `<extension id>.<name>`. */
+	chatViews?: Readonly<Record<string, ChatViewMount>>;
 	/** Register resources here and release them when unregistered. */
 	activate?(): void | (() => void);
 }
@@ -174,6 +180,22 @@ export class ExtensionRegistry {
 			.flatMap((e) => e.ownedFolders?.() ?? [])
 			.map((f) => f.replace(/^\/+|\/+$/g, ''))
 			.filter(Boolean);
+	}
+	aiBlockedFolders(): string[] {
+		return this.all()
+			.flatMap((e) => e.aiBlockedFolders?.() ?? [])
+			.map((f) => f.replace(/^\/+|\/+$/g, ''))
+			.filter(Boolean);
+	}
+	/** The chat view a `ToolView.kind` names, if its extension is loaded. */
+	chatView(kind: string): ChatViewMount | undefined {
+		for (const e of this.all()) {
+			if (!kind.startsWith(`${e.id}.`)) continue;
+			const name = kind.slice(e.id.length + 1);
+			if (e.chatViews && Object.prototype.hasOwnProperty.call(e.chatViews, name))
+				return e.chatViews[name];
+		}
+		return undefined;
 	}
 	modes(): Skill[] {
 		return this.all().flatMap((e) => e.modes ?? []);

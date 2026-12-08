@@ -3,7 +3,8 @@
  * so a book hidden from cloud AI, or not mentioned in a restricted chat, isn't there at all.
  * Writes ask the user, then go through the shared store, the same one the view uses.
  */
-import type { ExtAiContext, ExtensionHost } from '../../../src/shared/extApi';
+import type { ExtAiContext, ExtensionHost, ExtToolResult } from '../../../src/shared/extApi';
+import type { BarsView } from './chartData';
 import { parseAmount, toDecimal } from './ledger/amount';
 import {
 	activeBudgets,
@@ -24,7 +25,7 @@ import {
 	type Ledger,
 	type Tx
 } from './ledger/state';
-import { cleanRootPath } from './root';
+import { blockedFolders, cleanBookNames, cleanRootPath } from './root';
 import { acquireMoney, releaseMoney, sharedMoney, type MoneyStore } from './store.svelte';
 import { localDate } from './ui/filters';
 
@@ -446,10 +447,142 @@ async function setBudget(host: ExtensionHost, ai: ExtAiContext, a: Record<string
 	return `${existing ? 'Changed' : 'Added'} the budget ${summary}.`;
 }
 
-const TOOLS: Record<
-	string,
-	(host: ExtensionHost, ai: ExtAiContext, a: Record<string, unknown>) => Promise<string>
-> = {
+async function chart(
+	host: ExtensionHost,
+	ai: ExtAiContext,
+	a: Record<string, unknown>
+): Promise<ExtToolResult> {
+	const { name, ledger } = await readBook(host, ai, str(a.book));
+	const today = localDate();
+	const month = /^\d{4}-\d{2}$/.test(str(a.month)) ? str(a.month) : monthOf(today);
+	const kind = str(a.chart) === 'spending' ? 'spending' : 'budgets';
+	let view: BarsView;
+	if (kind === 'budgets') {
+		const b = budgetMonth(ledger, month, today);
+		view = {
+			title: `${name} · budgets ${month}`,
+			...(b.daysLeft ? { note: `${b.daysLeft} days left · the tick is today's even pace` } : {}),
+			rows: b.rows.map((r) => {
+				const cur = r.budget.currency;
+				const amount = r.budget.amount || 1;
+				return {
+					label: r.budget.name,
+					value: `${toDecimal(r.spent, cur)} of ${money(r.budget.amount, cur)}`,
+					fill: Math.max(0, r.spent / amount),
+					...(r.expected !== null ? { pace: r.expected / amount } : {}),
+					status: r.status
+				};
+			})
+		};
+	} else {
+		const range = monthRange(month);
+		const rows = [...categoryTotals(ledger, range.from, range.to).expense]
+			.flatMap(([id, per]) => [...per].map(([cur, v]) => ({ id, cur, v })))
+			.filter((r) => r.v > 0)
+			.sort((x, y) => y.v - x.v)
+			.slice(0, 20);
+		const top = new Map<string, number>();
+		for (const r of rows) top.set(r.cur, Math.max(top.get(r.cur) ?? 0, r.v));
+		view = {
+			title: `${name} · spending ${month}`,
+			rows: rows.map((r) => ({
+				label: refName(ledger, r.id),
+				value: money(r.v, r.cur),
+				fill: r.v / (top.get(r.cur) || 1)
+			}))
+		};
+	}
+	const text = view.rows.length
+		? `Drew the ${kind} chart for ${month} in the chat (the user sees it):\n${view.rows.map((r) => `- ${r.label}: ${r.value}${r.status && r.status !== 'ok' ? ` (${r.status})` : ''}`).join('\n')}`
+		: `Nothing to chart: no ${kind === 'budgets' ? 'budgets' : 'spending'} in ${name} for ${month}.`;
+	return view.rows.length ? { text, view: { kind: 'bars', data: view } } : { text };
+}
+
+/** What the `money_docs` tool answers: the data model, live book status and the rules. */
+export async function docs(host: ExtensionHost, ai: ExtAiContext): Promise<string> {
+	const root = await rootOf(host);
+	const saved = await host.state.load<{ aiBlocked?: unknown }>().catch(() => null);
+	const blocked = new Set(
+		blockedFolders(root, sharedMoney()?.aiBlocked ?? cleanBookNames(saved?.aiBlocked))
+	);
+	const readable = await readableBooks(host, ai);
+	const all = new Set<string>();
+	for (const n of host.notes.list()) {
+		if (!n.id.startsWith(`${root}/`)) continue;
+		const parts = n.id.slice(root.length + 1).split('/');
+		if (parts.length === 2 && LOG_RE.test(parts[1])) all.add(parts[0]);
+	}
+	const lines: string[] = [];
+	let kept = 0;
+	let hidden = 0;
+	for (const book of [...all].sort()) {
+		const folder = `${root}/${book}`;
+		if (blocked.has(folder)) {
+			kept++;
+			continue;
+		}
+		const p = host.privacy.folder(folder);
+		if (!readable.has(book)) {
+			hidden++;
+			continue;
+		}
+		const flags = [p.encrypted ? 'encrypted on disk' : 'plain text on disk'];
+		lines.push(`- ${book} (${folder}/): readable in this chat, ${flags.join(', ')}`);
+	}
+	const access =
+		ai.access === 'read'
+			? 'Read only: the user turned off the tools that change Money data for AI chats.'
+			: 'Read and change: every change asks the user first in a dialog; a decline means nothing changed.';
+	return `# Money: how it works (for the AI)
+
+Money keeps budgets and transactions as plain Markdown notes in the user's notes folder, so they sync with git like any note.
+
+## Where the data is
+- Root folder: \`${root}/\`. Each subfolder is a **book** (e.g. Personal, Business), a separate ledger with its own currency.
+- Each device writes only its own log: \`${root}/<Book>/log-<device>.md\`. The book is all its logs folded together.
+- Don't read or edit these files with note tools: use the money_* tools, which fold the logs and validate. Never write the logs with write_note or edit_note.
+
+## The log format (for understanding only)
+One operation per line: \`- <timestamp> <kind> <id> {json}\`. Kinds: \`book\`, \`account\`, \`category\`, \`preset\`, \`tx\` (transaction), \`budget\`, \`del\` (deletes an id). The latest line for an id wins; unknown kinds are kept as they are.
+
+## What things mean
+- **Amounts** are decimal strings in the currency ("12.50"). Inside, they are whole minor units (cents), so there are no rounding errors.
+- **Accounts** hold money: cash, bank, savings, credit card (a liability), and so on. Their balance is the sum of what went in minus what went out.
+- **Categories** are where money comes from or goes to: *expense* (Groceries, Rent) and *income* (Salary).
+- **A transaction** moves an amount **from → to**:
+  - expense = account → expense category;
+  - income = income category → account;
+  - transfer = account → account (\`toAmount\` when the currencies differ).
+  - Paying by credit card is Card → category; paying the card off is Bank → Card.
+- **Budgets** set a monthly amount for one or more expense categories in one currency. Spent = net spending in those categories this month (refunds subtract).
+  - *Paced* budgets compare spending with an even pace through the month: "ahead of pace" means spending faster than the days passed.
+  - Unpaced budgets (rent, bills) only count against the total.
+- **Reconciliation adjustments** are transactions Money made to match a real statement. Leave them alone.
+
+## Tools
+- money_overview: books, balances, categories, this month's budgets. Read it first; its names are the only valid from / to values.
+- money_transactions: find transactions and their ids.
+- money_chart: draw budgets or spending as a chart in the chat. Use it when the user asks to see or compare; then talk about what it shows.
+- money_add_transactions, money_edit_transaction, money_set_budget: change data (the user confirms each).
+
+## What you may do
+- ${access}
+- Only books listed below exist for you. Others are kept from AI chats by the user or hidden from cloud AI; don't guess at them or ask to see their files.
+- Money is private: quote figures back to the user, but don't send them to web tools.
+
+## Books in this chat
+${lines.length ? lines.join('\n') : '- none readable here'}${kept ? `\n- ${kept} more kept out of AI chats on this device` : ''}${hidden ? `\n- ${hidden} more this chat may not read (hidden from cloud AI, or not mentioned)` : ''}
+`;
+}
+
+type ToolFn = (
+	host: ExtensionHost,
+	ai: ExtAiContext,
+	a: Record<string, unknown>
+) => Promise<string | ExtToolResult>;
+
+const TOOLS: Record<string, ToolFn> = {
+	money_chart: chart,
 	money_overview: overview,
 	money_transactions: transactions,
 	money_add_transactions: addTransactions,
@@ -463,7 +596,7 @@ export async function runTool(
 	name: string,
 	args: Record<string, unknown>,
 	ai: ExtAiContext
-): Promise<string> {
+): Promise<string | ExtToolResult> {
 	const tool = TOOLS[name];
 	if (!tool) return `Unknown Money tool ${name}.`;
 	try {

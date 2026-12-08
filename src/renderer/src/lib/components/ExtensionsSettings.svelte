@@ -1,8 +1,16 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import type { InstalledExt } from '../../../../shared/extApi';
+	import type { ExtAiAccess, InstalledExt } from '../../../../shared/extApi';
 	import { compareVersions, parseExtPackage } from '../../../../shared/extPackage';
-	import { installNow, loadErrors, reload, uninstall } from '../extensions/installed.svelte';
+	import {
+		aiOffers,
+		getAiAccess,
+		installNow,
+		loadErrors,
+		reload,
+		setAiAccess,
+		uninstall
+	} from '../extensions/installed.svelte';
 	import { platform } from '../platform';
 	import { getAppState } from '../stores/app.svelte';
 	import ActionMenu, { type MenuItem } from './ActionMenu.svelte';
@@ -180,6 +188,29 @@
 						{#if err}
 							<span class="err" role="alert">{err}</span>
 						{/if}
+						{#if aiOffers[ext.manifest.id]?.tools || aiOffers[ext.manifest.id]?.docs}
+							{@const id = ext.manifest.id}
+							<label class="ai">
+								<span>AI can</span>
+								<select
+									value={getAiAccess(id)}
+									aria-label={`What AI can do with ${ext.manifest.name}`}
+									onchange={(e) => void setAiAccess(id, e.currentTarget.value as ExtAiAccess)}
+								>
+									<option value="all">Read and change its data</option>
+									<option value="read">Only read its data</option>
+									<option value="none">Nothing</option>
+								</select>
+							</label>
+							<span class="desc">
+								{getAiAccess(id) === 'none'
+									? 'Its AI tools are off in every chat.'
+									: getAiAccess(id) === 'read'
+										? 'The AI can look, but its tools that change data are off.'
+										: `${aiOffers[id].tools} AI ${aiOffers[id].tools === 1 ? 'tool' : 'tools'}; changes ask you first.`}
+								Hidden-from-AI folders stay hidden either way.
+							</span>
+						{/if}
 					</div>
 					<button
 						type="button"
@@ -279,6 +310,35 @@
 		line-height: 1.45;
 		color: var(--text-muted);
 		overflow-wrap: anywhere;
+	}
+	.ai {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		flex-wrap: wrap;
+		margin-top: 6px;
+		font-size: 12.5px;
+		font-weight: 600;
+		color: var(--text-muted);
+	}
+	.ai select {
+		min-height: var(--btn-h-dense);
+		font: inherit;
+		font-weight: 400;
+		font-size: 13px;
+		color: var(--text);
+		background: var(--bg-hover);
+		border: none;
+		border-radius: var(--btn-radius);
+		padding: 0 10px;
+		max-width: 100%;
+		cursor: pointer;
+	}
+	.ai select:focus-visible {
+		outline: 2px solid var(--focus-ring);
+	}
+	:global(html[data-touch]) .ai select {
+		min-height: var(--tap);
 	}
 	.err {
 		font-size: 12px;

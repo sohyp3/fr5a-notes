@@ -44,7 +44,7 @@ import type { Vault } from '../vault/vault.svelte';
 import type { SettingsSection } from '../settingsSections';
 import { createSubscriber } from 'svelte/reactivity';
 import { buildTagTree } from '../../../../main/tags';
-import { extensions, type ExtensionView } from '../extensions/registry';
+import { extensions, type ChatViewMount, type ExtensionView } from '../extensions/registry';
 
 /**
  * Auto-save after this long without typing. Mobile: 5 s, since each save
@@ -355,6 +355,12 @@ class AppState {
 		return extensions.shell()?.labs() ?? true;
 	}
 
+	/** The chat view a tool result names, while its extension is loaded (reactive). */
+	chatView(kind: string): ChatViewMount | undefined {
+		this.extTrack();
+		return extensions.chatView(kind);
+	}
+
 	get primaryViews(): ExtensionView[] {
 		this.extTrack();
 		return extensions.views();
@@ -494,10 +500,24 @@ class AppState {
 	});
 	/** The AI may read encrypted notes now: allowed (Settings → Advanced → Encryption) and unlocked. */
 	aiReadsEncrypted = $derived(!!this.vault?.unlocked && this.settings.aiReadsEncrypted);
+	/** Folders extensions keep out of every AI chat (`host.ai.block`). */
+	aiBlockedFolders = $derived.by((): string[] => {
+		this.extTrack();
+		return extensions.aiBlockedFolders();
+	});
+	/** True when `id` sits in a folder an extension keeps from the AI. */
+	aiBlockedNote(id: string): boolean {
+		return this.aiBlockedFolders.some((f) => id.startsWith(`${f}/`));
+	}
 	/** Notes the AI harness may see: encrypted ones only while `aiReadsEncrypted`. */
-	aiNotes = $derived(this.aiReadsEncrypted ? this.notes : this.notes.filter((n) => !n.encrypted));
-	/** The open note or draft is encrypted and the AI may not read it. */
-	aiBlocksActive = $derived(this.activeEncrypted && !this.aiReadsEncrypted);
+	aiNotes = $derived(
+		this.notes.filter((n) => (this.aiReadsEncrypted || !n.encrypted) && !this.aiBlockedNote(n.id))
+	);
+	/** The open note or draft is encrypted (or blocked) and the AI may not read it. */
+	aiBlocksActive = $derived(
+		(this.activeEncrypted && !this.aiReadsEncrypted) ||
+			(!!this.activeId && this.aiBlockedNote(this.activeId))
+	);
 	/** The open note, unless the AI may not read it. */
 	aiActiveId = $derived(this.aiBlocksActive ? null : this.activeId);
 

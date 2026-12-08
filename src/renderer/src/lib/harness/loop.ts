@@ -1,6 +1,6 @@
 import { fitHistory } from './context';
 import { AbortError, ProviderError, type CompletionRequest, type CompletionResult } from './openai';
-import type { Tool } from './tools';
+import type { Tool, ToolView } from './tools';
 import type { ChatMessage, ProviderProfile, ToolCall } from './types';
 
 /**
@@ -17,7 +17,7 @@ export interface LoopEvents {
 	/** A finished assistant message (text may be empty when it only calls tools). */
 	onAssistant?(content: string, calls: ToolCall[]): void;
 	onToolStart?(call: ToolCall): void;
-	onToolResult?(call: ToolCall, result: string): void;
+	onToolResult?(call: ToolCall, result: string, view?: ToolView): void;
 }
 
 export interface LoopOptions extends LoopEvents {
@@ -86,7 +86,8 @@ export async function runLoop(o: LoopOptions): Promise<'done' | 'max-steps'> {
 		for (const call of calls) {
 			if (o.signal?.aborted) throw new AbortError();
 			o.onToolStart?.(call);
-			let result: string;
+			let result: string | undefined;
+			let view: ToolView | undefined;
 			const tool = byName.get(call.name);
 			if (!tool) result = `Unknown tool "${call.name}".`;
 			else {
@@ -97,14 +98,20 @@ export async function runLoop(o: LoopOptions): Promise<'done' | 'max-steps'> {
 					result = `Invalid JSON arguments: ${call.arguments.slice(0, 200)}`;
 				}
 				try {
+					if (result === undefined && tool.runWithView) {
+						const out = await abortable(tool.runWithView(args), o.signal);
+						result = out.text;
+						view = out.view;
+					}
 					result ??= await abortable(tool.run(args), o.signal);
 				} catch (err) {
 					if (err instanceof AbortError) throw err;
 					result = `Error: ${err instanceof Error ? err.message : String(err)}`;
 				}
 			}
-			o.messages.push({ role: 'tool', tool_call_id: call.id, content: result });
-			o.onToolResult?.(call, result);
+			const text = result ?? '';
+			o.messages.push({ role: 'tool', tool_call_id: call.id, content: text });
+			o.onToolResult?.(call, text, view);
 		}
 	};
 

@@ -63,6 +63,15 @@ export interface ToolDeps {
 export interface Tool {
 	def: ToolDef;
 	run(args: Record<string, unknown>): Promise<string>;
+	/** Used in place of `run` when present: the text for the model plus a view for the chat. */
+	runWithView?(args: Record<string, unknown>): Promise<{ text: string; view?: ToolView }>;
+}
+
+/** A view an extension draws under a tool row (`registry.chatView(kind)`), kept with the chat. */
+export interface ToolView {
+	/** `<extension id>.<view>`, e.g. `ext.money.chart`. */
+	kind: string;
+	data: unknown;
 }
 
 /** Exactly the tools handed to the model and accepted by the loop for this run. */

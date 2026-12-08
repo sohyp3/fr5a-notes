@@ -11,7 +11,15 @@ vi.hoisted(() => {
 });
 
 import type { ExtAiContext } from '../../../src/shared/extApi';
-import { runTool } from './ai';
+import type { ExtToolResult } from '../../../src/shared/extApi';
+import { docs, runTool as runRaw } from './ai';
+import { cleanBars } from './chartData';
+
+/** The text the model gets back. */
+async function runTool(...args: Parameters<typeof runRaw>): Promise<string> {
+	const out = await runRaw(...args);
+	return typeof out === 'string' ? out : out.text;
+}
 import { acquireMoney, releaseMoney, sharedMoney } from './store.svelte';
 import { createTestHost, type TestHost } from './testHost';
 
@@ -21,6 +29,7 @@ function chat(host: TestHost, hidden: string[] = []): ExtAiContext & { reads: st
 	const ok = (id: string) => !hidden.some((h) => id.startsWith(`${h}/`));
 	return {
 		reads,
+		access: 'all',
 		async readable(folder) {
 			return [...host.notesMap.keys()].filter((id) => id.startsWith(`${folder}/`) && ok(id));
 		},
@@ -175,6 +184,46 @@ describe('Money AI tools', () => {
 		expect(await runTool(host, 'money_overview', {}, chat(host, ['Money']))).toMatch(
 			/mention the Money folder/
 		);
+		await releaseMoney(store);
+	});
+
+	it('draws budgets as a chat view and returns the numbers as text', async () => {
+		const { host, store } = await setup();
+		const ai = chat(host);
+		await runTool(
+			host,
+			'money_set_budget',
+			{ name: 'Food', categories: ['Groceries'], amount: '100' },
+			ai
+		);
+		const today = new Date();
+		const d = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-01`;
+		await runTool(
+			host,
+			'money_add_transactions',
+			{ transactions: [{ amount: '150', from: 'Cash', to: 'Groceries', date: d }] },
+			ai
+		);
+		const out = (await runRaw(host, 'money_chart', { chart: 'budgets' }, ai)) as ExtToolResult;
+		expect(out.text).toMatch(/- Food: 150.00 of 100.00 USD \(over\)/);
+		expect(out.view?.kind).toBe('bars');
+		const bars = cleanBars(out.view?.data);
+		expect(bars?.rows[0]).toMatchObject({ label: 'Food', status: 'over', fill: 1 });
+		const spend = (await runRaw(host, 'money_chart', { chart: 'spending' }, ai)) as ExtToolResult;
+		expect(cleanBars(spend.view?.data)?.rows[0]).toMatchObject({ label: 'Groceries', fill: 1 });
+		await releaseMoney(store);
+	});
+
+	it('docs list readable books and only count the others', async () => {
+		const { host, store } = await setup(['Personal', 'Private', 'Work']);
+		await store.setAiBlocked('Work', true);
+		expect(host.aiBlocked).toEqual(['Money/Work']);
+		const text = await docs(host, { ...chat(host, ['Money/Private']), access: 'read' });
+		expect(text).toContain('- Personal (Money/Personal/): readable in this chat');
+		expect(text).not.toMatch(/Private|Work/);
+		expect(text).toContain('1 more kept out of AI chats');
+		expect(text).toContain('1 more this chat may not read');
+		expect(text).toContain('Read only');
 		await releaseMoney(store);
 	});
 });
