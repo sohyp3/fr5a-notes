@@ -13,7 +13,7 @@ import type {
 	TagNode
 } from '../../../../shared/types';
 import type { StoragePlan, StorageResult } from '../../../../shared/storageMigration';
-import type { ExtPackageFile, InstalledExt } from '../../../../shared/extApi';
+import type { ExtPackageFile, InstalledExt, SaveFileResult } from '../../../../shared/extApi';
 
 /**
  * Everything the renderer may ask of the host. The UI talks to this interface
@@ -179,6 +179,12 @@ export interface PlatformApi {
 	removeExtension?(id: string): Promise<void>;
 	/** Resolve a CSP-allowed script URL for one file of an installed extension. */
 	extensionFileUrl?(id: string, file: string): Promise<string>;
-	/** Save a text file through the host's native save/share dialog (optional; web falls back to download). */
-	saveFile?(name: string, text: string, mime: string): Promise<'saved' | 'downloaded' | null>;
+	/**
+	 * Save a text file the user exports (optional; extensions fall back to a download).
+	 * `'saved'`: where the host says (desktop: the picked path; Android / iOS: Documents/fr5a/);
+	 * `'saved-app'`: Documents wasn't writable (Android 10 and older), so it went to the app's
+	 * own files folder (Android/data/<app>/files/fr5a/); `'downloaded'`: a browser download;
+	 * null: cancelled.
+	 */
+	saveFile?(name: string, text: string, mime: string): Promise<SaveFileResult>;
 }

@@ -34,9 +34,11 @@
 				'ok',
 				result === 'downloaded'
 					? `Downloaded ${name}`
-					: native
-						? `Saved to Documents/fr5a/${name}`
-						: `Saved ${name}`
+					: result === 'saved-app'
+						? `Saved to Android/data/…/files/fr5a/${name} (Documents needs Android 11)`
+						: native
+							? `Saved to Documents/fr5a/${name}`
+							: `Saved ${name}`
 			);
 			onClose();
 		} catch (err) {

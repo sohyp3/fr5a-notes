@@ -118,6 +118,14 @@ export interface WidgetContent {
 	button: { label: string; action: string };
 }
 
+/**
+ * Outcome of saving an exported file: `'saved'` where the host normally saves (desktop: the
+ * picked path; Android / iOS: Documents/fr5a/), `'saved-app'` in the app's own files folder
+ * because Documents wasn't writable (Android/data/<app>/files/fr5a/, Android 10 and older),
+ * `'downloaded'` a browser download, `null` cancelled.
+ */
+export type SaveFileResult = 'saved' | 'saved-app' | 'downloaded' | null;
+
 /** Plain-object API passed by the host to an installed extension. */
 export interface ExtensionHost {
 	/** Host extension API version (`EXT_API`). */
@@ -196,8 +204,8 @@ export interface ExtensionHost {
 	};
 	/** User-initiated file export and import helpers. */
 	files: {
-		/** Save or download a text file; returns `'saved'`, `'downloaded'`, or `null` if cancelled. */
-		save(name: string, text: string, mime: string): Promise<'saved' | 'downloaded' | null>;
+		/** Save or download a text file; see `SaveFileResult` for where it went. */
+		save(name: string, text: string, mime: string): Promise<SaveFileResult>;
 		/** Open a file picker matching `accept`; returns file name and text, or `null` if cancelled. */
 		pick(accept: string): Promise<{ name: string; text: string } | null>;
 	};

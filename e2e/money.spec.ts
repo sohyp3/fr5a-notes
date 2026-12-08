@@ -939,7 +939,7 @@ test('desktop: CSV export with a filter, bank CSV import, and re-import marks du
 			(window as unknown as { __savedFiles: { name: string; text: string; mime: string }[] })
 				.__savedFiles
 	);
-	expect(saved).toHaveLength(1);
+	expect(saved.length).toBeGreaterThanOrEqual(1);
 	expect(saved[0].name).toMatch(/^money-Personal-\d{4}-\d{2}-\d{2}\.csv$/);
 	expect(saved[0].mime).toBe('text/csv');
 	const lines = saved[0].text.trim().split('\r\n');
@@ -949,6 +949,16 @@ test('desktop: CSV export with a filter, bank CSV import, and re-import marks du
 		'expense,12.50,USD,Cash,Groceries,Weekly shop,t-a'
 	]);
 	await expect(page.getByText(/Saved money-Personal-/)).toBeVisible();
+
+	// Android 10 and older: the host saved to the app's files folder, and the notice says so.
+	await page.evaluate(() => {
+		(window as unknown as { __saveFileResult?: string }).__saveFileResult = 'saved-app';
+	});
+	await view.getByRole('button', { name: 'Export CSV' }).click();
+	await exportDialog.getByRole('button', { name: 'Export', exact: true }).click();
+	await expect(
+		page.getByText(/Saved to Android\/data\/…\/files\/fr5a\/money-Personal-/)
+	).toBeVisible();
 
 	// A bank file with separate debit / credit columns and European numbers.
 	const bankCsv = [

@@ -50,7 +50,7 @@ import {
 	type StorageResult
 } from '../../../../shared/storageMigration';
 import type { PlatformApi } from './types';
-import type { ExtPackageFile, InstalledExt } from '../../../../shared/extApi';
+import type { ExtPackageFile, InstalledExt, SaveFileResult } from '../../../../shared/extApi';
 import { EXT_ID_RE, isValidExtFileName, parseExtPackage } from '../../../../shared/extPackage';
 import { noteSnippet } from '../../../../shared/snippet';
 import { csvSnippet } from '../../../../shared/csvMeta';
@@ -1306,11 +1306,7 @@ export function createCapacitorPlatform(): PlatformApi {
 			}).catch(() => {});
 		},
 
-		async saveFile(
-			name: string,
-			text: string,
-			mime: string
-		): Promise<'saved' | 'downloaded' | null> {
+		async saveFile(name: string, text: string, mime: string): Promise<SaveFileResult> {
 			const file = name.replace(/[/\\]/g, '-').trim() || 'export.txt';
 			if (web) {
 				const blob = new Blob([text], { type: mime || 'text/plain;charset=utf-8' });
@@ -1326,7 +1322,9 @@ export function createCapacitorPlatform(): PlatformApi {
 				return 'downloaded';
 			}
 			// Android 11+ writes files it creates under the public Documents folder without a
-			// storage permission; older Android (and a refused write) falls back to the cache.
+			// storage permission. Android 10 and older need one we don't ask for: those save to
+			// the app's own files folder (Android/data/<app>/files/fr5a/, reachable over USB and
+			// from file managers, no permission), and say so.
 			const write = (directory: Directory) =>
 				Filesystem.writeFile({
 					directory,
@@ -1337,11 +1335,13 @@ export function createCapacitorPlatform(): PlatformApi {
 				});
 			try {
 				await write(Directory.Documents);
+				return 'saved';
 			} catch (err) {
-				console.warn('saveFile: Documents not writable, using the cache', err);
-				await write(Directory.Cache);
+				if (Capacitor.getPlatform() !== 'android') throw err;
+				console.warn('saveFile: Documents not writable, using the app files folder', err);
+				await write(Directory.External);
+				return 'saved-app';
 			}
-			return 'saved';
 		},
 
 		async extensionFileUrl(id: string, file: string): Promise<string> {

@@ -6,7 +6,8 @@ import {
 	type ExtPackageFile,
 	type ExtensionHost,
 	type FolderPrivacy,
-	type InstalledExt
+	type InstalledExt,
+	type SaveFileResult
 } from '../../../../shared/extApi';
 import { isValidExtFileName } from '../../../../shared/extPackage';
 import { cleanFolder, noteStem } from '../../../../shared/paths';
@@ -474,7 +475,7 @@ export function createHost(manifest: ExtManifest, hooks?: HostHooks): ExtensionH
 			}
 		},
 		files: {
-			async save(name: string, text: string, mime: string): Promise<'saved' | 'downloaded' | null> {
+			async save(name: string, text: string, mime: string): Promise<SaveFileResult> {
 				if (platform.saveFile) return platform.saveFile(name, text, mime);
 				return downloadTextFile(name, text, mime);
 			},

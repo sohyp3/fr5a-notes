@@ -407,7 +407,9 @@ function fakeApi(): void {
 		},
 		saveFile: async (name: string, text: string, mime: string) => {
 			savedFiles.push({ name, text, mime });
-			return 'saved' as const;
+			// Specs set `__saveFileResult` to play another outcome (e.g. Android's 'saved-app').
+			const w = window as unknown as { __saveFileResult?: 'saved' | 'saved-app' | 'downloaded' };
+			return w.__saveFileResult ?? 'saved';
 		},
 		createFolder: async (name: string, parent = '') => {
 			const rel = parent ? `${parent}/${name}` : name;
