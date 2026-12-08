@@ -872,3 +872,61 @@ describe('reconcile', () => {
 		await store.destroy();
 	});
 });
+
+describe('importTxs', () => {
+	it('creates placeholders, writes txs in one batch, upserts by id, and undoes in one step', async () => {
+		const host = createTestHost({
+			initialState: { device: 'dev1', deviceLabel: 'Laptop', root: 'Money' }
+		});
+		const store = createMoney(host);
+		await store.whenReady();
+		await store.createBook('Personal');
+
+		const cash = store.accounts.find((a) => a.name === 'Cash')!;
+		const groc = store.categories.find((c) => c.name === 'Groceries')!;
+		const first = store.addTx({ date: '2026-03-01', amount: '1.00', from: cash.id, to: groc.id });
+		const txCount = store.ledger.txs.size;
+		const catCount = store.ledger.categories.size;
+
+		const n = store.importTxs(
+			{
+				creates: [
+					{ key: 'new:category:0', kind: 'category', data: { name: 'Books', kind: 'expense' } }
+				],
+				txs: [
+					{ data: { date: '2026-03-02', amount: '4.00', from: cash.id, to: 'new:category:0' } },
+					{ data: { date: '2026-03-03', amount: '5.00', from: cash.id, to: 'new:category:0' } },
+					{ id: first, data: { date: '2026-03-01', amount: '2.00', from: cash.id, to: groc.id } }
+				]
+			},
+			'b1'
+		);
+		expect(n).toBe(3);
+		const books = store.categories.find((c) => c.name === 'Books')!;
+		expect(books.id).toMatch(/^c-dev1-/);
+		expect(store.ledger.txs.size).toBe(txCount + 2);
+		expect([...store.ledger.txs.values()].filter((t) => t.to === books.id)).toHaveLength(2);
+		expect(store.ledger.txs.get(first)?.amount).toBe(200);
+
+		// A later commit in the same batch joins the same undo step.
+		store.importTxs(
+			{
+				creates: [],
+				txs: [{ data: { date: '2026-03-04', amount: '6.00', from: cash.id, to: groc.id } }]
+			},
+			'b1'
+		);
+		expect(store.ledger.txs.size).toBe(txCount + 3);
+		store.addCategory({ name: 'Extra', kind: 'expense' });
+		expect(store.undoLast()).toBe(true);
+		expect(store.undoLast()).toBe(true);
+		expect(store.ledger.txs.size).toBe(txCount);
+		expect(store.ledger.categories.size).toBe(catCount);
+		expect(store.ledger.txs.get(first)?.amount).toBe(100);
+
+		await store.flush();
+		const logs = host.notes.list().filter((x) => /log-dev1\.md$/.test(x.id));
+		expect(logs).toHaveLength(1);
+		await store.destroy();
+	});
+});

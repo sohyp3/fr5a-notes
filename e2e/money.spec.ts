@@ -910,3 +910,110 @@ test('phone: reconcile a credit card in a sheet by the amount owed', async ({ pa
 	await expect(accounts).toContainText('Reconciled today');
 	expect(pageErrors).toEqual([]);
 });
+
+test('desktop: CSV export with a filter, bank CSV import, and re-import marks duplicates', async ({
+	browser
+}, info) => {
+	test.skip(info.project.name !== 'phone 390x844', 'desktop context runs once');
+	const page = await desktopPage(browser);
+	const pageErrors: string[] = [];
+	page.on('pageerror', (err) => pageErrors.push(err.message));
+
+	await bootWithSeededMoney(page, viewerLines());
+	const view = page.locator('.primary-view[data-view="ext.money.money"]');
+	const nav = view.getByRole('navigation', { name: 'Money sections' });
+	await nav.getByRole('button', { name: 'Transactions' }).click();
+	const footer = view.locator('footer[aria-label="Summary"]');
+	await expect(footer).toContainText('3 transactions');
+
+	// Export what the filters show (this month's groceries: t-b, t-a).
+	await view.getByLabel('Filter by account or category').selectOption('c-groc');
+	await expect(footer).toContainText('2 transactions');
+	await view.getByRole('button', { name: 'Export CSV' }).click();
+	const exportDialog = page.getByRole('dialog', { name: 'Export CSV' });
+	await expect(exportDialog).toContainText(/Current filters\s+2 transactions/);
+	await exportDialog.getByRole('button', { name: 'Export', exact: true }).click();
+	await expect(exportDialog).toHaveCount(0);
+	const saved = await page.evaluate(
+		() =>
+			(window as unknown as { __savedFiles: { name: string; text: string; mime: string }[] })
+				.__savedFiles
+	);
+	expect(saved).toHaveLength(1);
+	expect(saved[0].name).toMatch(/^money-Personal-\d{4}-\d{2}-\d{2}\.csv$/);
+	expect(saved[0].mime).toBe('text/csv');
+	const lines = saved[0].text.trim().split('\r\n');
+	expect(lines[0]).toBe('date,type,amount,currency,from,to,note,id,to_amount');
+	expect(lines.slice(1).map((l) => l.split(',').slice(1, 8).join(','))).toEqual([
+		'expense,7.50,USD,Bank,Groceries,,t-b',
+		'expense,12.50,USD,Cash,Groceries,Weekly shop,t-a'
+	]);
+	await expect(page.getByText(/Saved money-Personal-/)).toBeVisible();
+
+	// A bank file with separate debit / credit columns and European numbers.
+	const bankCsv = [
+		'Booking date;Description;Debit;Credit',
+		'05.01.2026;Rewe Markt;12,50;',
+		'06.01.2026;Employer;;1.000,00',
+		''
+	].join('\n');
+	const importFile = async () => {
+		const chooser = page.waitForEvent('filechooser');
+		await view.getByRole('button', { name: 'Import CSV' }).click();
+		await (
+			await chooser
+		).setFiles({
+			name: 'bank.csv',
+			mimeType: 'text/csv',
+			buffer: Buffer.from(bankCsv)
+		});
+		const dialog = page.getByRole('dialog', { name: 'Import CSV' });
+		await expect(dialog.getByRole('list', { name: 'Preview' })).toBeVisible();
+		await dialog.getByLabel('Into account').selectOption('a-bank');
+		return dialog;
+	};
+
+	let dialog = await importFile();
+	expect(await extFileLoads(page)).toContain('money/csv.js');
+	await expect(dialog.getByLabel('Date format')).toHaveValue('DD.MM.YYYY');
+	const preview = dialog.getByRole('list', { name: 'Preview' });
+	await expect(preview.getByRole('listitem')).toHaveCount(2);
+	await expect(preview).toContainText('Rewe Markt');
+	await expect(preview).toContainText('Other income');
+	await dialog.getByRole('button', { name: 'Import 2' }).click();
+	await expect(dialog).toContainText('Imported 2 transactions.');
+	await dialog.getByRole('button', { name: 'Done' }).click();
+	await expect(dialog).toHaveCount(0);
+
+	await expect
+		.poll(async () => {
+			const log = await readDeviceLogLines(page);
+			return [
+				log.some((l) => / category /.test(l) && l.includes('"name":"Other"')),
+				log.some((l) => / category /.test(l) && l.includes('"name":"Other income"')),
+				log.some(
+					(l) => / tx /.test(l) && l.includes('"amount":"12.50"') && l.includes('Rewe Markt')
+				),
+				log.some(
+					(l) => / tx /.test(l) && l.includes('"amount":"1000.00"') && l.includes('"to":"a-bank"')
+				)
+			];
+		})
+		.toEqual([true, true, true, true]);
+
+	await nav.getByRole('button', { name: 'Home' }).click();
+	// Bank: 500 − 12.50 + 1000 (t-b is this month: − 7.50).
+	await expect(view.getByRole('region', { name: 'Accounts' })).toContainText('$1,480.00');
+
+	// The same file again: every row is already in the book.
+	await nav.getByRole('button', { name: 'Transactions' }).click();
+	dialog = await importFile();
+	await expect(dialog.getByText('Already in the book')).toHaveCount(2);
+	await expect(dialog.getByRole('checkbox', { name: /Import line/ }).first()).not.toBeChecked();
+	await expect(dialog.getByRole('button', { name: 'Import 0' })).toBeDisabled();
+	await dialog.getByRole('button', { name: 'Cancel' }).click();
+	await expect(dialog).toHaveCount(0);
+
+	expect(pageErrors).toEqual([]);
+	await page.context().close();
+});

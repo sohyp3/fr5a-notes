@@ -1306,6 +1306,44 @@ export function createCapacitorPlatform(): PlatformApi {
 			}).catch(() => {});
 		},
 
+		async saveFile(
+			name: string,
+			text: string,
+			mime: string
+		): Promise<'saved' | 'downloaded' | null> {
+			const file = name.replace(/[/\\]/g, '-').trim() || 'export.txt';
+			if (web) {
+				const blob = new Blob([text], { type: mime || 'text/plain;charset=utf-8' });
+				const url = URL.createObjectURL(blob);
+				const a = document.createElement('a');
+				a.href = url;
+				a.download = file;
+				a.style.display = 'none';
+				document.body.appendChild(a);
+				a.click();
+				a.remove();
+				setTimeout(() => URL.revokeObjectURL(url), 1000);
+				return 'downloaded';
+			}
+			// Android 11+ writes files it creates under the public Documents folder without a
+			// storage permission; older Android (and a refused write) falls back to the cache.
+			const write = (directory: Directory) =>
+				Filesystem.writeFile({
+					directory,
+					path: `fr5a/${file}`,
+					data: text,
+					encoding: Encoding.UTF8,
+					recursive: true
+				});
+			try {
+				await write(Directory.Documents);
+			} catch (err) {
+				console.warn('saveFile: Documents not writable, using the cache', err);
+				await write(Directory.Cache);
+			}
+			return 'saved';
+		},
+
 		async extensionFileUrl(id: string, file: string): Promise<string> {
 			if (typeof id !== 'string' || !EXT_ID_RE.test(id))
 				throw new Error(`Invalid extension id: ${String(id)}`);

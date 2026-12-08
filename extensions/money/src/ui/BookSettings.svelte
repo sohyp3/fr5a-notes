@@ -5,7 +5,8 @@
 	import type { MoneyStore } from '../store.svelte';
 	import { CURRENCIES, currencyCode } from './currencies';
 
-	let { store, host }: { store: MoneyStore; host: ExtensionHost } = $props();
+	let { store, host, onImport }: { store: MoneyStore; host: ExtensionHost; onImport: () => void } =
+		$props();
 
 	const s = untrack(() => store);
 
@@ -112,6 +113,14 @@
 		{/if}
 	</section>
 
+	<section class="group" aria-label="Import">
+		<h3 class="group-title">Import</h3>
+		<button type="button" class="btn secondary import-btn" onclick={onImport}> Import CSV… </button>
+		<p class="hint">
+			A bank export (you map its columns) or a Money export (updates transactions by id).
+		</p>
+	</section>
+
 	<section class="group" aria-label="This device">
 		<h3 class="group-title">This device</h3>
 		<label class="field">
@@ -188,6 +197,10 @@
 		display: flex;
 		align-items: flex-end;
 		gap: 8px;
+	}
+
+	.import-btn {
+		align-self: flex-start;
 	}
 
 	.root-form .field {

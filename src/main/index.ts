@@ -408,6 +408,22 @@ function registerIpc(extStore: ExtensionStore): void {
 	ipcMain.handle(Channels.extList, () => extStore.list());
 	ipcMain.handle(Channels.extInstall, (_e, pkg: ExtPackageFile) => extStore.install(pkg));
 	ipcMain.handle(Channels.extRemove, (_e, id: string) => extStore.remove(id));
+	ipcMain.handle(
+		Channels.fileSave,
+		async (_e, name: string, text: string): Promise<'saved' | null> => {
+			if (!mainWindow) throw new Error('No window');
+			const file = path.basename(String(name)) || 'export.txt';
+			const ext = path.extname(file).slice(1);
+			const picked = await dialog.showSaveDialog(mainWindow, {
+				title: 'Save file',
+				defaultPath: path.join(app.getPath('downloads'), file),
+				filters: ext ? [{ name: `${ext.toUpperCase()} file`, extensions: [ext] }] : []
+			});
+			if (picked.canceled || !picked.filePath) return null;
+			await fs.writeFile(picked.filePath, String(text), 'utf8');
+			return 'saved';
+		}
+	);
 	// Read-only git status of the notes (root + nested repos), for the Changes view.
 	ipcMain.handle(Channels.gitChanges, async () => {
 		const r = fileService?.root;

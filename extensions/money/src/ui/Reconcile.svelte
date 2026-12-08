@@ -1,13 +1,11 @@
 <script lang="ts">
 	import Check from '@lucide/svelte/icons/check';
-	import X from '@lucide/svelte/icons/x';
-	import { onDestroy, untrack } from 'svelte';
 	import type { ExtensionHost } from '../host';
 	import { formatAmount, parseAmount } from '../ledger/amount';
 	import { isValidDate } from '../ledger/ops';
 	import type { Account } from '../ledger/state';
 	import type { MoneyStore } from '../store.svelte';
-	import Sheet from './Sheet.svelte';
+	import Modal from './Modal.svelte';
 
 	let {
 		store,
@@ -63,13 +61,6 @@
 	});
 	const diff = $derived(actual === null ? null : actual - appBalance);
 
-	const extHost = untrack(() => host);
-	const offBack = extHost.ui.onBack(() => {
-		onClose();
-		return true;
-	});
-	onDestroy(() => offBack());
-
 	function shown(minor: number): string {
 		return formatAmount(liability ? -minor : minor, cur);
 	}
@@ -97,19 +88,9 @@
 			error = err instanceof Error ? err.message : String(err);
 		}
 	}
-
-	function onWindowKeydown(event: KeyboardEvent): void {
-		if (isSheet || event.defaultPrevented) return;
-		if (event.key === 'Escape') {
-			event.preventDefault();
-			onClose();
-		}
-	}
 </script>
 
-<svelte:window onkeydown={onWindowKeydown} />
-
-{#snippet body()}
+<Modal {host} {title} sheet={isSheet} {onClose}>
 	<form class="recon" onsubmit={submit} aria-label={title}>
 		<div class="facts">
 			<div class="fact">
@@ -166,81 +147,9 @@
 			</button>
 		</div>
 	</form>
-{/snippet}
-
-{#if isSheet}
-	<Sheet open={true} {title} {onClose}>
-		{@render body()}
-	</Sheet>
-{:else}
-	<div class="dialog-root">
-		<button type="button" class="scrim" aria-label="Close {title}" tabindex="-1" onclick={onClose}
-		></button>
-		<div class="dialog" role="dialog" aria-modal="true" aria-label={title}>
-			<div class="dialog-head">
-				<h2 class="dialog-title">{title}</h2>
-				<button type="button" class="icon-btn" aria-label="Close {title}" onclick={onClose}>
-					<X size={18} strokeWidth={1.9} />
-				</button>
-			</div>
-			{@render body()}
-		</div>
-	</div>
-{/if}
+</Modal>
 
 <style>
-	.dialog-root {
-		position: fixed;
-		inset: 0;
-		z-index: 30;
-		display: grid;
-		place-items: center;
-		padding: 16px;
-	}
-
-	.scrim {
-		position: absolute;
-		inset: 0;
-		width: 100%;
-		height: 100%;
-		margin: 0;
-		padding: 0;
-		border: 0;
-		background: rgba(0, 0, 0, 0.32);
-		cursor: default;
-		animation: recon-fade var(--dur-pop, 180ms) var(--ease-out, ease);
-	}
-
-	.dialog {
-		position: relative;
-		z-index: 1;
-		width: min(400px, 100%);
-		padding: 16px 18px 18px;
-		border-radius: var(--dialog-radius, 14px);
-		background: var(--bg-secondary);
-		color: var(--text-main);
-		box-shadow: var(--shadow-pane, 0 8px 32px rgba(0, 0, 0, 0.22));
-		animation: recon-pop var(--dur-pop, 180ms) var(--ease-out, ease);
-	}
-
-	.dialog-head {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 8px;
-		margin-bottom: 8px;
-	}
-
-	.dialog-title {
-		margin: 0;
-		font-size: 16px;
-		font-weight: 700;
-		color: var(--text-strong, var(--text-main));
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-
 	.recon {
 		display: flex;
 		flex-direction: column;
@@ -330,119 +239,7 @@
 		color: var(--text-muted, var(--text-main));
 	}
 
-	.error {
-		margin: 0;
-		font-size: 13px;
-		color: var(--danger, #c23b2b);
-	}
-
-	.actions {
-		display: flex;
-		justify-content: flex-end;
-		gap: 8px;
-	}
-
-	.btn {
-		font: inherit;
-		font-size: 14px;
-		font-weight: 600;
-		min-height: var(--btn-h, 36px);
-		padding: 0 14px;
-		border-radius: var(--btn-radius, 9px);
-		border: 1px solid transparent;
-		cursor: pointer;
-		transition:
-			background-color var(--dur-fast, 120ms) var(--ease-out, ease),
-			transform var(--dur-fast, 120ms) var(--ease-out, ease);
-	}
-
-	.btn.primary {
-		background: var(--accent);
-		color: var(--on-accent, #ffffff);
-	}
-
-	.btn.secondary {
-		background: transparent;
-		color: var(--text-main);
-		border-color: var(--table-line, rgba(128, 128, 128, 0.35));
-	}
-
-	.icon-btn {
-		width: var(--btn-h, 36px);
-		height: var(--btn-h, 36px);
-		display: grid;
-		place-items: center;
-		background: transparent;
-		color: var(--text-muted, var(--text-main));
-		border: 0;
-		border-radius: var(--btn-radius, 9px);
-		cursor: pointer;
-		transition:
-			background-color var(--dur-fast, 120ms) var(--ease-out, ease),
-			transform var(--dur-fast, 120ms) var(--ease-out, ease);
-	}
-
-	@media (hover: hover) {
-		.btn.primary:hover:not(:disabled) {
-			filter: brightness(0.95);
-		}
-		.btn.secondary:hover,
-		.icon-btn:hover {
-			background: var(--bg-hover, rgba(0, 0, 0, 0.05));
-		}
-	}
-
-	.btn:active:not(:disabled) {
-		transform: scale(var(--press, 0.97));
-	}
-
-	.icon-btn:active {
-		transform: scale(var(--press-icon, 0.94));
-	}
-
-	.btn:focus-visible,
-	.icon-btn:focus-visible {
-		outline: 2px solid var(--focus-ring);
-		outline-offset: 2px;
-	}
-
-	.btn:disabled {
-		opacity: 0.55;
-		cursor: not-allowed;
-	}
-
-	:global(html[data-touch]) .recon input,
-	:global(html[data-touch]) .recon .btn {
+	:global(html[data-touch]) .recon input {
 		min-height: var(--tap, 44px);
-	}
-
-	:global(html[data-touch]) .recon .actions .btn {
-		min-height: var(--btn-h-sheet, 50px);
-		flex: 1;
-	}
-
-	@keyframes recon-fade {
-		from {
-			opacity: 0;
-		}
-	}
-
-	@keyframes recon-pop {
-		from {
-			opacity: 0;
-			transform: translate3d(0, 6px, 0);
-		}
-	}
-
-	@media (prefers-reduced-motion: reduce) {
-		.scrim,
-		.dialog {
-			animation: none;
-		}
-	}
-
-	:global(html[data-motion='off']) .scrim,
-	:global(html[data-motion='off']) .dialog {
-		animation: none;
 	}
 </style>

@@ -32,11 +32,15 @@
 	let {
 		store,
 		host,
-		onEditTx
+		onEditTx,
+		onExport,
+		onImport
 	}: {
 		store: MoneyStore;
 		host: ExtensionHost;
 		onEditTx: (tx: Tx) => void;
+		onExport: () => void;
+		onImport: () => void;
 	} = $props();
 
 	/** Rows the viewer shows at most; the rest wait for narrower filters. */
@@ -388,6 +392,11 @@
 					</optgroup>
 				{/if}
 			</select>
+
+			<div class="csv-btns">
+				<button type="button" class="btn" onclick={onExport}> Export CSV </button>
+				<button type="button" class="btn" onclick={onImport}> Import CSV </button>
+			</div>
 		</div>
 
 		{#if chosenRefs.length || isNarrowed(filter)}
@@ -591,9 +600,14 @@
 		outline-offset: 1px;
 	}
 
-	.kinds {
+	.kinds,
+	.csv-btns {
 		display: flex;
 		gap: 4px;
+	}
+
+	.csv-btns {
+		margin-left: auto;
 	}
 
 	.chip {

@@ -156,6 +156,8 @@ const api = {
 	installExtension: (pkg: ExtPackageFile): Promise<InstalledExt> =>
 		ipcRenderer.invoke(Channels.extInstall, pkg),
 	removeExtension: (id: string): Promise<void> => ipcRenderer.invoke(Channels.extRemove, id),
+	saveFile: (name: string, text: string, mime: string): Promise<'saved' | null> =>
+		ipcRenderer.invoke(Channels.fileSave, name, text, mime),
 	extensionFileUrl: async (id: string, file: string): Promise<string> => {
 		if (typeof id !== 'string' || !EXT_ID_RE.test(id))
 			throw new Error(`Invalid extension id: ${String(id)}`);

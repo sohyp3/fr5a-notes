@@ -9,7 +9,8 @@
 	"entries": {
 		"main.js": "src/main.ts",
 		"app.js": "src/app.ts",
-		"grid.js": "src/grid/index.ts"
+		"grid.js": "src/grid/index.ts",
+		"csv.js": "src/csv/index.ts"
 	},
 	"alias": {
 		"jsuites": "src/grid/jsuites-stub.ts",

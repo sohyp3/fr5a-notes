@@ -234,6 +234,8 @@ export const Channels = {
 	extList: 'ext:list',
 	extInstall: 'ext:install',
 	extRemove: 'ext:remove',
+	/** Save a text file the user exports (save dialog, default ~/Downloads). */
+	fileSave: 'file:save',
 	// main -> renderer push
 	/** A streamed HTTP body chunk: (requestId, text). */
 	httpChunk: 'http:chunk',

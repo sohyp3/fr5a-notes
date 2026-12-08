@@ -13,6 +13,8 @@ function fakeApi(): void {
 	const committed: Record<string, string> = { ...files };
 	(window as unknown as { __writes: typeof writes }).__writes = writes;
 	(window as unknown as { __pdfExports: typeof pdfExports }).__pdfExports = pdfExports;
+	const savedFiles: { name: string; text: string; mime: string }[] = [];
+	(window as unknown as { __savedFiles: typeof savedFiles }).__savedFiles = savedFiles;
 	const meta = (id: string) => {
 		const raw = files[id] ?? trash[id];
 		const encrypted = raw.includes('-----BEGIN PGP MESSAGE-----');
@@ -402,6 +404,10 @@ function fakeApi(): void {
 		exportPdf: async (id: string) => {
 			pdfExports.push(id);
 			return 'saved';
+		},
+		saveFile: async (name: string, text: string, mime: string) => {
+			savedFiles.push({ name, text, mime });
+			return 'saved' as const;
 		},
 		createFolder: async (name: string, parent = '') => {
 			const rel = parent ? `${parent}/${name}` : name;

@@ -30,6 +30,7 @@ import {
 	type Recon,
 	type Tx
 } from './ledger/state';
+import type { ImportCreate, ImportTx } from './csv/map';
 import { cleanRootPath, DEFAULT_ROOT } from './root';
 import { defaultFilter, type TxFilter } from './ui/filters';
 
@@ -64,6 +65,8 @@ export interface MoneyDeviceState {
 	lastBook?: string;
 	lastFrom?: string;
 	widget?: MoneyWidgetState;
+	/** Bank CSV column mappings, keyed `<book>/<account id>` (opaque here; `csv/map.ts` checks them). */
+	csvMappings?: Record<string, unknown>;
 }
 
 export interface BookInfo {
@@ -348,6 +351,7 @@ export class MoneyStore {
 	root = $state(DEFAULT_ROOT);
 	lastFrom = $state<string | undefined>(undefined);
 	widget = $state.raw<MoneyWidgetState | undefined>(undefined);
+	#csvMappings: Record<string, unknown> = {};
 
 	/** Transactions viewer filters, kept while the view is open. */
 	txFilter = $state.raw<TxFilter>(defaultFilter());
@@ -359,6 +363,8 @@ export class MoneyStore {
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- internal log cache, never read directly by templates
 	readonly #fileCache = new Map<string, FileCacheEntry>();
 	#undoStack: UndoOpTemplate[][] = [];
+	/** Batch id of the newest undo entry: commits with the same batch join that entry. */
+	#undoBatch: string | null = null;
 	#pendingOps: Op[] = [];
 	#writeTimer: ReturnType<typeof setTimeout> | null = null;
 	#writeChain: Promise<void> = Promise.resolve();
@@ -494,6 +500,14 @@ export class MoneyStore {
 			this.widget = w;
 		}
 
+		if (
+			saved?.csvMappings &&
+			typeof saved.csvMappings === 'object' &&
+			!Array.isArray(saved.csvMappings)
+		) {
+			this.#csvMappings = { ...saved.csvMappings };
+		}
+
 		if (dirtyState) {
 			await this.#saveDeviceState();
 			if (this.#destroyed) return;
@@ -537,6 +551,7 @@ export class MoneyStore {
 			if (this.widget.showBalances !== undefined) w.showBalances = this.widget.showBalances;
 			data.widget = w;
 		}
+		if (Object.keys(this.#csvMappings).length > 0) data.csvMappings = { ...this.#csvMappings };
 		return data;
 	}
 
@@ -991,6 +1006,18 @@ export class MoneyStore {
 		void this.#saveDeviceState();
 	}
 
+	/** The bank CSV mapping saved for `account` in the active book (unchecked), if any. */
+	csvMapping(account: string): unknown {
+		return this.activeBook ? this.#csvMappings[`${this.activeBook}/${account}`] : undefined;
+	}
+
+	/** Remember a bank CSV mapping for `account` in the active book (per device). */
+	setCsvMapping(account: string, mapping: unknown): void {
+		if (!this.activeBook) return;
+		this.#csvMappings = { ...this.#csvMappings, [`${this.activeBook}/${account}`]: mapping };
+		void this.#saveDeviceState();
+	}
+
 	/** Persist widget preferences (per device). */
 	setWidget(widget: MoneyWidgetState | undefined): void {
 		this.widget = widget ? { ...widget } : undefined;
@@ -1033,7 +1060,7 @@ export class MoneyStore {
 	 * Optimistically apply `ops` to the active book and queue them for coalesced
 	 * append to this device's log file.
 	 */
-	commit(ops: readonly Op[], opts: { recordUndo?: boolean } = {}): void {
+	commit(ops: readonly Op[], opts: { recordUndo?: boolean; batch?: string } = {}): void {
 		if (ops.length === 0) return;
 		if (!this.activeBook) throw new Error('No active book.');
 		if (this.locked) throw new Error('Book is locked.');
@@ -1042,16 +1069,25 @@ export class MoneyStore {
 		const myLogId = `${this.bookFolder(this.activeBook)}/${file}`;
 
 		if (opts.recordUndo !== false) {
+			// A commit in the same batch as the newest undo entry extends it, so one undo
+			// reverts the whole batch; ids it already holds keep their pre-batch version.
+			const joined =
+				opts.batch !== undefined && opts.batch === this.#undoBatch && this.#undoStack.length > 0
+					? this.#undoStack[this.#undoStack.length - 1]
+					: null;
 			// eslint-disable-next-line svelte/prefer-svelte-reactivity -- local dedup set
-			const seenIds = new Set<string>();
+			const seenIds = new Set<string>(joined?.map((t) => t.id) ?? []);
 			const inverse: UndoOpTemplate[] = [];
 			for (const op of ops) {
 				if (seenIds.has(op.id)) continue;
 				seenIds.add(op.id);
 				inverse.push(snapshotEntityForUndo(this.ledger, op.id).template);
 			}
-			if (inverse.length > 0) {
+			if (joined) {
+				joined.push(...inverse);
+			} else if (inverse.length > 0) {
 				this.#undoStack.push(inverse);
+				this.#undoBatch = opts.batch ?? null;
 				if (this.#undoStack.length > MAX_UNDO) {
 					this.#undoStack.shift();
 				}
@@ -1226,10 +1262,58 @@ export class MoneyStore {
 		return result.diff;
 	}
 
+	/**
+	 * Commit an import: create the planned accounts / categories, then write every
+	 * transaction (new ids for new ones, upserts for given ids), `from` / `to` placeholders
+	 * swapped for the created ids. One write, one undo step (`batch`). Returns the count.
+	 */
+	importTxs(
+		plan: { creates: readonly ImportCreate[]; txs: readonly ImportTx[] },
+		batch = `import-${Date.now()}`
+	): number {
+		if (!this.activeBook) throw new Error('No active book.');
+		if (this.locked) throw new Error('Book is locked.');
+		const file = this.myLogFileName;
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- local id map
+		const ids = new Map<string, string>();
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- ids handed out in this batch
+		const taken = new Set<string>();
+		const fresh = (kind: EntityKind): string => {
+			let id = this.#uniqueEntityId(kind);
+			let bump = 1;
+			while (taken.has(id)) id = newId(ID_PREFIX[kind], this.device, Date.now() + bump++);
+			taken.add(id);
+			return id;
+		};
+		const ops: Op[] = [];
+		for (const c of plan.creates) {
+			const id = fresh(c.kind);
+			ids.set(c.key, id);
+			ops.push(
+				c.kind === 'account'
+					? { ts: this.#nextTs(), kind: 'account', id, data: { ...c.data }, file }
+					: { ts: this.#nextTs(), kind: 'category', id, data: { ...c.data }, file }
+			);
+		}
+		for (const t of plan.txs) {
+			const data: TxData = {
+				...t.data,
+				from: ids.get(t.data.from) ?? t.data.from,
+				to: ids.get(t.data.to) ?? t.data.to
+			};
+			const id = t.id ?? fresh('tx');
+			const prevTs = t.id ? snapshotEntityForUndo(this.ledger, t.id).ts : null;
+			ops.push({ ts: this.#nextTs(prevTs), kind: 'tx', id, data, file });
+		}
+		this.commit(ops, { batch });
+		return plan.txs.length;
+	}
+
 	/** Undo the last committed change by appending previous versions or `del` tombstones. */
 	undoLast(): boolean {
 		if (!this.activeBook || this.locked || this.#undoStack.length === 0) return false;
 		const templates = this.#undoStack.pop()!;
+		this.#undoBatch = null;
 		this.canUndo = this.#undoStack.length > 0;
 		const file = this.myLogFileName;
 		const ops = templates.map((tmpl) => {

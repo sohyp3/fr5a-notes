@@ -12,7 +12,9 @@
 	import { DEFAULT_CURRENCY } from './ledger/amount';
 	import type { Tx } from './ledger/state';
 	import { createMoney } from './store.svelte';
+	import Export from './ui/Export.svelte';
 	import Home from './ui/Home.svelte';
+	import Import from './ui/Import.svelte';
 	import Manage from './ui/Manage.svelte';
 	import Sheet from './ui/Sheet.svelte';
 	import Transactions from './ui/Transactions.svelte';
@@ -42,6 +44,15 @@
 
 	let sheetOpen = $state(false);
 	let editingTx = $state.raw<Tx | null>(null);
+	/** The open CSV dialog: export, or import of a picked file. */
+	let csv = $state.raw<null | { kind: 'export' } | { kind: 'import'; name: string; text: string }>(
+		null
+	);
+
+	async function startImport(): Promise<void> {
+		const file = await extHost.files.pick('.csv,text/csv');
+		if (file) csv = { kind: 'import', name: file.name, text: file.text };
+	}
 
 	const offBack = extHost.ui.onBack(() => {
 		if (creatingExtra) {
@@ -343,9 +354,15 @@
 					</section>
 				</div>
 			{:else if tab === 'manage'}
-				<Manage {store} host={extHost} />
+				<Manage {store} host={extHost} onImport={() => void startImport()} />
 			{:else if tab === 'transactions'}
-				<Transactions {store} host={extHost} onEditTx={handleEditTx} />
+				<Transactions
+					{store}
+					host={extHost}
+					onEditTx={handleEditTx}
+					onExport={() => (csv = { kind: 'export' })}
+					onImport={() => void startImport()}
+				/>
 				{#if isSheetLayout}
 					{@render entrySheet()}
 				{/if}
@@ -404,6 +421,11 @@
 
 			{#if isPhone && !store.locked}
 				{@render nav('bottom')}
+			{/if}
+			{#if csv?.kind === 'export' && !store.locked}
+				<Export {store} host={extHost} onClose={() => (csv = null)} />
+			{:else if csv?.kind === 'import' && !store.locked}
+				<Import {store} host={extHost} file={csv} onClose={() => (csv = null)} />
 			{/if}
 		</div>
 	{/if}

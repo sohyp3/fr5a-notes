@@ -24,7 +24,8 @@
 	];
 	const NEW = 'new';
 
-	let { store, host }: { store: MoneyStore; host: ExtensionHost } = $props();
+	let { store, host, onImport }: { store: MoneyStore; host: ExtensionHost; onImport: () => void } =
+		$props();
 
 	let section = $state<Section>('accounts');
 	/** Id open in the detail pane, `NEW` for an add form, or null. Starts over per section. */
@@ -105,7 +106,7 @@
 	</div>
 
 	{#if section === 'book'}
-		<BookSettings {store} {host} />
+		<BookSettings {store} {host} {onImport} />
 	{:else}
 		<div class={['split', { 'show-detail': isPhone && detailOpen }]}>
 			{#if !isPhone || !detailOpen}
