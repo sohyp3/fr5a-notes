@@ -11,6 +11,7 @@
 	import { currencyOf, txKind, type Account, type Recon, type Tx } from '../ledger/state';
 	import type { MoneyStore } from '../store.svelte';
 	import Reconcile from './Reconcile.svelte';
+	import { shiftDate } from './filters';
 	import { ADJUSTMENT_LABEL } from './txCells';
 
 	const MAX_RECENT = 30;
@@ -31,19 +32,10 @@
 		entry?: Snippet;
 	} = $props();
 
-	function localDateOffset(daysAgo = 0): string {
-		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- ephemeral local calendar date, not reactive
-		const d = new Date();
-		d.setDate(d.getDate() - daysAgo);
-		const y = String(d.getFullYear()).padStart(4, '0');
-		const m = String(d.getMonth() + 1).padStart(2, '0');
-		const day = String(d.getDate()).padStart(2, '0');
-		return `${y}-${m}-${day}`;
-	}
-
-	const todayStr = localDateOffset(0);
-	const yesterdayStr = localDateOffset(1);
-	const currentYear = Number(todayStr.slice(0, 4));
+	const todayStr = $derived(store.today);
+	const yesterdayStr = $derived(shiftDate(store.today, -1));
+	const currentYear = $derived(Number(store.today.slice(0, 4)));
+	let homeEl = $state<HTMLDivElement | null>(null);
 
 	function formatDayHeading(dateStr: string): string {
 		if (dateStr === todayStr) return 'Today';
@@ -160,10 +152,10 @@
 	}
 
 	function onWindowKeydown(event: KeyboardEvent): void {
-		if (menuFor && event.key === 'Escape') {
-			event.preventDefault();
-			menuFor = null;
-		}
+		if (!menuFor || event.key !== 'Escape') return;
+		if (!homeEl || homeEl.closest('[inert]') || homeEl.getClientRects().length === 0) return;
+		event.preventDefault();
+		menuFor = null;
 	}
 
 	const totalEntries = $derived([...store.totals.entries()]);
@@ -198,7 +190,7 @@
 
 <svelte:window onpointerdown={onWindowPointerDown} onkeydown={onWindowKeydown} />
 
-<div class="home">
+<div class="home" bind:this={homeEl}>
 	<section class="totals-strip" aria-label="Totals">
 		{#if totalEntries.length === 0}
 			<div class="total-hero">

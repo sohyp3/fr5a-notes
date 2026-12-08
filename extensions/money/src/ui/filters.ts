@@ -58,6 +58,13 @@ export function localDate(d: Date = new Date()): string {
 	return `${pad(d.getFullYear(), 4)}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
+/** Shift a `YYYY-MM-DD` calendar date by whole days without DST glitches. */
+export function shiftDate(iso: string, days: number): string {
+	const [y, m, d] = iso.split('-').map(Number);
+	const dt = new Date(Date.UTC(y, m - 1, d + days));
+	return `${pad(dt.getUTCFullYear(), 4)}-${pad(dt.getUTCMonth() + 1)}-${pad(dt.getUTCDate())}`;
+}
+
 function lastDayOfMonth(year: number, month: number): number {
 	// Day 0 of the next month is the last day of `month` (1-based).
 	return new Date(Date.UTC(year, month, 0)).getUTCDate();

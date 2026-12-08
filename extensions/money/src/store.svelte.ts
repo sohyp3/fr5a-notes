@@ -32,7 +32,7 @@ import {
 } from './ledger/state';
 import type { ImportCreate, ImportTx } from './csv/map';
 import { cleanRootPath, DEFAULT_ROOT } from './root';
-import { defaultFilter, type TxFilter } from './ui/filters';
+import { defaultFilter, localDate, type TxFilter } from './ui/filters';
 
 export { cleanRootPath, DEFAULT_ROOT };
 
@@ -232,7 +232,7 @@ function snapshotEntityForUndo(
 	if (id === 'book') {
 		return {
 			template: { kind: 'book', id: 'book', data: { currency: ledger.book.currency } },
-			ts: null
+			ts: ledger.book.ts ?? null
 		};
 	}
 
@@ -374,6 +374,10 @@ export class MoneyStore {
 	/** Reactive host layout mirror. */
 	layout = $state<'phone' | 'tablet' | 'desktop'>('desktop');
 	touch = $state(false);
+	/** Local calendar date (`YYYY-MM-DD`), refreshed on focus/changes so labels stay current past midnight. */
+	today = $state(localDate());
+	/** Increments whenever a book finishes a full load so entry forms re-initialize from the new ledger. */
+	bookVersion = $state(0);
 
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- internal log cache, never read directly by templates
 	readonly #fileCache = new Map<string, FileCacheEntry>();
@@ -415,6 +419,12 @@ export class MoneyStore {
 		});
 
 		this.#initPromise = this.#init();
+	}
+
+	/** Re-check the local calendar date (called on focus/visibility changes). */
+	refreshToday(): void {
+		const next = localDate();
+		if (next !== this.today) this.today = next;
 	}
 
 	/** Wait for initial device state loading and first book open to finish. */
@@ -626,6 +636,7 @@ export class MoneyStore {
 	#clearLoadedBook(): void {
 		this.#fileCache.clear();
 		this.#undoStack = [];
+		this.#undoBatch = null;
 		this.canUndo = false;
 		this.#myLogText = null;
 		this.#myLogExists = false;
@@ -634,14 +645,22 @@ export class MoneyStore {
 		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- plain snapshot replaced via $state.raw
 		this.totals = new Map();
 		this.activePrivacy = { encrypted: false, hiddenFromAi: false };
+		this.bookVersion++;
 	}
 
 	#enterLockedState(): void {
+		if (this.#writeTimer !== null) {
+			clearTimeout(this.#writeTimer);
+			this.#writeTimer = null;
+		}
+		this.#pendingOps = [];
 		// Drop all decrypted data from memory whenever the book is locked.
 		this.#fileCache.clear();
 		this.#undoStack = [];
+		this.#undoBatch = null;
 		this.canUndo = false;
 		this.#myLogText = null;
+		this.#myLogExists = false;
 		this.ledger = emptyLedger();
 		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- plain snapshot replaced via $state.raw
 		this.totals = new Map();
@@ -677,6 +696,7 @@ export class MoneyStore {
 		if (force) {
 			this.#fileCache.clear();
 			this.#undoStack = [];
+			this.#undoBatch = null;
 			this.canUndo = false;
 			this.#myLogText = null;
 			this.#myLogExists = false;
@@ -761,6 +781,7 @@ export class MoneyStore {
 			this.locked = false;
 			this.error = null;
 			this.#rebuildLedger();
+			if (force) this.bookVersion++;
 		} catch (err) {
 			if (seq !== this.#loadSeq || this.#destroyed || this.activeBook !== bookName) return;
 			if (isVaultLockedError(err)) {
@@ -777,6 +798,7 @@ export class MoneyStore {
 
 	async #handleNotesChanged(): Promise<void> {
 		if (this.#destroyed) return;
+		this.refreshToday();
 		if (!this.ready) {
 			this.#needsResync = true;
 			return;
@@ -910,8 +932,11 @@ export class MoneyStore {
 		this.activeBook = cleanName;
 		this.#lastBook = cleanName;
 		this.error = null;
-		await this.#saveDeviceState();
+		this.ledger = emptyLedger(currency);
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- plain snapshot replaced via $state.raw
+		this.totals = new Map();
 		await this.#loadActiveBook({ force: true });
+		await this.#saveDeviceState();
 		return cleanName;
 	}
 
@@ -928,10 +953,15 @@ export class MoneyStore {
 		}
 
 		await this.flush();
+		if (this.activeBook !== name) {
+			this.ledger = emptyLedger();
+			// eslint-disable-next-line svelte/prefer-svelte-reactivity -- plain snapshot replaced via $state.raw
+			this.totals = new Map();
+		}
 		this.activeBook = name;
 		this.#lastBook = name;
-		await this.#saveDeviceState();
 		await this.#loadActiveBook({ force: true });
+		await this.#saveDeviceState();
 		return true;
 	}
 
@@ -954,6 +984,8 @@ export class MoneyStore {
 		const ok = await this.#host.privacy.setEncrypted(this.bookFolder(bookName), on);
 		this.#scanBooks();
 		if (this.activeBook === bookName) {
+			// Force re-reading our own log even when the write lands in the same mtime tick.
+			this.#fileCache.delete(`${this.bookFolder(bookName)}/${this.myLogFileName}`);
 			await this.#loadActiveBook({ force: false });
 		}
 		return ok;
@@ -967,6 +999,8 @@ export class MoneyStore {
 		const ok = await this.#host.privacy.setHiddenFromAi(this.bookFolder(bookName), on);
 		this.#scanBooks();
 		if (this.activeBook === bookName) {
+			// Force re-reading our own log so `<!-- ai: local -->` stays reflected in `#myLogText`.
+			this.#fileCache.delete(`${this.bookFolder(bookName)}/${this.myLogFileName}`);
 			await this.#loadActiveBook({ force: false });
 		}
 		return ok;
@@ -988,12 +1022,15 @@ export class MoneyStore {
 				? this.#lastBook
 				: this.books[0]?.name) ?? null;
 		this.activeBook = nextBook;
-		await this.#saveDeviceState();
 		if (nextBook) {
+			this.ledger = emptyLedger();
+			// eslint-disable-next-line svelte/prefer-svelte-reactivity -- plain snapshot replaced via $state.raw
+			this.totals = new Map();
 			await this.#loadActiveBook({ force: true });
 		} else {
 			this.#clearLoadedBook();
 		}
+		await this.#saveDeviceState();
 	}
 
 	/** Persist the last-used `from` id for fast entry (per device). */
@@ -1158,7 +1195,7 @@ export class MoneyStore {
 		const currency = normalizeCurrencyCode(data.currency);
 		this.commit([
 			{
-				ts: this.#nextTs(),
+				ts: this.#nextTs(this.ledger.book.ts),
 				kind: 'book',
 				id: 'book',
 				data: { currency },
@@ -1234,6 +1271,23 @@ export class MoneyStore {
 	}
 	removeTx(id: string): void {
 		this.remove(id);
+	}
+	/** Delete multiple transactions in one commit (one fold, one write, one undo step). */
+	removeTxs(ids: readonly string[]): number {
+		if (!this.activeBook) throw new Error('No active book.');
+		if (this.locked) throw new Error('Book is locked.');
+		const file = this.myLogFileName;
+		const ops: DelOp[] = [];
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- local dedup set
+		const seen = new Set<string>();
+		for (const id of ids) {
+			if (seen.has(id) || !this.ledger.txs.has(id)) continue;
+			seen.add(id);
+			const prevTs = snapshotEntityForUndo(this.ledger, id).ts;
+			ops.push({ ts: this.#nextTs(prevTs), kind: 'del', id, data: {}, file });
+		}
+		if (ops.length > 0) this.commit(ops);
+		return ops.length;
 	}
 
 	addRecon(data: ReconData): string {
@@ -1351,7 +1405,7 @@ export class MoneyStore {
 		const run = this.#writeChain.then(async () => {
 			while (this.#pendingOps.length > 0) {
 				const book = this.activeBook;
-				if (!book) {
+				if (!book || this.locked) {
 					this.#pendingOps = [];
 					return;
 				}
@@ -1376,10 +1430,13 @@ export class MoneyStore {
 							const nextText = `${newLog(this.deviceLabel)}${lines}`;
 							await this.#host.notes.create(folder, fileName, nextText);
 							this.#myLogExists = true;
-							this.#myLogText = nextText;
+							// Read back when hidden from AI so `<!-- ai: local -->` added by the host is preserved.
+							this.#myLogText = this.#host.privacy.folder(folder).hiddenFromAi
+								? await this.#host.notes.read(myLogId).catch(() => nextText)
+								: nextText;
 						}
 					} else {
-						const base = this.#myLogText ?? newLog(this.deviceLabel);
+						const base = this.#myLogText ?? (await this.#host.notes.read(myLogId));
 						const nextText = appendLines(base, lines);
 						await this.#host.notes.write(myLogId, nextText);
 						this.#myLogText = nextText;

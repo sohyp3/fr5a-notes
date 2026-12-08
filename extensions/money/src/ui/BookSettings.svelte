@@ -54,6 +54,17 @@
 	);
 	const widgetBook = $derived(store.widget?.book);
 	const starred = $derived(store.widget?.accounts ?? []);
+	const balancesLocked = $derived(
+		widgetMode === 'balances' && store.activePrivacy.encrypted && !store.widget?.plainBalances
+	);
+
+	async function confirmPlainBalances(): Promise<boolean> {
+		return host.ui.confirm({
+			title: 'Show balances on the home screen?',
+			message: 'Balances will be stored unencrypted for the widget.',
+			confirm: 'Show balances'
+		});
+	}
 
 	async function setWidgetMode(event: Event): Promise<void> {
 		const select = event.currentTarget as HTMLSelectElement;
@@ -67,11 +78,7 @@
 		const same = store.widget?.book === book;
 		let plain = same && store.widget?.plainBalances === true;
 		if (mode === 'balances' && store.activePrivacy.encrypted && !plain) {
-			plain = await host.ui.confirm({
-				title: 'Show balances on the home screen?',
-				message: 'Balances will be stored unencrypted for the widget.',
-				confirm: 'Show balances'
-			});
+			plain = await confirmPlainBalances();
 			if (!plain) {
 				select.value = widgetMode;
 				return;
@@ -83,6 +90,12 @@
 			accounts: same ? store.widget?.accounts : undefined,
 			plainBalances: plain || undefined
 		});
+	}
+
+	async function allowPlainBalances(): Promise<void> {
+		if (!store.widget?.book) return;
+		if (!(await confirmPlainBalances())) return;
+		store.setWidget({ ...store.widget, plainBalances: true });
 	}
 
 	function starAccount(id: string, on: boolean): void {
@@ -172,6 +185,16 @@
 					<option value="balances">Quick add + balances</option>
 				</select>
 			</label>
+			{#if balancesLocked}
+				<p class="hint">This book is encrypted, so the widget hides balances until you allow it.</p>
+				<button
+					type="button"
+					class="btn secondary import-btn"
+					onclick={() => void allowPlainBalances()}
+				>
+					Show balances on home screen
+				</button>
+			{/if}
 			{#if widgetMode === 'balances'}
 				<p class="hint">Also show (up to 2):</p>
 				{#each store.accounts.filter((a) => !a.archived) as acc (acc.id)}

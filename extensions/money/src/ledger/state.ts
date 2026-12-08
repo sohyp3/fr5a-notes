@@ -15,6 +15,7 @@ export const ADJUSTMENTS_CATEGORY_ID = 'c-adjust';
 
 export interface Book {
 	currency: string;
+	ts?: string;
 }
 
 export interface Account {
@@ -183,7 +184,7 @@ export function fold(ops: readonly Op[]): Ledger {
 			case 'book': {
 				if (op.id === 'book') {
 					const currency = op.data.currency.trim().toUpperCase() || DEFAULT_CURRENCY;
-					book = { currency };
+					book = { currency, ts: op.ts };
 				}
 				break;
 			}

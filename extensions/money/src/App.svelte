@@ -225,6 +225,8 @@
 	}
 </script>
 
+<svelte:window onfocus={() => store.refreshToday()} />
+
 <main
 	class={['money', { 'sheet-layout': isSheetLayout }]}
 	data-ext={extHost.extId}
@@ -463,7 +465,7 @@
 									<h2 class="entry-title">Edit transaction</h2>
 								</div>
 							{/if}
-							{#key `${store.activeBook ?? ''}:${editingTx?.id ?? 'new'}`}
+							{#key `${store.activeBook ?? ''}:${store.bookVersion}:${editingTx?.id ?? 'new'}`}
 								<TxForm
 									{store}
 									host={extHost}
@@ -497,7 +499,7 @@
 		title={editingTx ? 'Edit transaction' : 'Add transaction'}
 		onClose={closeEntry}
 	>
-		{#key `${store.activeBook ?? ''}:${editingTx?.id ?? 'new'}`}
+		{#key `${store.activeBook ?? ''}:${store.bookVersion}:${editingTx?.id ?? 'new'}`}
 			<TxForm
 				{store}
 				host={extHost}

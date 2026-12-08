@@ -930,3 +930,124 @@ describe('importTxs', () => {
 		await store.destroy();
 	});
 });
+
+describe('safety and consistency regressions', () => {
+	it('never overwrites the device log when the vault locks while a write is queued', async () => {
+		vi.useFakeTimers();
+
+		const host = createTestHost({
+			initialState: { device: 'dev1', deviceLabel: 'Laptop', root: 'Money' }
+		});
+		const store = createMoney(host);
+		await store.whenReady();
+		await store.createBook('Secret', { encrypted: true });
+
+		const cash = store.accounts.find((a) => a.name === 'Cash')!;
+		const food = store.categories.find((c) => c.name === 'Groceries')!;
+		store.addTx({ date: '2026-03-01', amount: '10.00', from: cash.id, to: food.id, note: 'saved' });
+		await store.flush();
+
+		const logId = 'Money/Secret/log-dev1.md';
+		const beforeText = host.notesMap.get(logId)!.text;
+
+		// Queue another tx, then lock the vault before the write timer fires.
+		store.addTx({ date: '2026-03-02', amount: '5.00', from: cash.id, to: food.id, note: 'queued' });
+		host.setLocked(true);
+		await vi.advanceTimersByTimeAsync(500);
+
+		expect(store.locked).toBe(true);
+		expect(host.notesMap.get(logId)!.text).toBe(beforeText);
+		await store.destroy();
+	});
+
+	it('preserves <!-- ai: local --> across subsequent writes to a newly created device log', async () => {
+		const seedLog = [
+			'<!-- ai: local -->',
+			'<!-- fr5a-money: 1 -->',
+			'# Money log · Phone',
+			'',
+			'- 2026-01-01T10:00:00.000Z book book {"currency":"USD"}',
+			'- 2026-01-01T10:00:01.000Z account a-cash {"currency":"USD","kind":"asset","name":"Cash","opening":"100.00"}',
+			'- 2026-01-01T10:00:02.000Z category c-groc {"kind":"expense","name":"Groceries"}',
+			''
+		].join('\n');
+		const host = createTestHost({
+			initialState: { device: 'dev2', deviceLabel: 'Laptop', root: 'Money' },
+			hiddenFolders: ['Money/Private'],
+			encryptedFolders: ['Money/Private'],
+			initialNotes: {
+				'Money/Private/log-dev1.md': { text: seedLog, encrypted: true, aiLocal: true }
+			}
+		});
+		const store = createMoney(host);
+		await store.whenReady();
+
+		// First write creates log-dev2.md; second write appends to it.
+		store.addTx({
+			date: '2026-03-01',
+			amount: '4.00',
+			from: 'a-cash',
+			to: 'c-groc',
+			note: 'first'
+		});
+		await store.flush();
+		store.addTx({
+			date: '2026-03-02',
+			amount: '6.00',
+			from: 'a-cash',
+			to: 'c-groc',
+			note: 'second'
+		});
+		await store.flush();
+
+		const text = host.notesMap.get('Money/Private/log-dev2.md')!.text;
+		expect(text).toContain('<!-- ai: local -->');
+		expect(text).toContain('"note":"first"');
+		expect(text).toContain('"note":"second"');
+		await store.destroy();
+	});
+
+	it('bumps bookVersion after switching books, respects future book ts, and batches removeTxs', async () => {
+		const futureLog = [
+			'<!-- fr5a-money: 1 -->',
+			'# Money log · Future',
+			'',
+			'- 2099-01-01T00:00:00.000Z book book {"currency":"EUR"}',
+			'- 2026-01-01T10:00:01.000Z account a-cash {"currency":"EUR","kind":"asset","name":"Cash","opening":"50.00"}',
+			'- 2026-01-01T10:00:02.000Z category c-groc {"kind":"expense","name":"Groceries"}',
+			''
+		].join('\n');
+		const host = createTestHost({
+			initialState: { device: 'dev1', deviceLabel: 'Laptop', root: 'Money' },
+			initialNotes: { 'Money/Clock/log-other.md': futureLog }
+		});
+		const store = createMoney(host);
+		await store.whenReady();
+
+		// editBook beats a future-skewed peer timestamp.
+		expect(store.currency).toBe('EUR');
+		store.editBook({ currency: 'USD' });
+		expect(store.currency).toBe('USD');
+
+		// removeTxs deletes multiple rows in one commit & one undo step.
+		const t1 = store.addTx({ date: '2026-03-01', amount: '1.00', from: 'a-cash', to: 'c-groc' });
+		const t2 = store.addTx({ date: '2026-03-02', amount: '2.00', from: 'a-cash', to: 'c-groc' });
+		expect(store.removeTxs([t1, t2])).toBe(2);
+		expect(store.ledger.txs.size).toBe(0);
+		expect(store.undoLast()).toBe(true);
+		expect(store.ledger.txs.size).toBe(2);
+
+		// Creating & switching books bumps bookVersion after the new ledger is loaded.
+		const beforeVer = store.bookVersion;
+		await store.createBook('Second', { currency: 'GBP' });
+		expect(store.bookVersion).toBeGreaterThan(beforeVer);
+		expect(store.currency).toBe('GBP');
+
+		const ver2 = store.bookVersion;
+		await store.openBook('Clock');
+		expect(store.bookVersion).toBeGreaterThan(ver2);
+		expect(store.activeBook).toBe('Clock');
+
+		await store.destroy();
+	});
+});

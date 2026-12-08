@@ -244,9 +244,11 @@ export function createTestHost(opts: TestHostOptions = {}): TestHost {
 					addParentFolders(folders, `${dir}/x`);
 					folders.add(dir);
 				}
+				const storedText =
+					hidden && !/^<!-- ai: local -->$/m.test(text) ? `<!-- ai: local -->\n${text}` : text;
 				const note: TestNote = {
 					id,
-					text,
+					text: storedText,
 					mtime: ++clock,
 					encrypted,
 					aiLocal: hidden

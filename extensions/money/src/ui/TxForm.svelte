@@ -10,6 +10,7 @@
 	import type { PresetSign, TxData } from '../ledger/ops';
 	import { currencyOf, txKind, usage, validateTx, type Preset, type Tx } from '../ledger/state';
 	import type { MoneyStore } from '../store.svelte';
+	import { shiftDate } from './filters';
 	import type { PickerItem } from './picker';
 	import Picker from './Picker.svelte';
 
@@ -30,16 +31,6 @@
 		onDeleted?: () => void;
 		onCancel?: () => void;
 	} = $props();
-
-	function localDateOffset(daysAgo = 0): string {
-		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- ephemeral local calendar date, not reactive
-		const d = new Date();
-		d.setDate(d.getDate() - daysAgo);
-		const y = String(d.getFullYear()).padStart(4, '0');
-		const m = String(d.getMonth() + 1).padStart(2, '0');
-		const day = String(d.getDate()).padStart(2, '0');
-		return `${y}-${m}-${day}`;
-	}
 
 	const initialTx = untrack(() => tx);
 	const initialStore = untrack(() => store);
@@ -79,7 +70,7 @@
 	let fromId = $state(initialTx ? initialTx.from : defaultAccountId());
 	let toId = $state(initialTx ? initialTx.to : '');
 	let toAmountText = $state(initialToAmountText());
-	let dateValue = $state(initialTx ? initialTx.date : localDateOffset(0));
+	let dateValue = $state(initialTx ? initialTx.date : initialStore.today);
 	let noteText = $state(initialTx?.note ?? '');
 
 	let fromBlurInvalid = $state(false);
@@ -105,8 +96,8 @@
 		if (undoTimer) clearTimeout(undoTimer);
 	});
 
-	const todayStr = $derived(localDateOffset(0));
-	const yesterdayStr = $derived(localDateOffset(1));
+	const todayStr = $derived(store.today);
+	const yesterdayStr = $derived(shiftDate(store.today, -1));
 	const isPhone = $derived(store.layout === 'phone');
 
 	// Recomputes only when `store.ledger` changes, never per keystroke.

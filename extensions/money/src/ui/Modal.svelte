@@ -21,6 +21,8 @@
 		children: Snippet;
 	} = $props();
 
+	let dialogRoot = $state<HTMLDivElement | null>(null);
+
 	const offBack = untrack(() => host).ui.onBack(() => {
 		onClose();
 		return true;
@@ -28,11 +30,11 @@
 	onDestroy(() => offBack());
 
 	function onWindowKeydown(event: KeyboardEvent): void {
-		if (sheet || event.defaultPrevented) return;
-		if (event.key === 'Escape') {
-			event.preventDefault();
-			onClose();
-		}
+		if (sheet || event.defaultPrevented || event.key !== 'Escape') return;
+		if (!dialogRoot || dialogRoot.closest('[inert]') || dialogRoot.getClientRects().length === 0)
+			return;
+		event.preventDefault();
+		onClose();
 	}
 </script>
 
@@ -43,7 +45,7 @@
 		<div class="modal">{@render children()}</div>
 	</Sheet>
 {:else}
-	<div class="dialog-root">
+	<div class="dialog-root" bind:this={dialogRoot}>
 		<button type="button" class="scrim" aria-label="Close {title}" tabindex="-1" onclick={onClose}
 		></button>
 		<div class={['dialog', { wide }]} role="dialog" aria-modal="true" aria-label={title}>

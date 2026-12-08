@@ -17,6 +17,7 @@
 		children: Snippet;
 	} = $props();
 
+	let sheetRoot = $state<HTMLDivElement | null>(null);
 	let dragging = $state(false);
 	let dragY = $state(0);
 	let startY = 0;
@@ -25,11 +26,11 @@
 	let scrimPressed = false;
 
 	function handleWindowKeydown(event: KeyboardEvent): void {
-		if (!open || event.defaultPrevented) return;
-		if (event.key === 'Escape') {
-			event.preventDefault();
-			onClose();
-		}
+		if (!open || event.defaultPrevented || event.key !== 'Escape') return;
+		if (!sheetRoot || sheetRoot.closest('[inert]') || sheetRoot.getClientRects().length === 0)
+			return;
+		event.preventDefault();
+		onClose();
 	}
 
 	function handleScrimPointerDown(): void {
@@ -96,7 +97,7 @@
 <svelte:window onkeydown={handleWindowKeydown} />
 
 {#if open}
-	<div class={['sheet-root', { elevated }]}>
+	<div class={['sheet-root', { elevated }]} bind:this={sheetRoot}>
 		<button
 			type="button"
 			class="scrim"
