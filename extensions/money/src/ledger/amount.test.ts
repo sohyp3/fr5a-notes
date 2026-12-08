@@ -5,6 +5,7 @@ import {
 	formatAmount,
 	fromDecimal,
 	parseAmount,
+	parseSignedAmountExpr,
 	toDecimal
 } from './amount';
 
@@ -172,5 +173,16 @@ describe('formatAmount', () => {
 		expect(formatAmount(4210, 'USD')).toMatch(/42\.10/);
 		expect(formatAmount(-4210, 'USD')).toMatch(/-/);
 		expect(() => formatAmount(1.5, 'USD')).toThrow(RangeError);
+	});
+});
+
+describe('parseSignedAmountExpr', () => {
+	it('evaluates leading minus per first term rather than negating the entire sum', () => {
+		expect(parseSignedAmountExpr('-10 + 2', 'USD')).toBe(-800);
+		expect(parseSignedAmountExpr('-10 - 5', 'USD')).toBe(-1500);
+		expect(parseSignedAmountExpr('−12.50', 'USD')).toBe(-1250);
+		expect(parseSignedAmountExpr('5 - 8', 'USD')).toBe(-300);
+		expect(parseSignedAmountExpr('-0', 'USD')).toBe(0);
+		expect(parseSignedAmountExpr('--5', 'USD')).toBeNull();
 	});
 });

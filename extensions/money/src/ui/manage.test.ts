@@ -6,6 +6,8 @@ describe('signed amounts and opening balances', () => {
 		expect(parseSignedAmount('', 'USD')).toBe(0);
 		expect(parseSignedAmount('12.5', 'USD')).toBe(1250);
 		expect(parseSignedAmount('-12.5', 'USD')).toBe(-1250);
+		expect(parseSignedAmount('-10 + 2', 'USD')).toBe(-800);
+		expect(parseSignedAmount('-10 - 5', 'USD')).toBe(-1500);
 		expect(parseSignedAmount('−10', 'JPY')).toBe(-10);
 		expect(parseSignedAmount('-0', 'USD')).toBe(0);
 		expect(parseSignedAmount('abc', 'USD')).toBeNull();

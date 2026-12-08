@@ -8,14 +8,14 @@
 	import type { GridHandle, GridRow, MoneyGrid } from '../grid/index';
 	import type { ExtensionHost } from '../host';
 	import { formatAmount } from '../ledger/amount';
-	import { txKind, type Tx, type TxKind } from '../ledger/state';
+	import { currencyOf, txKind, type Tx, type TxKind } from '../ledger/state';
 	import type { MoneyStore } from '../store.svelte';
 	import {
 		defaultFilter,
 		filterTxs,
 		isNarrowed,
-		localDate,
 		PERIODS,
+		shiftDate,
 		sumTxs,
 		type Period,
 		type TxFilter
@@ -51,7 +51,7 @@
 		{ id: 'transfer', label: 'Transfer' }
 	];
 
-	const today = localDate();
+	const today = $derived(store.today);
 	const filter = $derived(store.txFilter);
 	const isPhone = $derived(store.layout === 'phone');
 	/** Portrait tablets: From moves into the selected row's detail. */
@@ -109,7 +109,15 @@
 
 	function amountLabel(tx: Tx): { text: string; tone: TxKind } {
 		const kind = txKind(store.ledger, tx);
-		const text = formatAmount(tx.amount, amountCurrency(store.ledger, tx));
+		const cur = amountCurrency(store.ledger, tx);
+		const toCur = currencyOf(store.ledger, tx.to);
+		if (kind === 'transfer' && tx.toAmount !== undefined && toCur && toCur !== cur) {
+			return {
+				text: `${formatAmount(tx.amount, cur)} / ${formatAmount(tx.toAmount, toCur)}`,
+				tone: kind
+			};
+		}
+		const text = formatAmount(tx.amount, cur);
 		return {
 			text: kind === 'expense' ? `−${text}` : kind === 'income' ? `+${text}` : text,
 			tone: kind
@@ -151,10 +159,12 @@
 	const gridState = $derived(gridError ? 'error' : handle ? 'ready' : 'loading');
 	let selectedIds = $state.raw<string[]>([]);
 
+	const shownIds = $derived(new Set(shown.map((tx) => tx.id)));
+	const visibleSelected = $derived(selectedIds.filter((id) => shownIds.has(id)));
 	const selectedTx = $derived(
-		selectedIds.length === 1 ? (store.ledger.txs.get(selectedIds[0]) ?? null) : null
+		visibleSelected.length === 1 ? (store.ledger.txs.get(visibleSelected[0]) ?? null) : null
 	);
-	const deletable = $derived(selectedIds.filter((id) => store.ledger.txs.has(id)));
+	const deletable = $derived(visibleSelected.filter((id) => store.ledger.txs.has(id)));
 
 	function onEdit(id: string, key: string, text: string): boolean {
 		const tx = store.ledger.txs.get(id);
@@ -227,11 +237,9 @@
 			danger: true
 		});
 		if (!ok) return;
-		for (const id of ids) {
-			if (store.ledger.txs.has(id)) store.removeTx(id);
-		}
+		const deleted = store.removeTxs(ids);
 		selectedIds = [];
-		host.ui.notify('ok', ids.length === 1 ? 'Deleted' : `Deleted ${ids.length}`);
+		if (deleted > 0) host.ui.notify('ok', deleted === 1 ? 'Deleted' : `Deleted ${deleted}`);
 	}
 
 	// --- list (phone) ---------------------------------------------------------
@@ -302,8 +310,8 @@
 		return null;
 	});
 
-	const currentYear = today.slice(0, 4);
-	const yesterday = localDate(new Date(Date.now() - 86_400_000));
+	const currentYear = $derived(today.slice(0, 4));
+	const yesterday = $derived(shiftDate(today, -1));
 
 	function dayLabel(date: string): string {
 		if (date === today) return 'Today';

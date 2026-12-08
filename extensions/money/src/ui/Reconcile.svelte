@@ -1,7 +1,8 @@
 <script lang="ts">
 	import Check from '@lucide/svelte/icons/check';
+	import { untrack } from 'svelte';
 	import type { ExtensionHost } from '../host';
-	import { formatAmount, parseAmount } from '../ledger/amount';
+	import { formatAmount, parseSignedAmountExpr } from '../ledger/amount';
 	import { isValidDate } from '../ledger/ops';
 	import type { Account } from '../ledger/state';
 	import type { MoneyStore } from '../store.svelte';
@@ -22,16 +23,8 @@
 		onDone: (diff: number) => void;
 	} = $props();
 
-	function localToday(): string {
-		const d = new Date();
-		const y = String(d.getFullYear()).padStart(4, '0');
-		const m = String(d.getMonth() + 1).padStart(2, '0');
-		const day = String(d.getDate()).padStart(2, '0');
-		return `${y}-${m}-${day}`;
-	}
-
 	let amountText = $state('');
-	let date = $state(localToday());
+	let date = $state(untrack(() => store.today));
 	let error = $state('');
 
 	const isSheet = $derived(store.layout === 'phone' || store.layout === 'tablet');
@@ -48,15 +41,8 @@
 	 * so it is negated.
 	 */
 	const actual = $derived.by((): number | null => {
-		let text = amountText.trim();
-		let neg = false;
-		if (text[0] === '-' || text[0] === '−') {
-			neg = true;
-			text = text.slice(1).trim();
-		}
-		const minor = parseAmount(text, cur);
-		if (minor === null || minor < 0) return null;
-		const signed = neg ? -minor : minor;
+		const signed = parseSignedAmountExpr(amountText, cur);
+		if (signed === null) return null;
 		return liability ? -signed : signed;
 	});
 	const diff = $derived(actual === null ? null : actual - appBalance);

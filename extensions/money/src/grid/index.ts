@@ -6,8 +6,7 @@
  */
 import jspreadsheetModule from 'jspreadsheet-ce';
 import type { CellValue, JSpreadsheet, WorksheetInstance } from 'jspreadsheet-ce';
-import baseCss from 'jspreadsheet-ce/dist/jspreadsheet.css?inline';
-import themesCss from 'jspreadsheet-ce/dist/jspreadsheet.themes.css?inline';
+import gridCss from './grid.css?inline';
 
 // A CommonJS module (`export =`): the default may be the namespace or the function.
 const jspreadsheet = ((jspreadsheetModule as unknown as { default?: JSpreadsheet }).default ??
@@ -57,7 +56,7 @@ function injectCss(): void {
 	cssInjected = true;
 	const style = document.createElement('style');
 	style.dataset.ext = 'money-grid';
-	style.textContent = `${baseCss}\n${themesCss}`;
+	style.textContent = gridCss;
 	document.head.appendChild(style);
 }
 
@@ -206,7 +205,9 @@ function createGrid(el: HTMLElement, opts: GridOptions): GridHandle {
 						sheet.options.allowDeleteRow = false;
 						quiet--;
 					}
+					const prevLen = selection.length;
 					selection = selection.filter((id) => byId.has(id));
+					if (selection.length !== prevLen) opts.onSelect?.(selection.slice());
 				}
 				patchCells(byId);
 				return;
@@ -214,7 +215,10 @@ function createGrid(el: HTMLElement, opts: GridOptions): GridHandle {
 			const top = content.scrollTop;
 			rebuild(rows);
 			content.scrollTop = top;
-			selection = [];
+			if (selection.length > 0) {
+				selection = [];
+				opts.onSelect?.([]);
+			}
 		},
 		selected() {
 			return selection.slice();

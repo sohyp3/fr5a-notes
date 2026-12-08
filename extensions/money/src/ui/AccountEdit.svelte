@@ -44,7 +44,7 @@
 			error = 'Name the account';
 			return;
 		}
-		const currency = currencyCode(currencyText);
+		const currency = current && uses > 0 ? current.currency : currencyCode(currencyText);
 		if (!currency) {
 			error = 'Currency must be a 3-letter code, like USD';
 			return;
@@ -118,6 +118,7 @@
 				autocomplete="off"
 				autocapitalize="characters"
 				spellcheck="false"
+				disabled={Boolean(current && uses > 0)}
 			/>
 			<datalist id={listId}>
 				{#each CURRENCIES as code (code)}
@@ -161,8 +162,8 @@
 	{#if current && uses > 0}
 		<p class="hint">
 			Used by {uses}
-			{uses === 1 ? 'entry' : 'entries'}, so it can't be deleted. Archive it to hide it from pickers
-			and totals; its history stays.
+			{uses === 1 ? 'entry' : 'entries'}, so its currency can't change and it can't be deleted.
+			Archive it to hide it from pickers and totals; its history stays.
 		</p>
 	{:else if current?.archived}
 		<p class="hint">Archived: hidden from pickers and totals.</p>

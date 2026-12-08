@@ -1,0 +1,182 @@
+/* Minimal Jspreadsheet CE styles for the Money grid (themed via host CSS vars). */
+.jss_spreadsheet {
+	outline: none;
+}
+.jss_container {
+	display: inline-block;
+	padding-right: 2px;
+	box-sizing: border-box;
+	overscroll-behavior: contain;
+	outline: none;
+}
+.jss_content {
+	display: inline-block;
+	box-sizing: border-box;
+	padding-right: 3px;
+	padding-bottom: 3px;
+	position: relative;
+	scrollbar-width: thin;
+}
+.jss_worksheet {
+	border-collapse: separate;
+	table-layout: fixed;
+	white-space: nowrap;
+	empty-cells: show;
+	border: 0;
+	background-color: var(--content_background, #fff);
+	width: 0;
+	border-top: 1px solid transparent;
+	border-left: 1px solid transparent;
+	border-right: 1px solid var(--border_color, #ccc);
+	border-bottom: 1px solid var(--border_color, #ccc);
+}
+.jss_worksheet > thead > tr > td {
+	border-top: 1px solid var(--border_color, #ccc);
+	border-left: 1px solid var(--border_color, #ccc);
+	border-right: 1px solid transparent;
+	border-bottom: 1px solid transparent;
+	background-color: var(--header_background, #f3f3f3);
+	color: var(--header_color, #000);
+	padding: 2px;
+	cursor: pointer;
+	box-sizing: border-box;
+	overflow: hidden;
+	position: sticky;
+	top: 0;
+	z-index: 2;
+}
+.jss_worksheet > thead > tr > td.selected,
+.jss_worksheet > tbody > tr.selected > td:first-child {
+	background-color: var(--header_background_highlighted, #dcdcdc);
+	color: var(--header_color_highlighted, #000);
+}
+.jss_worksheet > tbody > tr > td {
+	border-top: 1px solid var(--border_color, #ccc);
+	border-left: 1px solid var(--border_color, #ccc);
+	border-right: 1px solid transparent;
+	border-bottom: 1px solid transparent;
+	background-color: var(--content_background, #fff);
+	color: var(--content_color, #000);
+	padding: 4px;
+	white-space: nowrap;
+	box-sizing: border-box;
+	line-height: 1em;
+}
+.jss_overflow > tbody > tr > td,
+.jss_worksheet > tbody > tr > td:last-child {
+	overflow: hidden;
+}
+.jss_worksheet > tbody > tr > td:first-child {
+	position: relative;
+	background-color: var(--header_background, #f3f3f3);
+	color: var(--header_color, #000);
+	text-align: center;
+}
+.jss_worksheet > tbody > tr > td.readonly {
+	opacity: 0.65;
+}
+.jss_worksheet > tbody > tr > td > input,
+.jss_worksheet > tbody > tr > td > textarea {
+	border: 0;
+	border-radius: 0;
+	outline: 0;
+	width: 100%;
+	margin: 0;
+	padding: 0 2px 0 0;
+	background-color: transparent;
+	box-sizing: border-box;
+}
+.jss_worksheet > tbody > tr > td > textarea {
+	resize: none;
+	padding-top: 6px !important;
+}
+.jss_worksheet .highlight,
+.jss_worksheet .selection {
+	background-color: var(--selection, rgba(0, 0, 0, 0.05));
+}
+.jss_worksheet .highlight-top {
+	border-top: 1px solid var(--border_color_highlighted, #000);
+}
+.jss_worksheet .highlight-left {
+	border-left: 1px solid var(--border_color_highlighted, #000);
+}
+.jss_worksheet .highlight-right {
+	border-right: 1px solid var(--border_color_highlighted, #000);
+}
+.jss_worksheet .highlight-bottom {
+	border-bottom: 1px solid var(--border_color_highlighted, #000);
+}
+.jss_worksheet .highlight-selected {
+	background-color: var(--cursor, #eee);
+}
+.jss_worksheet .selection-top {
+	border-top: 1px dotted var(--border_color_highlighted, #000);
+}
+.jss_worksheet .selection-left {
+	border-left: 1px dotted var(--border_color_highlighted, #000);
+}
+.jss_worksheet .selection-right {
+	border-right: 1px dotted var(--border_color_highlighted, #000);
+}
+.jss_worksheet .selection-bottom {
+	border-bottom: 1px dotted var(--border_color_highlighted, #000);
+}
+.jss_worksheet .copying-top {
+	border-top: 1px dashed var(--border_color_highlighted, #000);
+}
+.jss_worksheet .copying-left {
+	border-left: 1px dashed var(--border_color_highlighted, #000);
+}
+.jss_worksheet .copying-right {
+	border-right: 1px dashed var(--border_color_highlighted, #000);
+}
+.jss_worksheet .copying-bottom {
+	border-bottom: 1px dashed var(--border_color_highlighted, #000);
+}
+.jss_corner {
+	position: absolute;
+	background-color: var(--border_color_highlighted, #000);
+	height: 1px;
+	width: 1px;
+	border: 1px solid var(--content_background, #fff);
+	top: -2000px;
+	left: -2000px;
+	cursor: crosshair;
+	box-sizing: initial;
+	z-index: 20;
+	padding: 2px;
+}
+.jss_worksheet .editor {
+	outline: 0;
+	overflow: visible !important;
+	white-space: nowrap;
+	text-align: left;
+	padding: 0;
+	box-sizing: border-box;
+}
+.jss_worksheet .editor > input {
+	padding-left: 4px;
+}
+.jss_worksheet,
+.jss_worksheet td,
+.jss_corner {
+	-webkit-touch-callout: none;
+	-webkit-user-select: none;
+	user-select: none;
+	-webkit-user-drag: none;
+}
+.jss_textarea {
+	position: absolute;
+	top: -999px;
+	left: -999px;
+	width: 1px;
+	height: 1px;
+}
+.jss_about {
+	display: none;
+}
+.jss_worksheet thead td.resizing,
+.jss_worksheet tbody td.resizing {
+	border-right-style: dotted !important;
+	border-right-color: var(--border_color_highlighted, #000) !important;
+}

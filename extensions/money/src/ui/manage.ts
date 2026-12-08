@@ -1,4 +1,4 @@
-import { parseAmount, toDecimal } from '../ledger/amount';
+import { parseSignedAmountExpr, toDecimal } from '../ledger/amount';
 import type { AccountKind, PresetSign } from '../ledger/ops';
 
 /**
@@ -9,10 +9,7 @@ import type { AccountKind, PresetSign } from '../ledger/ops';
 export function parseSignedAmount(text: string, currency: string): number | null {
 	const trimmed = text.trim();
 	if (!trimmed) return 0;
-	const negative = trimmed[0] === '-' || trimmed[0] === '−';
-	const minor = parseAmount(negative ? trimmed.slice(1) : trimmed, currency);
-	if (minor === null) return null;
-	return negative && minor !== 0 ? -minor : minor;
+	return parseSignedAmountExpr(trimmed, currency);
 }
 
 /**

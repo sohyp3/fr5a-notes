@@ -1,4 +1,4 @@
-import { fromDecimal, parseAmount, toDecimal } from '../ledger/amount';
+import { fromDecimal, parseAmount, parseSignedAmountExpr, toDecimal } from '../ledger/amount';
 import { isValidDate, type TxData } from '../ledger/ops';
 import { normalizeSearch, rank } from '../ledger/rank';
 import { currencyOf, txKind, validateTx, type Ledger, type Tx } from '../ledger/state';
@@ -119,22 +119,40 @@ export function editCell(ledger: Ledger, tx: Tx, key: CellKey, text: string): Ce
 			return { ok: false, error: 'Currency follows the account' };
 
 		case 'amount': {
+			const cur = amountCurrency(ledger, tx);
 			const first = value[0];
 			const signed = first === '-' || first === '−' || first === '+';
-			const minor = parseAmount(signed ? value.slice(1) : value, amountCurrency(ledger, tx));
-			if (minor === null || minor <= 0) {
-				return { ok: false, error: 'Amount must be greater than zero' };
+			let minor: number | null;
+			let signPositive = first === '+';
+			if (signed) {
+				const parsed = parseSignedAmountExpr(value, cur);
+				if (parsed === null || parsed === 0) {
+					return { ok: false, error: 'Amount must be greater than zero' };
+				}
+				signPositive = parsed > 0;
+				minor = Math.abs(parsed);
+			} else {
+				minor = parseAmount(value, cur);
+				if (minor === null || minor <= 0) {
+					return { ok: false, error: 'Amount must be greater than zero' };
+				}
 			}
 			const kind = txKind(ledger, tx);
 			let from = tx.from;
 			let to = tx.to;
 			// A sign that contradicts the kind turns the transaction around (an expense
 			// becomes a refund into the account, income a reversal out of it).
-			if (signed && kind !== 'transfer' && (first === '+') !== (kind === 'income')) {
+			if (signed && kind !== 'transfer' && signPositive !== (kind === 'income')) {
 				from = tx.to;
 				to = tx.from;
 			}
-			const error = validateTx(ledger, { date: tx.date, amount: minor, from, to });
+			const error = validateTx(ledger, {
+				date: tx.date,
+				amount: minor,
+				from,
+				to,
+				toAmount: tx.toAmount
+			});
 			if (error) return { ok: false, error };
 			data.from = from;
 			data.to = to;

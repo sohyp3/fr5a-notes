@@ -76,6 +76,20 @@ describe('editCell', () => {
 			ok: true,
 			data: { from: 'a-bank', to: 'a-cash', amount: '60.00' }
 		});
+		// Editing the amount of a cross-currency transfer preserves its destination amount.
+		expect(editCell(ledger, tx('t-6'), 'amount', '110')).toMatchObject({
+			ok: true,
+			data: { from: 'a-bank', to: 'a-eur', amount: '110.00', toAmount: '92.00' }
+		});
+		// Signed math expressions evaluate left to right instead of negating the whole expression.
+		expect(editCell(ledger, tx('t-1'), 'amount', '-10 + 2')).toMatchObject({
+			ok: true,
+			data: { from: 'a-cash', to: 'c-groc', amount: '8.00' }
+		});
+		expect(editCell(ledger, tx('t-1'), 'amount', '-10 - 5')).toMatchObject({
+			ok: true,
+			data: { from: 'a-cash', to: 'c-groc', amount: '15.00' }
+		});
 	});
 
 	it('resolves from / to by name and refuses what makes the transaction invalid', () => {

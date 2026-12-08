@@ -159,30 +159,26 @@ function parseUnsignedTerm(raw: string, digits: number): bigint | null {
 	return null;
 }
 
-/**
- * Parse a user-entered amount expression into non-negative integer minor units.
- *
- * Accepts plain numbers (`12`, `12.5`), comma decimals when no dot is present
- * (`12,50`), thousands separators (`1,234.50`, `1 234.50`), spaces, and simple
- * `+` / `-` sums (`12+3.5-1`) without `eval`. Refuses negative values, invalid
- * syntax, overflow, and more fractional digits than the currency allows.
- */
-export function parseAmount(input: string, currency: string): number | null {
+function parseAmountExpr(input: string, currency: string, allowNegative: boolean): number | null {
 	const digits = currencyDigits(currency);
 	const normalized = normalizeInputChars(input).trim();
 	if (!normalized) return null;
 
 	let pos = 0;
-	// Refuse leading minus (negatives); allow a single optional leading plus.
-	if (normalized[pos] === '-') return null;
-	if (normalized[pos] === '+') {
+	let sign = 1;
+	if (normalized[pos] === '-') {
+		if (!allowNegative) return null;
+		sign = -1;
+		pos++;
+		while (pos < normalized.length && normalized[pos] === ' ') pos++;
+		if (pos >= normalized.length || normalized[pos] === '+' || normalized[pos] === '-') return null;
+	} else if (normalized[pos] === '+') {
 		pos++;
 		while (pos < normalized.length && normalized[pos] === ' ') pos++;
 		if (pos >= normalized.length || normalized[pos] === '+' || normalized[pos] === '-') return null;
 	}
 
 	let total = ZERO_BIGINT;
-	let sign = 1;
 
 	while (pos <= normalized.length) {
 		const start = pos;
@@ -205,8 +201,28 @@ export function parseAmount(input: string, currency: string): number | null {
 		if (pos >= normalized.length || normalized[pos] === '+' || normalized[pos] === '-') return null;
 	}
 
-	if (total < ZERO_BIGINT || total > MAX_SAFE_BIGINT) return null;
+	if ((!allowNegative && total < ZERO_BIGINT) || total > MAX_SAFE_BIGINT) return null;
+	if (total === ZERO_BIGINT) return 0;
 	return Number(total);
+}
+
+/**
+ * Parse a user-entered amount expression into non-negative integer minor units.
+ *
+ * Accepts plain numbers (`12`, `12.5`), comma decimals when no dot is present
+ * (`12,50`), thousands separators (`1,234.50`, `1 234.50`), spaces, and simple
+ * `+` / `-` sums (`12+3.5-1`) without `eval`. Refuses negative values, invalid
+ * syntax, overflow, and more fractional digits than the currency allows.
+ */
+export function parseAmount(input: string, currency: string): number | null {
+	return parseAmountExpr(input, currency, false);
+}
+
+/**
+ * Like `parseAmount`, but allows a leading minus and a negative result (e.g. `-10 + 2` → `-800`).
+ */
+export function parseSignedAmountExpr(input: string, currency: string): number | null {
+	return parseAmountExpr(input, currency, true);
 }
 
 /**
