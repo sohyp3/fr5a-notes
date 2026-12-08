@@ -3,6 +3,10 @@
  * before the app boots. Runs in the page, so it must be self-contained.
  */
 function fakeApi(): void {
+	// Keep hermetic fake-API tests independent of host network state (e.g. offline sandboxes).
+	if (!navigator.onLine) {
+		Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => true });
+	}
 	const files: Record<string, string> = {
 		'Work/plan.md': '# Plan\n\nfirst line',
 		'hello.md': '# Hello\n\nworld'

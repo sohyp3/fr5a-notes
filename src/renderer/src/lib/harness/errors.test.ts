@@ -44,6 +44,12 @@ describe('describeError', () => {
 			kind: 'content',
 			retry: true
 		});
+		expect(
+			describeError('400: Input data may contain inappropriate content.', 400, false)
+		).toMatchObject({
+			kind: 'content',
+			retry: true
+		});
 		expect(describeError('Your input was flagged for "harassment"', 403).kind).toBe('content');
 		expect(
 			describeError("The provider's content filter stopped the reply (content_filter).").kind

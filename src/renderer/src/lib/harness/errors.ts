@@ -24,7 +24,7 @@ const FILTERED =
 
 export function describeError(message: string, status?: number, online = true): ErrorInfo {
 	const m = message || 'Something went wrong.';
-	if (!online || (status === undefined && NETWORK.test(m)))
+	if (status === undefined && (!online || NETWORK.test(m)))
 		return {
 			kind: 'network',
 			title: online ? 'Network problem' : 'You are offline',
