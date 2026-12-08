@@ -800,3 +800,113 @@ test('tablet portrait: compact grid shows From in the selected row detail', asyn
 		await ctx.close();
 	}
 });
+
+test('desktop: reconcile an account, undo, and a matching reconcile adds no transaction', async ({
+	browser
+}, info) => {
+	test.skip(info.project.name !== 'phone 390x844', 'desktop context runs once');
+	const page = await desktopPage(browser);
+	const pageErrors: string[] = [];
+	page.on('pageerror', (err) => pageErrors.push(err.message));
+
+	await bootWithSeededMoney(page);
+	const view = page.locator('.primary-view[data-view="ext.money.money"]');
+	const accounts = view.getByRole('region', { name: 'Accounts' });
+	await expect(accounts).toContainText('$100.00');
+	await expect(accounts).not.toContainText('Reconciled');
+
+	const openRecon = async () => {
+		await accounts.getByRole('button', { name: 'Cash menu' }).click();
+		await view.getByRole('menuitem', { name: 'Reconcile…' }).click();
+		const dialog = page.getByRole('dialog', { name: 'Reconcile Cash' });
+		await expect(dialog).toBeVisible();
+		return dialog;
+	};
+
+	let dialog = await openRecon();
+	await expect(dialog).toContainText('$100.00');
+	await expect(dialog).toContainText('Never reconciled');
+	await dialog.getByLabel('Real balance').fill('87.60');
+	await expect(dialog.getByRole('status')).toContainText(/Difference: [-−]\$12\.40/);
+	await dialog.getByRole('button', { name: 'Reconcile', exact: true }).click();
+	await expect(dialog).toHaveCount(0);
+
+	await expect(accounts).toContainText('$87.60');
+	await expect(accounts).toContainText('Reconciled today');
+	const recent = view.getByRole('region', { name: 'Recent transactions' });
+	await expect(recent.getByRole('button', { name: /Adjustment/ })).toContainText('−$12.40');
+	await expect(recent).toContainText('Adjustments');
+
+	await expect
+		.poll(async () => {
+			const lines = await readDeviceLogLines(page);
+			return {
+				adj: lines.filter((l) => / tx /.test(l) && l.includes('"recon"')).length,
+				recon: lines.filter((l) => / recon /.test(l)).length
+			};
+		})
+		.toEqual({ adj: 1, recon: 1 });
+
+	// Undo right after takes back both the adjustment and the record.
+	await accounts.getByRole('button', { name: 'Undo' }).click();
+	await expect(accounts).toContainText('$100.00');
+	await expect(accounts).not.toContainText('Reconciled');
+	await expect(recent).not.toContainText('Adjustment');
+
+	// Again, then a matching reconcile: a record only, no new transaction.
+	dialog = await openRecon();
+	await dialog.getByLabel('Real balance').fill('87.60');
+	await dialog.getByRole('button', { name: 'Reconcile', exact: true }).click();
+	await expect(accounts).toContainText('$87.60');
+
+	dialog = await openRecon();
+	await expect(dialog).toContainText(/Last reconciled \d{4}-\d{2}-\d{2} at \$87\.60/);
+	await dialog.getByLabel('Real balance').fill('87.60');
+	await expect(dialog.getByRole('status')).toContainText('Matches');
+	await dialog.getByRole('button', { name: 'Reconcile', exact: true }).click();
+	await expect(dialog).toHaveCount(0);
+	await expect(accounts).toContainText('Cash matches');
+	await expect(recent.getByRole('button', { name: /Adjustment/ })).toHaveCount(1);
+
+	// Escape closes without committing.
+	dialog = await openRecon();
+	await page.keyboard.press('Escape');
+	await expect(dialog).toHaveCount(0);
+
+	await expect
+		.poll(async () => {
+			const lines = await readDeviceLogLines(page);
+			const adjIds = new Set(
+				lines.filter((l) => / tx /.test(l) && l.includes('"recon"')).map((l) => l.split(' ')[3])
+			);
+			const live = [...adjIds].filter(
+				(id) => !lines.some((l) => / del /.test(l) && l.split(' ')[3] === id)
+			);
+			return { recon: lines.filter((l) => / recon /.test(l)).length, adjustments: live.length };
+		})
+		.toEqual({ recon: 3, adjustments: 1 });
+
+	expect(pageErrors).toEqual([]);
+	await page.context().close();
+});
+
+test('phone: reconcile a credit card in a sheet by the amount owed', async ({ page }, info) => {
+	test.skip(info.project.name !== 'phone 390x844', 'phone layout only');
+	const pageErrors: string[] = [];
+	page.on('pageerror', (err) => pageErrors.push(err.message));
+
+	await bootWithSeededMoney(page);
+	const view = page.locator('.primary-view[data-view="ext.money.money"]');
+	const accounts = view.getByRole('region', { name: 'Accounts' });
+	await accounts.getByRole('button', { name: 'Credit card menu' }).click();
+	await view.getByRole('menuitem', { name: 'Reconcile…' }).click();
+	const sheet = view.getByRole('dialog', { name: 'Reconcile Credit card' });
+	await expect(sheet).toBeVisible();
+	await sheet.getByLabel('Real amount owed').fill('20');
+	await expect(sheet.getByRole('status')).toContainText(/Difference: [-−]\$20\.00/);
+	await sheet.getByRole('button', { name: 'Reconcile', exact: true }).click();
+	await expect(sheet).toHaveCount(0);
+	await expect(accounts).toContainText(/[-−]\$20\.00/);
+	await expect(accounts).toContainText('Reconciled today');
+	expect(pageErrors).toEqual([]);
+});

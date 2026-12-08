@@ -19,6 +19,8 @@ import {
 	accountData,
 	balance as computeBalance,
 	fold,
+	lastRecon,
+	reconcile as reconcileOps,
 	sortAccounts,
 	totals as computeTotals,
 	type Account,
@@ -1200,6 +1202,28 @@ export class MoneyStore {
 	}
 	removeRecon(id: string): void {
 		this.remove(id);
+	}
+
+	/** The latest reconciliation of `accountId`, if any. */
+	lastReconOf(accountId: string): Recon | undefined {
+		return lastRecon(this.ledger, accountId);
+	}
+
+	/**
+	 * Reconcile `accountId` to its real balance (`actualMinor`, signed minor units) as of
+	 * `date`: one adjustment tx when the books differ, plus a recon record. One undo step.
+	 * Returns the signed difference that was adjusted.
+	 */
+	reconcile(accountId: string, actualMinor: number, date: string): number {
+		if (!this.activeBook) throw new Error('No active book.');
+		if (this.locked) throw new Error('Book is locked.');
+		const result = reconcileOps(this.ledger, accountId, actualMinor, date, {
+			recon: this.#uniqueEntityId('recon'),
+			tx: this.#uniqueEntityId('tx'),
+			ts: this.#nextTs()
+		});
+		this.commit(result.ops);
+		return result.diff;
 	}
 
 	/** Undo the last committed change by appending previous versions or `del` tombstones. */

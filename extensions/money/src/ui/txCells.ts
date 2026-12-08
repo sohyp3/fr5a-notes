@@ -15,6 +15,10 @@ export const CELL_TITLES: Readonly<Record<CellKey, string>> = {
 	note: 'Note'
 };
 
+/** Label of reconciliation adjustments (txs carrying a `recon`) in lists and the grid. */
+export const ADJUSTMENT_LABEL = 'Adjustment';
+const ADJUSTMENT_PREFIX = /^Adjustment(?:\s*·\s*|$)/;
+
 /** Currency the `amount` of `tx` is written in (its source account, else its destination). */
 export function amountCurrency(ledger: Ledger, tx: Pick<Tx, 'from' | 'to'>): string {
 	return currencyOf(ledger, tx.from) ?? currencyOf(ledger, tx.to) ?? ledger.book.currency;
@@ -44,6 +48,10 @@ export function cellText(ledger: Ledger, tx: Tx, key: CellKey): string {
 		case 'to':
 			return refName(ledger, tx.to);
 		case 'note':
+			// Adjustments carry their label in the note cell; `editCell` strips it again.
+			if (tx.recon !== undefined) {
+				return tx.note ? `${ADJUSTMENT_LABEL} · ${tx.note}` : ADJUSTMENT_LABEL;
+			}
 			return tx.note ?? '';
 	}
 }
@@ -93,7 +101,8 @@ export function resolveRef(ledger: Ledger, text: string, current: string): strin
  */
 export function editCell(ledger: Ledger, tx: Tx, key: CellKey, text: string): CellEdit {
 	const data = txData(ledger, tx);
-	const value = text.trim();
+	let value = text.trim();
+	if (key === 'note' && tx.recon !== undefined) value = value.replace(ADJUSTMENT_PREFIX, '').trim();
 
 	switch (key) {
 		case 'date':

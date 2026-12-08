@@ -818,6 +818,7 @@
 	.views-front > .harness-wrap,
 	.views-front > .scrim,
 	.views-front > :global(.resizer),
+	.views-front .content > :global(.resizer),
 	.views-front .content > :not(.view-overlay) {
 		visibility: hidden !important;
 	}

@@ -352,6 +352,7 @@
 			{:else if isSheetLayout}
 				<Home
 					{store}
+					host={extHost}
 					editingId={editingTx?.id ?? null}
 					isSheetLayout={true}
 					onEditTx={handleEditTx}
@@ -370,6 +371,7 @@
 			{:else}
 				<Home
 					{store}
+					host={extHost}
 					editingId={editingTx?.id ?? null}
 					isSheetLayout={false}
 					onEditTx={handleEditTx}

@@ -829,3 +829,46 @@ describe('moveAccount', () => {
 		await again.destroy();
 	});
 });
+
+describe('reconcile', () => {
+	it('adds one adjustment + recon, records the latest recon, and undoes both in one step', async () => {
+		const host = createTestHost({
+			initialState: { device: 'dev1', deviceLabel: 'Laptop', root: 'Money' }
+		});
+		const store = createMoney(host);
+		await store.whenReady();
+		await store.createBook('Personal');
+
+		const cash = store.accounts.find((a) => a.name === 'Cash')!;
+		const before = store.balanceOf(cash.id);
+		const txCount = store.ledger.txs.size;
+
+		const diff = store.reconcile(cash.id, before - 1240, '2026-12-01');
+		expect(diff).toBe(-1240);
+		expect(store.balanceOf(cash.id)).toBe(before - 1240);
+		expect(store.ledger.txs.size).toBe(txCount + 1);
+		const adj = [...store.ledger.txs.values()].find((t) => t.recon);
+		expect(adj).toMatchObject({ amount: 1240, from: cash.id, to: 'c-adjust' });
+		expect(store.lastReconOf(cash.id)).toMatchObject({
+			date: '2026-12-01',
+			balance: before - 1240,
+			adjustment: adj!.id
+		});
+
+		// Matching: only a recon record, no new transaction.
+		expect(store.reconcile(cash.id, before - 1240, '2026-12-02')).toBe(0);
+		expect(store.ledger.txs.size).toBe(txCount + 1);
+		expect(store.lastReconOf(cash.id)?.date).toBe('2026-12-02');
+		expect(store.lastReconOf(cash.id)?.adjustment).toBeUndefined();
+
+		expect(store.undoLast()).toBe(true);
+		expect(store.lastReconOf(cash.id)?.date).toBe('2026-12-01');
+		expect(store.undoLast()).toBe(true);
+		expect(store.lastReconOf(cash.id)).toBeUndefined();
+		expect(store.ledger.txs.size).toBe(txCount);
+		expect(store.ledger.categories.has('c-adjust')).toBe(false);
+		expect(store.balanceOf(cash.id)).toBe(before);
+
+		await store.destroy();
+	});
+});

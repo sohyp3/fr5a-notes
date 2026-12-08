@@ -20,7 +20,14 @@
 		type Period,
 		type TxFilter
 	} from './filters';
-	import { amountCurrency, CELL_TITLES, cellText, editCell, type CellKey } from './txCells';
+	import {
+		ADJUSTMENT_LABEL,
+		amountCurrency,
+		CELL_TITLES,
+		cellText,
+		editCell,
+		type CellKey
+	} from './txCells';
 
 	let {
 		store,
@@ -433,7 +440,12 @@
 								<div class="item" role="listitem" style:transform={`translateY(${it.top}px)`}>
 									<button type="button" class="row" onclick={() => onEditTx(it.tx)}>
 										<span class="row-main">
-											<span class="row-title">{it.tx.note || nameOf(it.tx.to)}</span>
+											<span class="row-title">
+												{#if it.tx.recon !== undefined}
+													<span class="adj-label">{ADJUSTMENT_LABEL}</span>
+												{/if}
+												{it.tx.note || nameOf(it.tx.to)}
+											</span>
 											<span class="row-route">
 												<span>{nameOf(it.tx.from)}</span>
 												<ArrowRight size={12} strokeWidth={2} aria-hidden="true" />
@@ -869,6 +881,17 @@
 		flex-direction: column;
 		gap: 2px;
 		min-width: 0;
+	}
+
+	.adj-label {
+		display: inline-block;
+		margin-right: 4px;
+		padding: 0 6px;
+		border-radius: 999px;
+		font-size: 11px;
+		font-weight: 700;
+		background: var(--bg-secondary);
+		color: var(--text-muted, var(--text-main));
 	}
 
 	.row-title {

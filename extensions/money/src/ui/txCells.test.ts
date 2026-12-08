@@ -114,3 +114,16 @@ describe('editCell', () => {
 		expect(editCell(ledger, tx('t-1'), 'currency', 'EUR').ok).toBe(false);
 	});
 });
+
+describe('adjustments', () => {
+	const adj = { ...tx('t-1'), recon: 'r-1', note: 'Reconciliation adjustment' };
+	it('labels the note cell and strips the label again on edit', () => {
+		expect(cellText(ledger, adj, 'note')).toBe('Adjustment · Reconciliation adjustment');
+		expect(cellText(ledger, { ...adj, note: undefined }, 'note')).toBe('Adjustment');
+		const edited = editCell(ledger, adj, 'note', 'Adjustment · Bank fee');
+		expect(edited.ok && edited.data.note).toBe('Bank fee');
+		const cleared = editCell(ledger, adj, 'note', 'Adjustment');
+		expect(cleared.ok && cleared.data.note).toBeUndefined();
+		expect(cleared.ok && cleared.data.recon).toBe('r-1');
+	});
+});

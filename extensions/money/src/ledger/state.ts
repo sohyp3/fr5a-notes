@@ -688,3 +688,13 @@ export function refCount(ledger: Ledger, id: string): number {
 	}
 	return n;
 }
+
+/** The latest reconciliation of `accountId` (by date, then by when it was recorded). */
+export function lastRecon(ledger: Ledger, accountId: string): Recon | undefined {
+	let best: Recon | undefined;
+	for (const r of ledger.recons.values()) {
+		if (r.account !== accountId) continue;
+		if (!best || r.date > best.date || (r.date === best.date && r.ts > best.ts)) best = r;
+	}
+	return best;
+}

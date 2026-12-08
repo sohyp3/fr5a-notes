@@ -1,23 +1,30 @@
 <script lang="ts">
 	import ArrowRight from '@lucide/svelte/icons/arrow-right';
 	import CreditCard from '@lucide/svelte/icons/credit-card';
+	import Ellipsis from '@lucide/svelte/icons/ellipsis';
+	import Scale from '@lucide/svelte/icons/scale';
 	import Landmark from '@lucide/svelte/icons/landmark';
 	import Wallet from '@lucide/svelte/icons/wallet';
-	import type { Snippet } from 'svelte';
+	import { onDestroy, type Snippet } from 'svelte';
+	import type { ExtensionHost } from '../host';
 	import { formatAmount } from '../ledger/amount';
-	import { currencyOf, txKind, type Account, type Tx } from '../ledger/state';
+	import { currencyOf, txKind, type Account, type Recon, type Tx } from '../ledger/state';
 	import type { MoneyStore } from '../store.svelte';
+	import Reconcile from './Reconcile.svelte';
+	import { ADJUSTMENT_LABEL } from './txCells';
 
 	const MAX_RECENT = 30;
 
 	let {
 		store,
+		host,
 		editingId = null,
 		isSheetLayout = false,
 		onEditTx,
 		entry
 	}: {
 		store: MoneyStore;
+		host: ExtensionHost;
 		editingId?: string | null;
 		isSheetLayout?: boolean;
 		onEditTx: (tx: Tx) => void;
@@ -86,6 +93,79 @@
 		return { text: formatAmount(tx.amount, amountCur), tone: 'transfer' };
 	}
 
+	/** Whole days from `date` to today (local calendar dates). */
+	function daysSince(date: string): number {
+		const [y, m, d] = date.split('-').map(Number);
+		const [ty, tm, td] = todayStr.split('-').map(Number);
+		return Math.round((Date.UTC(ty, tm - 1, td) - Date.UTC(y, m - 1, d)) / 86_400_000);
+	}
+
+	function reconAgo(recon: Recon): string {
+		const days = daysSince(recon.date);
+		if (days === 0) return 'Reconciled today';
+		if (days === 1) return 'Reconciled yesterday';
+		if (days > 1 && days < 60) return `Reconciled ${days} days ago`;
+		return `Reconciled ${formatDayHeading(recon.date)}`;
+	}
+
+	function reconTitle(acc: Account, recon: Recon): string {
+		const shown = acc.kind === 'liability' ? -recon.balance : recon.balance;
+		const what = acc.kind === 'liability' ? 'owed' : 'balance';
+		return `Reconciled ${recon.date}, ${what} ${formatAmount(shown, acc.currency)}`;
+	}
+
+	// --- account menu + reconcile ---------------------------------------------
+
+	let menuFor = $state<string | null>(null);
+	let reconId = $state<string | null>(null);
+	/** Open only while the account still exists (a sync may remove it). */
+	const reconAccount = $derived(reconId ? (store.ledger.accounts.get(reconId) ?? null) : null);
+
+	let undoText = $state<string | null>(null);
+	let undoTimer: ReturnType<typeof setTimeout> | null = null;
+	onDestroy(() => {
+		if (undoTimer) clearTimeout(undoTimer);
+	});
+
+	function openRecon(id: string): void {
+		menuFor = null;
+		reconId = id;
+	}
+
+	function reconciled(acc: Account, diff: number): void {
+		reconId = null;
+		undoText =
+			diff === 0
+				? `${acc.name} matches`
+				: `${acc.name} adjusted by ${formatAmount(diff, acc.currency, { sign: true })}`;
+		if (undoTimer) clearTimeout(undoTimer);
+		undoTimer = setTimeout(() => {
+			undoText = null;
+			undoTimer = null;
+		}, 6000);
+	}
+
+	function undoRecon(): void {
+		if (undoTimer) clearTimeout(undoTimer);
+		undoTimer = null;
+		undoText = null;
+		if (store.undoLast()) host.ui.notify('ok', 'Undone');
+	}
+
+	function onWindowPointerDown(event: PointerEvent): void {
+		if (!menuFor) return;
+		const target = event.target as HTMLElement | null;
+		if (target?.closest('.acct-menu, .menu-btn')) return;
+		menuFor = null;
+	}
+
+	function onWindowKeydown(event: KeyboardEvent): void {
+		if (menuFor && event.key === 'Escape') {
+			event.preventDefault();
+			menuFor = null;
+		}
+	}
+
 	const totalEntries = $derived([...store.totals.entries()]);
 	const visibleAccounts = $derived(store.accounts.filter((a) => !a.archived));
 
@@ -116,6 +196,8 @@
 	});
 </script>
 
+<svelte:window onpointerdown={onWindowPointerDown} onkeydown={onWindowKeydown} />
+
 <div class="home">
 	<section class="totals-strip" aria-label="Totals">
 		{#if totalEntries.length === 0}
@@ -142,6 +224,12 @@
 	<div class={['home-grid', { stacked: isSheetLayout }]}>
 		<section class="panel" aria-label="Accounts">
 			<h2 class="section-label">Accounts</h2>
+			{#if undoText}
+				<p class="undo-bar" role="status">
+					<span>{undoText}</span>
+					<button type="button" class="undo-btn" onclick={undoRecon}>Undo</button>
+				</p>
+			{/if}
 			{#if visibleAccounts.length === 0}
 				<p class="empty-hint">No accounts in this book.</p>
 			{:else}
@@ -149,6 +237,7 @@
 					{#each visibleAccounts as acc (acc.id)}
 						{@const bal = store.balanceOf(acc.id)}
 						{@const icon = accountIconKind(acc)}
+						{@const recon = store.lastReconOf(acc.id)}
 						<li class="account-row">
 							<div class="account-left">
 								<span class="account-icon" aria-hidden="true">
@@ -167,9 +256,39 @@
 									</span>
 								</div>
 							</div>
-							<span class={['account-bal', { neg: bal < 0 }]}>
-								{formatAmount(bal, acc.currency)}
+							<span class="account-right">
+								<span class={['account-bal', { neg: bal < 0 }]}>
+									{formatAmount(bal, acc.currency)}
+								</span>
+								{#if recon}
+									<span class="account-recon" title={reconTitle(acc, recon)}>
+										{reconAgo(recon)}
+									</span>
+								{/if}
 							</span>
+							<button
+								type="button"
+								class="menu-btn"
+								aria-label={`${acc.name} menu`}
+								aria-haspopup="menu"
+								aria-expanded={menuFor === acc.id}
+								onclick={() => (menuFor = menuFor === acc.id ? null : acc.id)}
+							>
+								<Ellipsis size={17} strokeWidth={1.9} />
+							</button>
+							{#if menuFor === acc.id}
+								<div class="acct-menu" role="menu" aria-label={`${acc.name} actions`}>
+									<button
+										type="button"
+										role="menuitem"
+										class="menu-item"
+										onclick={() => openRecon(acc.id)}
+									>
+										<Scale size={16} strokeWidth={1.9} aria-hidden="true" />
+										<span>Reconcile…</span>
+									</button>
+								</div>
+							{/if}
 						</li>
 					{/each}
 				</ul>
@@ -206,8 +325,13 @@
 													</span>
 													<span class="tx-party">{nameOfRef(tx.to)}</span>
 												</span>
-												{#if tx.note}
-													<span class="tx-note">{tx.note}</span>
+												{#if tx.recon !== undefined || tx.note}
+													<span class="tx-note">
+														{#if tx.recon !== undefined}
+															<span class="adj-label">{ADJUSTMENT_LABEL}</span>
+														{/if}
+														{tx.note ?? ''}
+													</span>
 												{/if}
 											</span>
 											<span class={['tx-amount', amt.tone]}>{amt.text}</span>
@@ -222,6 +346,16 @@
 		</section>
 	</div>
 </div>
+
+{#if reconAccount}
+	<Reconcile
+		{store}
+		{host}
+		account={reconAccount}
+		onClose={() => (reconId = null)}
+		onDone={(diff) => reconciled(reconAccount, diff)}
+	/>
+{/if}
 
 <style>
 	.home {
@@ -320,6 +454,7 @@
 	}
 
 	.account-row {
+		position: relative;
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
@@ -329,6 +464,7 @@
 	}
 
 	.account-left {
+		flex: 1;
 		display: flex;
 		align-items: center;
 		gap: 10px;
@@ -373,6 +509,151 @@
 		color: var(--text-strong, var(--text-main));
 		font-variant-numeric: tabular-nums;
 		white-space: nowrap;
+	}
+
+	.account-right {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-end;
+		gap: 2px;
+	}
+
+	.account-recon {
+		font-size: 11.5px;
+		color: var(--text-faint, var(--text-muted, var(--text-main)));
+		white-space: nowrap;
+	}
+
+	.menu-btn {
+		width: var(--btn-h-dense, 32px);
+		height: var(--btn-h-dense, 32px);
+		margin-left: -6px;
+		flex-shrink: 0;
+		display: grid;
+		place-items: center;
+		border: 0;
+		border-radius: var(--btn-radius, 9px);
+		background: transparent;
+		color: var(--text-muted, var(--text-main));
+		cursor: pointer;
+		transition:
+			background-color var(--dur-fast, 120ms) var(--ease-out, ease),
+			transform var(--dur-fast, 120ms) var(--ease-out, ease);
+	}
+
+	.menu-btn:active {
+		transform: scale(var(--press-icon, 0.94));
+	}
+
+	.menu-btn:focus-visible,
+	.menu-item:focus-visible,
+	.undo-btn:focus-visible {
+		outline: 2px solid var(--focus-ring);
+		outline-offset: 1px;
+	}
+
+	.acct-menu {
+		position: absolute;
+		right: 4px;
+		top: calc(100% - 4px);
+		z-index: 10;
+		min-width: 180px;
+		padding: 4px;
+		border-radius: var(--btn-radius, 9px);
+		background: var(--bg-primary);
+		box-shadow: var(--shadow-pane, 0 6px 20px rgba(0, 0, 0, 0.18));
+		animation: menu-in var(--dur-pop, 160ms) var(--ease-out, ease);
+	}
+
+	.menu-item {
+		width: 100%;
+		min-height: var(--btn-h, 36px);
+		padding: 0 10px;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		border: 0;
+		border-radius: calc(var(--btn-radius, 9px) - 2px);
+		background: transparent;
+		color: var(--text-main);
+		font: inherit;
+		font-size: 14px;
+		text-align: left;
+		cursor: pointer;
+	}
+
+	.undo-bar {
+		margin: 0;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+		padding: 6px 6px 6px 10px;
+		border-radius: var(--btn-radius, 9px);
+		background: var(--bg-primary);
+		font-size: 13px;
+	}
+
+	.undo-btn {
+		border: 0;
+		background: transparent;
+		color: var(--accent-ink, var(--accent));
+		font: inherit;
+		font-weight: 700;
+		min-height: var(--btn-h-dense, 32px);
+		padding: 0 10px;
+		border-radius: var(--btn-radius, 9px);
+		cursor: pointer;
+	}
+
+	@media (hover: hover) {
+		.menu-btn:hover,
+		.menu-item:hover,
+		.undo-btn:hover {
+			background: var(--bg-hover, rgba(0, 0, 0, 0.05));
+		}
+	}
+
+	.adj-label {
+		display: inline-block;
+		margin-right: 4px;
+		padding: 0 6px;
+		border-radius: 999px;
+		font-size: 11px;
+		font-weight: 700;
+		background: var(--bg-primary);
+		color: var(--text-muted, var(--text-main));
+	}
+
+	@keyframes menu-in {
+		from {
+			opacity: 0;
+			transform: translate3d(0, -4px, 0);
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.acct-menu {
+			animation: none;
+		}
+	}
+
+	:global(html[data-motion='off']) .acct-menu {
+		animation: none;
+	}
+
+	:global(html[data-touch]) .menu-btn,
+	:global(html[data-touch]) .undo-btn {
+		width: var(--tap, 44px);
+		height: var(--tap, 44px);
+	}
+
+	:global(html[data-touch]) .undo-btn {
+		width: auto;
+	}
+
+	:global(html[data-touch]) .menu-item {
+		min-height: var(--tap, 44px);
 	}
 
 	.day-groups {
