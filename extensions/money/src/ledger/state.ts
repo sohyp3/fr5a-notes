@@ -73,6 +73,20 @@ export interface Recon {
 	ts: string;
 }
 
+export interface Budget {
+	id: string;
+	name: string;
+	/** Expense category ids (unknown / deleted ones are kept, and count nothing). */
+	categories: string[];
+	/** Positive integer minor units per month in `currency`. */
+	amount: number;
+	currency: string;
+	/** False for a lump sum paid once a month (no daily pace). */
+	paced: boolean;
+	archived: boolean;
+	ts: string;
+}
+
 export interface Ledger {
 	book: Book;
 	accounts: Map<string, Account>;
@@ -80,6 +94,7 @@ export interface Ledger {
 	presets: Map<string, Preset>;
 	txs: Map<string, Tx>;
 	recons: Map<string, Recon>;
+	budgets: Map<string, Budget>;
 }
 
 export type TxKind = 'expense' | 'income' | 'transfer';
@@ -164,6 +179,7 @@ export function fold(ops: readonly Op[]): Ledger {
 	const presets = new Map<string, Preset>();
 	const txs = new Map<string, Tx>();
 	const recons = new Map<string, Recon>();
+	const budgets = new Map<string, Budget>();
 	const txOps: TxOp[] = [];
 	const reconOps: ReconOp[] = [];
 
@@ -209,6 +225,22 @@ export function fold(ops: readonly Op[]): Ledger {
 					id: op.id,
 					name: op.data.name,
 					kind: op.data.kind,
+					archived: Boolean(op.data.archived),
+					ts: op.ts
+				});
+				break;
+			}
+			case 'budget': {
+				const currency = op.data.currency.toUpperCase();
+				const amount = fromDecimal(op.data.amount, currency);
+				if (amount === null || amount <= 0) break;
+				budgets.set(op.id, {
+					id: op.id,
+					name: op.data.name,
+					categories: [...op.data.categories],
+					amount,
+					currency,
+					paced: op.data.paced !== false,
 					archived: Boolean(op.data.archived),
 					ts: op.ts
 				});
@@ -284,7 +316,7 @@ export function fold(ops: readonly Op[]): Ledger {
 		recons.set(op.id, recon);
 	}
 
-	return { book, accounts, categories, presets, txs, recons };
+	return { book, accounts, categories, presets, txs, recons, budgets };
 }
 
 /**

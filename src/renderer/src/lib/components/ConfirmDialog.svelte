@@ -100,6 +100,10 @@
 	}
 	p {
 		margin: 0;
+		/* Extension confirmations list one change per line. */
+		white-space: pre-line;
+		max-height: 50vh;
+		overflow-y: auto;
 		font-size: 13.5px;
 		line-height: 1.55;
 		color: var(--text-muted);

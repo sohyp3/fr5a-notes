@@ -1,0 +1,81 @@
+import { describe, expect, it } from 'vitest';
+import type { ExtToolDef } from '../../../../shared/extApi';
+import type { Tool } from '../harness/tools';
+import { aiContext, bridgeExtTools, parseNoteList, toolPrefix, validateExtTools } from './extTools';
+
+const tool = (name: string, run: ExtToolDef['run'] = async () => 'ok'): ExtToolDef => ({
+	name,
+	description: 'd',
+	parameters: { type: 'object', properties: {} },
+	run
+});
+
+/** Host tools over a fixed set of readable notes, recording what was read. */
+function hostTools(readable: Record<string, string>, reads: string[] = []): Tool[] {
+	return [
+		{
+			def: { name: 'list_notes', description: '', parameters: {} },
+			run: async (a) => {
+				const folder = String(a.folder ?? '');
+				const rows = Object.keys(readable)
+					.filter((id) => !folder || id.startsWith(`${folder}/`))
+					.map((id) => `- ${id} — ${id.split('/').pop()}`);
+				return rows.length ? rows.join('\n') : 'No notes.';
+			}
+		},
+		{
+			def: { name: 'read_note', description: '', parameters: {} },
+			run: async (a) => {
+				reads.push(String(a.id));
+				return readable[String(a.id)] ?? 'nope';
+			}
+		}
+	];
+}
+
+describe('extension AI tools', () => {
+	it('names tools under the extension id', () => {
+		expect(toolPrefix('my-ext')).toBe('my_ext_');
+		expect(validateExtTools([tool('money_add')], 'money')).toHaveLength(1);
+		expect(() => validateExtTools([tool('read_note')], 'money')).toThrow(/money_<name>/);
+		expect(() => validateExtTools([tool('money_')], 'money')).toThrow();
+		expect(() => validateExtTools([tool('money_a'), tool('money_a')], 'money')).toThrow(
+			/Duplicate/
+		);
+		expect(() => validateExtTools([{ name: 'money_x' }], 'money')).toThrow(/Invalid/);
+		expect(() => validateExtTools('x', 'money')).toThrow(/array/);
+	});
+
+	it('parses list_notes rows inside a folder', () => {
+		const text = '- Money/A/log-1.md — Money log · A\n- Money/AB/log.md — x\n- Other.md — y';
+		expect(parseNoteList(text, 'Money/A')).toEqual(['Money/A/log-1.md']);
+		expect(parseNoteList('No notes.', 'Money')).toEqual([]);
+		expect(parseNoteList('- a — b.md — c', '')).toEqual(['a — b.md']);
+	});
+
+	it('reads only what the chat may read, through read_note', async () => {
+		const reads: string[] = [];
+		const ai = aiContext(hostTools({ 'Money/P/log-1.md': 'LOG' }, reads));
+		expect(await ai.readable('/Money/P/')).toEqual(['Money/P/log-1.md']);
+		expect(await ai.read('Money/P/log-1.md')).toBe('LOG');
+		expect(await ai.read('Money/Hidden/log-1.md')).toBeNull();
+		expect(reads).toEqual(['Money/P/log-1.md']);
+		expect(await aiContext([]).read('x.md')).toBeNull();
+	});
+
+	it('bridges runs and turns errors into text for the model', async () => {
+		const [ok, bad] = bridgeExtTools(
+			[
+				tool('money_ok', async (a, ai) => `${String(a.x)}:${(await ai.readable('')).length}`),
+				tool('money_bad', async () => {
+					throw new Error('boom');
+				})
+			],
+			hostTools({ 'n.md': '' })
+		);
+		expect(ok.def.name).toBe('money_ok');
+		expect(await ok.run({ x: 1 })).toBe('1:1');
+		expect(await bad.run({})).toBe('money_bad failed: boom');
+		expect(bridgeExtTools([], [])).toEqual([]);
+	});
+});

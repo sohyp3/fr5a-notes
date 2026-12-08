@@ -17,6 +17,7 @@ import { folderPrivacy } from '../harness/privacy';
 import { ICONS, type IconName } from '../icons';
 import { platform } from '../platform';
 import { getAppState } from '../stores/app.svelte';
+import { bridgeExtTools, validateExtTools } from './extTools';
 import { extensions, loadExtState, saveExtState, type AppExtension } from './registry';
 
 const REFRESH_DEBOUNCE_MS = 300;
@@ -100,7 +101,7 @@ export function resolveExtIcon(name: string): IconName {
 	return Object.prototype.hasOwnProperty.call(ICONS, name) ? (name as IconName) : 'puzzle';
 }
 
-function validateDefinition(raw: unknown): ExtDefinition {
+function validateDefinition(raw: unknown, extId: string): ExtDefinition {
 	if (typeof raw !== 'object' || raw === null || Array.isArray(raw))
 		throw new Error('Extension entry must define an object.');
 	const def = raw as Record<string, unknown>;
@@ -138,6 +139,7 @@ function validateDefinition(raw: unknown): ExtDefinition {
 	}
 	if (def.activate !== undefined && typeof def.activate !== 'function')
 		throw new Error('Extension activate hook must be a function.');
+	if (def.tools !== undefined) validateExtTools(def.tools, extId);
 	return raw as ExtDefinition;
 }
 
@@ -166,6 +168,9 @@ export function toAppExtension(
 			mount: (el) => s.mount(el, host)
 		})),
 		ownedFolders,
+		...(def.tools?.length
+			? { tools: (hostTools) => bridgeExtTools(def.tools ?? [], hostTools) }
+			: {}),
 		activate: () => {
 			let clean: void | (() => void);
 			try {
@@ -532,7 +537,7 @@ async function loadOne(ext: InstalledExt): Promise<void> {
 		if (!platform.extensionFileUrl)
 			throw new Error('This host does not support loading extension files.');
 		const url = await platform.extensionFileUrl(id, ext.manifest.main);
-		const def = validateDefinition(await runScript(url));
+		const def = validateDefinition(await runScript(url), id);
 
 		let owned = $state.raw<string[]>([]);
 		const host = createHost(ext.manifest, {

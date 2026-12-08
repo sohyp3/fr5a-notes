@@ -59,6 +59,20 @@ export interface ReconData {
 	adjustment?: string;
 }
 
+/** A monthly spending budget over one or more expense categories. */
+export interface BudgetData {
+	name: string;
+	/** Expense category ids the budget covers (at least one). */
+	categories: string[];
+	/** Monthly amount, a positive canonical decimal string in `currency`. */
+	amount: string;
+	/** Only spending in this currency counts against the budget. */
+	currency: string;
+	/** `false`: paid in one go (rent, bills), so it has no daily pace. Unset = paced. */
+	paced?: boolean;
+	archived?: boolean;
+}
+
 export type DelData = Record<string, never>;
 
 export interface BaseOp {
@@ -98,6 +112,11 @@ export interface ReconOp extends BaseOp {
 	data: ReconData;
 }
 
+export interface BudgetOp extends BaseOp {
+	kind: 'budget';
+	data: BudgetData;
+}
+
 export interface DelOp extends BaseOp {
 	kind: 'del';
 	data: DelData;
@@ -109,7 +128,8 @@ export interface UnknownOp extends BaseOp {
 	opaque: true;
 }
 
-export type KnownOp = BookOp | AccountOp | CategoryOp | PresetOp | TxOp | ReconOp | DelOp;
+export type KnownOp =
+	BookOp | AccountOp | CategoryOp | PresetOp | TxOp | ReconOp | BudgetOp | DelOp;
 export type Op = KnownOp | UnknownOp;
 
 /** Type guard narrowing an `Op` to a known ledger op (excluding opaque future ops). */
@@ -275,6 +295,31 @@ function parseKnownOp(
 			};
 			if (d.adjustment !== undefined) data.adjustment = d.adjustment;
 			return { ts, kind: 'recon', id, data, file };
+		}
+		case 'budget': {
+			if (
+				!isNonEmptyString(d.name) ||
+				!Array.isArray(d.categories) ||
+				d.categories.length === 0 ||
+				!d.categories.every(isNonEmptyString) ||
+				typeof d.amount !== 'string' ||
+				!POSITIVE_DECIMAL_RE.test(d.amount.trim()) ||
+				!isNonEmptyString(d.currency) ||
+				fromDecimal(d.amount.trim(), d.currency.trim()) === null ||
+				(d.paced !== undefined && typeof d.paced !== 'boolean') ||
+				(d.archived !== undefined && typeof d.archived !== 'boolean')
+			) {
+				return null;
+			}
+			const data: BudgetData = {
+				name: d.name,
+				categories: [...new Set(d.categories as string[])],
+				amount: d.amount.trim(),
+				currency: d.currency.trim()
+			};
+			if (d.paced !== undefined) data.paced = d.paced;
+			if (d.archived !== undefined) data.archived = d.archived;
+			return { ts, kind: 'budget', id, data, file };
 		}
 		case 'del': {
 			return { ts, kind: 'del', id, data: {}, file };

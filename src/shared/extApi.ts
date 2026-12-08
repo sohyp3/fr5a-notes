@@ -84,6 +84,36 @@ export interface ExtDefinition {
 	settings?: ExtSettingsDef[];
 	/** Optional startup hook; may return a cleanup function run on uninstall/unload. */
 	activate?(host: ExtensionHost): void | (() => void);
+	/** Optional AI tools offered to the chat's model (when the provider takes tools). */
+	tools?: ExtToolDef[];
+}
+
+/**
+ * An AI tool contributed by an installed extension. The host hands it to the model next to its
+ * own tools; the text `run` resolves with goes back to the model. A tool that changes data asks
+ * the user first (e.g. `host.ui.confirm`): the host does not review extension tool calls.
+ */
+export interface ExtToolDef {
+	/** `<extension id>_<name>` (dashes in the id as `_`), lowercase letters, digits and `_`. */
+	name: string;
+	/** What the tool does and when to use it, for the model. */
+	description: string;
+	/** JSON Schema of the arguments object (`{ type: 'object', properties, required }`). */
+	parameters: Record<string, unknown>;
+	/** Run one call with the model's arguments. */
+	run(args: Record<string, unknown>, ai: ExtAiContext): Promise<string>;
+}
+
+/**
+ * What this chat may read, for an extension tool. Both go through the host's own guarded
+ * `list_notes` / `read_note`, so "hidden from cloud AI", encrypted-note rules and the chat's
+ * mentions apply, and reading an encrypted note keeps the chat on the device.
+ */
+export interface ExtAiContext {
+	/** Ids of the notes under `folder` this chat may read. */
+	readable(folder: string): Promise<string[]>;
+	/** A readable note's text, or `null` when this chat may not read it. */
+	read(id: string): Promise<string | null>;
 }
 
 /** Summary metadata of a workspace note exposed to extensions. */

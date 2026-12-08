@@ -3,6 +3,7 @@
  * Money folder; the UI itself lives in `app.js`, loaded when the view first opens.
  */
 import type { MoneyApp } from './app';
+import { moneyTools } from './aiTools';
 import { defineExtension, type ExtensionHost } from './host';
 import { cleanRootPath, DEFAULT_ROOT } from './root';
 
@@ -34,7 +35,10 @@ function mountMoney(el: HTMLElement, host: ExtensionHost): () => void {
 	};
 }
 
+let activeHost: ExtensionHost | null = null;
+
 defineExtension({
+	tools: moneyTools(() => activeHost),
 	views: [
 		{
 			id: 'money',
@@ -45,6 +49,7 @@ defineExtension({
 	],
 	activate(host) {
 		let alive = true;
+		activeHost = host;
 		// Claim the root folder at startup so Money logs stay hidden from Notes before the view opens.
 		host.notes.own([DEFAULT_ROOT]);
 		void host.state
@@ -59,6 +64,7 @@ defineExtension({
 			});
 		return () => {
 			alive = false;
+			if (activeHost === host) activeHost = null;
 		};
 	}
 });

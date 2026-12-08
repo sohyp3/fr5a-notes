@@ -1027,3 +1027,107 @@ test('desktop: CSV export with a filter, bank CSV import, and re-import marks du
 	expect(pageErrors).toEqual([]);
 	await page.context().close();
 });
+
+// --- Budgets -----------------------------------------------------------------
+
+test('desktop: budgets show this month, pace, not-budgeted spending and jump to transactions', async ({
+	browser
+}, info) => {
+	test.skip(info.project.name !== 'phone 390x844', 'desktop context runs once');
+	const page = await desktopPage(browser);
+	const pageErrors: string[] = [];
+	page.on('pageerror', (err) => pageErrors.push(err.message));
+
+	await bootWithSeededMoney(page, viewerLines());
+	const view = page.locator('.primary-view[data-view="ext.money.money"]');
+	const nav = view.getByRole('navigation', { name: 'Money sections' });
+	await nav.getByRole('button', { name: 'Budgets' }).click();
+	const budgets = view.getByRole('region', { name: 'Budgets' });
+	await expect(budgets).toContainText('No budgets yet');
+	// This month: Groceries 20.00, Eating out 20.00, nothing budgeted yet.
+	await expect(budgets).toContainText('Not budgeted');
+
+	await budgets.getByRole('button', { name: 'New budget' }).click();
+	const dialog = view.getByRole('dialog', { name: 'New budget' });
+	await dialog.getByLabel('Name').fill('Food');
+	await dialog.getByLabel('Amount each month').fill('100');
+	await dialog.getByRole('button', { name: 'Add budget' }).click();
+	await expect(dialog.getByRole('alert')).toHaveText('Pick at least one category');
+	await dialog.getByLabel('Groceries').check();
+	await dialog.getByRole('button', { name: 'Add budget' }).click();
+	await expect(dialog).toHaveCount(0);
+
+	const row = budgets.getByRole('button', { name: 'Edit Food' });
+	await expect(row).toContainText('$20.00');
+	await expect(row).toContainText('$80.00 left');
+	await expect(budgets).toContainText('of $100.00 budgeted');
+	const lines = await readDeviceLogLines(page);
+	expect(lines.some((l) => / budget b-\S+ .*"categories":\["c-groc"\]/.test(l))).toBe(true);
+
+	// Eating out is still not budgeted: budget it from there, as a lump sum.
+	await budgets.getByRole('button', { name: 'Budget it' }).click();
+	const second = view.getByRole('dialog', { name: 'New budget' });
+	await expect(second.getByLabel('Name')).toHaveValue('Eating out');
+	await expect(second.getByLabel('Eating out')).toBeChecked();
+	await second.getByLabel('Amount each month').fill('10');
+	await second.getByLabel('Spread across the month').uncheck();
+	await second.getByRole('button', { name: 'Add budget' }).click();
+	const eat = budgets.getByRole('button', { name: 'Edit Eating out' });
+	await expect(eat).toContainText('$10.00 over');
+	await expect(eat).toContainText('once a month');
+	await expect(budgets).not.toContainText('Not budgeted');
+
+	// Last month: Food used 30.00 of 100.
+	await budgets.getByRole('button', { name: 'Previous month' }).click();
+	await expect(row).toContainText('$30.00');
+	await budgets.getByRole('button', { name: 'This month' }).click();
+
+	// Edit, then jump to the budget's transactions for the month.
+	await row.click();
+	const edit = view.getByRole('dialog', { name: 'Edit budget' });
+	await edit.getByLabel('Amount each month').fill('25');
+	await edit.getByRole('button', { name: 'Save' }).click();
+	await expect(row).toContainText('$5.00 left');
+	await budgets.getByRole('button', { name: 'Transactions for Food' }).click();
+	const footer = view.locator('footer[aria-label="Summary"]');
+	await expect(footer).toContainText('2 transactions');
+	await expect(footer).toContainText('Out $20.00');
+
+	// Delete from the editor.
+	await nav.getByRole('button', { name: 'Budgets' }).click();
+	await budgets.getByRole('button', { name: 'Edit Eating out' }).click();
+	await view
+		.getByRole('dialog', { name: 'Edit budget' })
+		.getByRole('button', { name: 'Delete' })
+		.click();
+	await page.getByRole('alertdialog').getByRole('button', { name: 'Delete', exact: true }).click();
+	await expect(budgets.getByRole('button', { name: 'Edit Eating out' })).toHaveCount(0);
+	expect(pageErrors).toEqual([]);
+});
+
+test('phone: budgets from the bottom tab bar, edited in a sheet', async ({ page }, info) => {
+	test.skip(info.project.name !== 'phone 390x844', 'phone layout only');
+	const pageErrors: string[] = [];
+	page.on('pageerror', (err) => pageErrors.push(err.message));
+
+	await bootWithSeededMoney(page, viewerLines());
+	const view = page.locator('.primary-view[data-view="ext.money.money"]');
+	await view
+		.getByRole('navigation', { name: 'Money sections' })
+		.getByRole('button', { name: 'Budgets' })
+		.click();
+	const budgets = view.getByRole('region', { name: 'Budgets' });
+	await budgets.getByRole('button', { name: 'New budget' }).click();
+	const sheet = view.getByRole('dialog', { name: 'New budget' });
+	await sheet.getByLabel('Name').fill('Groceries');
+	await sheet.getByLabel('Amount each month').fill('200');
+	await sheet.getByLabel('Groceries').check();
+	await sheet.getByRole('button', { name: 'Add budget' }).click();
+	await expect(sheet).toHaveCount(0);
+	await expect(budgets.getByRole('button', { name: 'Edit Groceries' })).toContainText(
+		'$180.00 left'
+	);
+	const box = await budgets.boundingBox();
+	expect(box!.width).toBeLessThanOrEqual(390);
+	expect(pageErrors).toEqual([]);
+});

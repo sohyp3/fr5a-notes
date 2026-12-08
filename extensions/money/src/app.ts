@@ -3,12 +3,15 @@
  * the first time the Money view opens, so startup only pays for the small bootstrap.
  */
 import { mount, unmount } from 'svelte';
+import { runTool } from './ai';
 import App from './App.svelte';
 import type { ExtensionHost } from './host';
 
 /** What `app.js` passes to `__fr5a.define`. */
 export interface MoneyApp {
 	mountApp(el: HTMLElement, host: ExtensionHost): () => void;
+	/** Run one AI tool call (`aiTools.ts`). */
+	runTool: typeof runTool;
 }
 
 const app: MoneyApp = {
@@ -17,7 +20,8 @@ const app: MoneyApp = {
 		return () => {
 			void unmount(instance);
 		};
-	}
+	},
+	runTool
 };
 
 globalThis.__fr5a.define(app);
