@@ -2,9 +2,18 @@
  * Build a first-party extension under `extensions/<name>/` into `out/ext/<name>.fr5ax`.
  * Usage: `bun run ext <name>` (or `bun scripts/build-ext.ts <name>`).
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	statSync,
+	writeFileSync
+} from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { build } from 'vite';
 import { detectPolyfills, extBuild } from '../extensions/vite.ext.config';
 import { parseExtPackage } from '../src/shared/extPackage';
@@ -13,6 +22,54 @@ const REPO_ROOT = resolve(import.meta.dirname, '..');
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isInsideDir(baseDir: string, targetPath: string): boolean {
+	const rel = relative(baseDir, targetPath);
+	return Boolean(rel) && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+}
+
+function resolveManifestAgent(
+	rawAgent: unknown,
+	extDir: string,
+	manifestPath: string
+): Record<string, unknown> {
+	if (!isPlainRecord(rawAgent)) {
+		throw new Error(`"agent" in ${manifestPath} must be an object.`);
+	}
+	const hasDocFile = Object.prototype.hasOwnProperty.call(rawAgent, 'docFile');
+	if (!hasDocFile) {
+		return rawAgent;
+	}
+	const hasDoc =
+		Object.prototype.hasOwnProperty.call(rawAgent, 'doc') && rawAgent.doc !== undefined;
+	if (hasDoc) {
+		throw new Error(`"agent" in ${manifestPath} cannot specify both "doc" and "docFile".`);
+	}
+	const docFile = rawAgent.docFile;
+	if (typeof docFile !== 'string' || !docFile.trim()) {
+		throw new Error(`"agent.docFile" in ${manifestPath} must be a non-empty string.`);
+	}
+	const docPath = resolve(extDir, docFile);
+	if (!isInsideDir(extDir, docPath)) {
+		throw new Error(`"agent.docFile" in ${manifestPath} must stay inside ${extDir}.`);
+	}
+	if (!existsSync(docPath)) {
+		throw new Error(`Agent doc file not found: ${docPath}`);
+	}
+	const realExtDir = realpathSync(extDir);
+	const realDocPath = realpathSync(docPath);
+	if (!isInsideDir(realExtDir, realDocPath)) {
+		throw new Error(`"agent.docFile" in ${manifestPath} must stay inside ${extDir}.`);
+	}
+	if (!statSync(realDocPath).isFile()) {
+		throw new Error(`Agent doc path is not a file: ${docPath}`);
+	}
+	const doc = readFileSync(realDocPath, 'utf8');
+	const nextAgent: Record<string, unknown> = { doc };
+	if (rawAgent.folders !== undefined) nextAgent.folders = rawAgent.folders;
+	if (rawAgent.marker !== undefined) nextAgent.marker = rawAgent.marker;
+	return nextAgent;
 }
 
 function formatKb(bytes: number): string {
@@ -47,8 +104,11 @@ async function main(): Promise<void> {
 		process.exit(1);
 	}
 
-	// `entries` and `alias` are build-only keys; the package's manifest never carries them.
-	const { entries: rawEntries, alias: rawAlias, ...manifest } = rawManifest;
+	// `entries` and `alias` are build-only keys; `agent.docFile` is resolved into `agent.doc`.
+	const { entries: rawEntries, alias: rawAlias, agent: rawAgent, ...manifest } = rawManifest;
+	if (rawAgent !== undefined) {
+		manifest.agent = resolveManifestAgent(rawAgent, extDir, manifestPath);
+	}
 	const alias: Record<string, string> = {};
 	if (rawAlias !== undefined) {
 		if (!isPlainRecord(rawAlias)) {

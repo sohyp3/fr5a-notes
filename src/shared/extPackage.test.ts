@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { EXT_API, type ExtPackageFile } from './extApi';
-import { compareVersions, MAX_EXT_BYTES, MAX_EXT_FILES, parseExtPackage } from './extPackage';
+import {
+	compareVersions,
+	MAX_AGENT_DOC_BYTES,
+	MAX_EXT_BYTES,
+	MAX_EXT_FILES,
+	parseExtPackage
+} from './extPackage';
 
 function validPackage(overrides?: {
 	format?: unknown;
@@ -54,6 +60,8 @@ describe('parseExtPackage', () => {
 			}
 		};
 		expect(res.pkg).toEqual(expected);
+		expect(res.pkg.manifest.agent).toBeUndefined();
+		expect('agent' in res.pkg.manifest).toBe(false);
 	});
 
 	it('accepts minimal manifests without optional fields and boundary id lengths', () => {
@@ -217,6 +225,165 @@ describe('parseExtPackage', () => {
 
 		const badDesc = parseExtPackage(validPackage({ manifest: { description: 42 } }));
 		expect(badDesc.ok).toBe(false);
+	});
+
+	it('accepts valid manifest.agent with doc only and normalizes doc, folders, and marker', () => {
+		const docOnly = parseExtPackage(
+			validPackage({
+				manifest: {
+					agent: {
+						doc: '  # Guide\n\nRead carefully.\n  ',
+						folders: [],
+						unknownKey: 'dropped'
+					}
+				}
+			})
+		);
+		expect(docOnly.ok).toBe(true);
+		if (docOnly.ok) {
+			expect(docOnly.pkg.manifest.agent).toEqual({
+				doc: '# Guide\n\nRead carefully.'
+			});
+		}
+
+		const full = parseExtPackage(
+			validPackage({
+				manifest: {
+					agent: {
+						doc: '# NotesExt Guide',
+						folders: [
+							'/NotesExt/',
+							'NotesExt/Sub',
+							'NotesExt',
+							'  /My Folder/  ',
+							'///NotesExt/Sub///'
+						],
+						marker: '  <!-- fr5a-ext: 1 -->  ',
+						extra: true
+					}
+				}
+			})
+		);
+		expect(full.ok).toBe(true);
+		if (full.ok) {
+			expect(full.pkg.manifest.agent).toEqual({
+				doc: '# NotesExt Guide',
+				folders: ['NotesExt', 'NotesExt/Sub', 'My Folder'],
+				marker: '<!-- fr5a-ext: 1 -->'
+			});
+		}
+
+		// Boundary values: exact 16 KiB trimmed doc, 16 folders, 200-char marker.
+		const boundary = parseExtPackage(
+			validPackage({
+				manifest: {
+					agent: {
+						doc: `  ${'a'.repeat(MAX_AGENT_DOC_BYTES)}  `,
+						folders: Array.from({ length: 16 }, (_, i) => `Folder${i}`),
+						marker: 'm'.repeat(200)
+					}
+				}
+			})
+		);
+		expect(boundary.ok).toBe(true);
+	});
+
+	it('refuses invalid manifest.agent objects and docs', () => {
+		for (const badAgent of [null, [], 'guide', 42, true]) {
+			const res = parseExtPackage(validPackage({ manifest: { agent: badAgent } }));
+			expect(res.ok).toBe(false);
+			if (!res.ok) expect(res.error).toBe('Extension agent metadata must be an object.');
+		}
+
+		for (const badDoc of [undefined, '', '   \n\t  ', 123, null, {}]) {
+			const res = parseExtPackage(validPackage({ manifest: { agent: { doc: badDoc } } }));
+			expect(res.ok).toBe(false);
+			if (!res.ok) expect(res.error).toBe('Extension agent doc must be non-empty text.');
+		}
+
+		const overAscii = parseExtPackage(
+			validPackage({ manifest: { agent: { doc: 'a'.repeat(MAX_AGENT_DOC_BYTES + 1) } } })
+		);
+		expect(overAscii.ok).toBe(false);
+		if (!overAscii.ok)
+			expect(overAscii.error).toBe('Extension agent doc is too large (maximum 16 KB).');
+
+		// Multi-byte UTF-8: 'é' is 2 bytes, pushing trimmed doc to 16 KiB + 1 byte.
+		const overUtf8 = parseExtPackage(
+			validPackage({ manifest: { agent: { doc: `${'a'.repeat(MAX_AGENT_DOC_BYTES - 1)}é` } } })
+		);
+		expect(overUtf8.ok).toBe(false);
+		if (!overUtf8.ok)
+			expect(overUtf8.error).toBe('Extension agent doc is too large (maximum 16 KB).');
+	});
+
+	it('refuses invalid manifest.agent folders and markers', () => {
+		for (const badFolders of ['NotesExt', {}, 42, null, [123], [null]]) {
+			const res = parseExtPackage(
+				validPackage({ manifest: { agent: { doc: '# Guide', folders: badFolders } } })
+			);
+			expect(res.ok).toBe(false);
+		}
+
+		const tooManyFolders = parseExtPackage(
+			validPackage({
+				manifest: {
+					agent: {
+						doc: '# Guide',
+						folders: Array.from({ length: 17 }, (_, i) => `F${i}`)
+					}
+				}
+			})
+		);
+		expect(tooManyFolders.ok).toBe(false);
+		if (!tooManyFolders.ok) expect(tooManyFolders.error).toMatch(/too many/i);
+
+		const badFolderPaths = [
+			'',
+			'/',
+			'///',
+			'   ',
+			'/   /',
+			'Notes//Sub',
+			'Notes/ /Sub',
+			'..',
+			'../secret',
+			'Notes/../Other',
+			'.',
+			'./Notes',
+			'Notes\\Sub',
+			'Notes\nEvil',
+			'Notes\rEvil',
+			'Notes\0Evil',
+			'Notes\tEvil'
+		];
+		for (const folder of badFolderPaths) {
+			const res = parseExtPackage(
+				validPackage({ manifest: { agent: { doc: '# Guide', folders: [folder] } } })
+			);
+			expect(res.ok).toBe(false);
+			if (!res.ok) expect(res.error).toMatch(/folder/i);
+		}
+
+		const badMarkers: unknown[] = [
+			'',
+			'   ',
+			'line1\nline2',
+			'line1\rline2',
+			'line1\r\nline2',
+			'<!-- trailing newline -->\n',
+			'm'.repeat(201),
+			123,
+			null,
+			['<!-- x -->']
+		];
+		for (const marker of badMarkers) {
+			const res = parseExtPackage(
+				validPackage({ manifest: { agent: { doc: '# Guide', marker } } })
+			);
+			expect(res.ok).toBe(false);
+			if (!res.ok) expect(res.error).toMatch(/marker/i);
+		}
 	});
 });
 

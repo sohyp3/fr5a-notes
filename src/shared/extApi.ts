@@ -9,6 +9,16 @@ export const EXT_API = 1;
 /** Optional host capabilities an extension manifest may request. */
 export type ExtPermission = 'widget';
 
+/** Optional AI agent guide and file-matching hints shipped in a `.fr5ax` manifest. */
+export interface ExtAgentMeta {
+	/** Small Markdown guide (<= 16 KiB) explaining this extension's files and safe read/write rules for AI agents. */
+	doc: string;
+	/** Default workspace folder prefixes managed by this extension (e.g. `['NotesExt']`). */
+	folders?: string[];
+	/** Optional file marker identifying this extension's files (e.g. `'<!-- fr5a-ext: 1 -->'`). */
+	marker?: string;
+}
+
 /** Metadata describing an installable extension inside a `.fr5ax` package. */
 export interface ExtManifest {
 	/** Unique slug (`/^[a-z][a-z0-9-]{1,39}$/`); registered in the host as `ext.<id>`. */
@@ -25,6 +35,8 @@ export interface ExtManifest {
 	description?: string;
 	/** Optional host permissions requested by the extension. */
 	permissions?: ExtPermission[];
+	/** Optional Markdown guide and workspace hints for AI agents. */
+	agent?: ExtAgentMeta;
 }
 
 /** On-disk JSON shape of a `.fr5ax` installable extension package file. */
