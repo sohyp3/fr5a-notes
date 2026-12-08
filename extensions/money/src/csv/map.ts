@@ -258,9 +258,23 @@ export function planOwnImport(ledger: Ledger, rows: readonly (readonly string[])
 		const to = ref(toName, toIsAccount, currency, catKind);
 
 		const view = withCreates(ledger, creates);
-		const amount = fromDecimal(amountText, currency);
-		const toCur = view.accounts.get(to)?.currency ?? currency;
-		const cross = fromIsAccount && toIsAccount && toCur !== currency;
+		const fromCur = fromIsAccount ? (view.accounts.get(from)?.currency ?? currency) : null;
+		const toCur = toIsAccount ? (view.accounts.get(to)?.currency ?? currency) : null;
+		const expectedCur = fromCur ?? toCur ?? currency;
+		const rollback = (msg: string) => {
+			creates.splice(createsBefore);
+			for (const [k, v] of [...createdBy]) {
+				if (!creates.some((c) => c.key === v)) createdBy.delete(k);
+			}
+			errors.push({ line, error: msg });
+		};
+		if (expectedCur !== currency) {
+			const accName = fromCur !== null ? fromName : toName;
+			rollback(`Account “${accName}” uses ${expectedCur}, not ${currency}`);
+			continue;
+		}
+		const amount = fromDecimal(amountText, expectedCur);
+		const cross = fromIsAccount && toIsAccount && toCur !== null && toCur !== expectedCur;
 		const toAmount = cross && toAmountText ? fromDecimal(toAmountText, toCur) : null;
 		const problem = validateTx(view, {
 			date,
@@ -270,16 +284,12 @@ export function planOwnImport(ledger: Ledger, rows: readonly (readonly string[])
 			...(cross ? { toAmount } : {})
 		});
 		if (problem) {
-			creates.splice(createsBefore);
-			for (const [k, v] of [...createdBy]) {
-				if (!creates.some((c) => c.key === v)) createdBy.delete(k);
-			}
-			errors.push({ line, error: problem });
+			rollback(problem);
 			continue;
 		}
 
-		const data: TxData = { date, amount: toDecimal(amount!, currency), from, to };
-		if (cross && toAmount !== null) data.toAmount = toDecimal(toAmount, toCur);
+		const data: TxData = { date, amount: toDecimal(amount!, expectedCur), from, to };
+		if (cross && toAmount !== null) data.toAmount = toDecimal(toAmount, toCur!);
 		if (note) data.note = note;
 		const existing = id ? ledger.txs.get(id) : undefined;
 		if (existing?.recon !== undefined) data.recon = existing.recon;
@@ -362,6 +372,18 @@ export function detectDateFormats(samples: readonly string[]): DateFormat[] {
 	return best === 0 ? [] : DATE_FORMATS.filter((_, i) => counts[i] === best);
 }
 
+const CURRENCY_SYM_RE = /(?:[A-Z]{1,3}\$|[$€£¥₹₩₪₫₱฿₽₺₴₦₲₵₡₭₮]|(?:Rs|Fr|kr)\.?|zł|RM|Rp)/;
+const LEAD_CURRENCY_RE = new RegExp(
+	`^(?:${CURRENCY_SYM_RE.source}(?=[\\s\\u00a0\\u202f+\\-−\\d.,])|[A-Z]{3}[\\s\\u00a0\\u202f]+(?=[+\\-−\\d.,]))`
+);
+const TRAIL_CURRENCY_RE = new RegExp(
+	`(?:(?:[\\s\\u00a0\\u202f]+|(?<=[\\d.,]))${CURRENCY_SYM_RE.source}|[\\s\\u00a0\\u202f]+[A-Z]{3})$`
+);
+const GROUPED_SPACE_RE = /^\d{1,3}(?:[\s\u00a0\u202f']\d{3})+(?:[.,]\d+)?$/;
+const PLAIN_NUM_RE = /^(?:\d+(?:[.,]\d+)*|[.,]\d+)$/;
+const THOUSANDS_DOT_RE = /^[1-9]\d{0,2}(?:\.\d{3})+$/;
+const THOUSANDS_COMMA_RE = /^[1-9]\d{0,2}(?:,\d{3})+$/;
+
 /**
  * Parse a bank amount into signed minor units: `-12.50`, `12,50`, `1,234.56`, `1.234,56`,
  * `1 234,56`, `(12.50)`, `12.50-`, currency symbols and codes. Null when it isn't a number
@@ -373,13 +395,47 @@ export function parseBankAmount(text: string, currency: string): number | null {
 	let neg = false;
 	if (/^\(.*\)$/.test(t)) {
 		neg = true;
-		t = t.slice(1, -1);
+		t = t.slice(1, -1).trim();
 	}
-	t = t.replace(/[\s\u00a0\u202f']/g, '');
-	if (/^[-−]/.test(t.replace(/^[^\d\-−+.,]+/, ''))) neg = !neg;
-	else if (/[-−]$/.test(t)) neg = !neg;
-	t = t.replace(/[^\d.,]/g, '');
-	if (!/\d/.test(t)) return null;
+	// Strip at most one leading/trailing sign and one leading/trailing currency marker.
+	const stripSign = () => {
+		if (/^[-−]/.test(t)) {
+			neg = !neg;
+			t = t.slice(1).trim();
+			return true;
+		}
+		if (/^\+/.test(t)) {
+			t = t.slice(1).trim();
+			return true;
+		}
+		return false;
+	};
+	const hadLeadSign = stripSign();
+	if (LEAD_CURRENCY_RE.test(t)) {
+		t = t.replace(LEAD_CURRENCY_RE, '').trim();
+		if (!hadLeadSign) stripSign();
+	}
+	let hadTrailSign = false;
+	if (/[-−]$/.test(t)) {
+		neg = !neg;
+		t = t.slice(0, -1).trim();
+		hadTrailSign = true;
+	} else if (/\+$/.test(t)) {
+		t = t.slice(0, -1).trim();
+		hadTrailSign = true;
+	}
+	if (TRAIL_CURRENCY_RE.test(t)) {
+		t = t.replace(TRAIL_CURRENCY_RE, '').trim();
+		if (!hadTrailSign && /[-−]$/.test(t)) {
+			neg = !neg;
+			t = t.slice(0, -1).trim();
+		}
+	}
+	if (GROUPED_SPACE_RE.test(t)) {
+		t = t.replace(/[\s\u00a0\u202f']/g, '');
+	} else if (!PLAIN_NUM_RE.test(t)) {
+		return null;
+	}
 
 	const digits = currencyDigits(currency);
 	const lastDot = t.lastIndexOf('.');
@@ -387,13 +443,21 @@ export function parseBankAmount(text: string, currency: string): number | null {
 	let decimal: '.' | ',' | null = null;
 	if (lastDot !== -1 && lastComma !== -1) {
 		decimal = lastDot > lastComma ? '.' : ',';
+		const intPart = t.slice(0, decimal === '.' ? lastDot : lastComma);
+		const thRe = decimal === '.' ? THOUSANDS_COMMA_RE : THOUSANDS_DOT_RE;
+		if (!thRe.test(intPart)) return null;
 	} else if (lastDot !== -1 || lastComma !== -1) {
 		const sep = lastDot !== -1 ? '.' : ',';
-		const count = t.split(sep).length - 1;
-		const after = t.length - t.lastIndexOf(sep) - 1;
-		// One separator is a decimal point unless it groups thousands (three digits after it,
-		// more than the currency has).
-		decimal = count === 1 && !(after === 3 && digits < 3) ? sep : null;
+		const parts = t.split(sep);
+		if (parts.length > 2) {
+			const thRe = sep === '.' ? THOUSANDS_DOT_RE : THOUSANDS_COMMA_RE;
+			if (!thRe.test(t)) return null;
+			decimal = null;
+		} else {
+			const [left, right] = parts;
+			const isThousands = right.length === 3 && digits < 3 && /^[1-9]\d{0,2}$/.test(left);
+			decimal = isThousands ? null : sep;
+		}
 	}
 	const thousands = decimal === '.' ? ',' : decimal === ',' ? '.' : null;
 	let clean = t;
@@ -401,7 +465,7 @@ export function parseBankAmount(text: string, currency: string): number | null {
 	if (decimal === null) clean = clean.replace(/[.,]/g, '');
 	else if (decimal === ',') clean = clean.replace(',', '.');
 	if (!/^\d*\.?\d*$/.test(clean) || clean === '.') return null;
-	// Trailing zeros past the currency's digits are harmless (`12.500` USD).
+	// Trailing zeros past the currency's digits are harmless (`0.500` USD).
 	const dot = clean.indexOf('.');
 	if (dot !== -1) {
 		let frac = clean.slice(dot + 1);
@@ -458,34 +522,44 @@ export function columnNames(
 /** A first guess at the mapping from header names and sample values. */
 export function guessMapping(rows: readonly (readonly string[])[], skip = 0): BankMapping {
 	const first = rows[skip] ?? [];
-	const header = first.length > 0 && first.every((c) => parseBankAmount(c, 'USD') === null);
+	const header =
+		first.length > 0 &&
+		first.every((c) => parseBankAmount(c, 'USD') === null && detectDateFormats([c]).length === 0);
 	const names = header ? first.map((c) => c.replace(/^\uFEFF/, '').toLowerCase()) : [];
 	const data = dataRows(rows, { skip, header }).slice(0, 50);
 	const width = Math.max(0, ...data.map((r) => r.length), first.length);
 	const cols = Array.from({ length: width }, (_, i) => i);
 
-	let date = findCol(names, /date|datum|fecha|posted|booking|valuta/i);
+	const dateHeadRe = /date|datum|fecha|posted|booking|valuta/i;
+	let date = findCol(names, dateHeadRe);
 	if (date === -1)
 		date = cols.find((i) => detectDateFormats(data.map((r) => r[i] ?? '')).length > 0) ?? 0;
 	const formats = detectDateFormats(data.map((r) => r[date] ?? ''));
 
 	const debit = findCol(names, /debit|withdraw|paid out|money out|outflow|\bout\b|soll|charge/i);
 	const credit = findCol(names, /credit|deposit|paid in|money in|inflow|\bin\b|haben/i, debit);
-	let amount = findCol(names, /amount|betrag|importe|montant|value|sum/i);
+	let note = findCol(
+		names,
+		/desc|memo|narrat|payee|details|reference|text|verwendung|concept|libell|name/i
+	);
+	let amount = names.findIndex(
+		(h, i) =>
+			i !== date &&
+			!dateHeadRe.test(h.trim()) &&
+			/amount|betrag|importe|montant|value|sum/i.test(h.trim())
+	);
 	const split = amount === -1 && debit !== -1 && credit !== -1;
 	if (amount === -1 && !split) {
 		amount =
 			cols.find(
 				(i) =>
 					i !== date &&
-					data.length > 0 &&
+					i !== note &&
+					data.some((r) => (r[i] ?? '').trim() !== '') &&
+					detectDateFormats(data.map((r) => r[i] ?? '')).length === 0 &&
 					data.every((r) => !(r[i] ?? '').trim() || parseBankAmount(r[i], 'USD') !== null)
 			) ?? Math.min(1, Math.max(0, width - 1));
 	}
-	let note = findCol(
-		names,
-		/desc|memo|narrat|payee|details|reference|text|verwendung|concept|libell|name/i
-	);
 	if (note === -1) {
 		note =
 			cols.find(

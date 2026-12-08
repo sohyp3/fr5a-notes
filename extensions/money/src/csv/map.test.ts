@@ -83,9 +83,22 @@ describe('amounts', () => {
 		expect(parseBankAmount('(12.50)', 'USD')).toBe(-1250);
 		expect(parseBankAmount('12.50-', 'USD')).toBe(-1250);
 		expect(parseBankAmount('$-3.5', 'USD')).toBe(-350);
+		expect(parseBankAmount('USD -3.50', 'USD')).toBe(-350);
+		expect(parseBankAmount('12.50 EUR', 'EUR')).toBe(1250);
+		expect(parseBankAmount('Rs. 12.50', 'INR')).toBe(1250);
+		expect(parseBankAmount('0.500', 'USD')).toBe(50);
+		expect(parseBankAmount('INV-9', 'USD')).toBeNull();
 		expect(parseBankAmount('12.500', 'USD')).toBe(1250000);
 		expect(parseBankAmount('1500', 'JPY')).toBe(1500);
 		expect(parseBankAmount('12.345', 'USD')).toBe(1234500);
+		expect(parseBankAmount('2026-01-15', 'USD')).toBeNull();
+		expect(parseBankAmount('15/01/2026', 'USD')).toBeNull();
+		expect(parseBankAmount('05.01.2026', 'USD')).toBeNull();
+		expect(parseBankAmount('Account 1', 'USD')).toBeNull();
+		expect(parseBankAmount('Address 1', 'USD')).toBeNull();
+		expect(parseBankAmount('IBAN 2', 'USD')).toBeNull();
+		expect(parseBankAmount('Ref 1', 'USD')).toBeNull();
+		expect(parseBankAmount('Order #42', 'USD')).toBeNull();
 		expect(parseBankAmount('1.2.3,4.5', 'USD')).toBeNull();
 		expect(parseBankAmount('', 'USD')).toBeNull();
 		expect(parseBankAmount('abc', 'USD')).toBeNull();
@@ -137,6 +150,18 @@ describe('mapping', () => {
 			amount: 2,
 			note: 1,
 			date: 0
+		});
+	});
+
+	it('keeps headers containing digits and skips date columns when guessing amount', () => {
+		const rows = parse(
+			'Date,Ref 1,Value Date,Total\n2026-01-05,INV-9,2026-01-06,-14.25\n2026-01-07,INV-10,2026-01-08,20.00\n'
+		);
+		expect(guessMapping(rows)).toMatchObject({
+			header: true,
+			date: 0,
+			amountMode: 'signed',
+			amount: 3
 		});
 	});
 });
@@ -284,6 +309,20 @@ describe('our own format', () => {
 			},
 			{ data: { date: '2026-03-06', amount: '4.00', from: 'a-cash', to: 'new:category:0' } }
 		]);
+	});
+
+	it('rejects rows whose CSV currency disagrees with an existing account currency', () => {
+		const ledger = sampleLedger();
+		const rows = parse(
+			[
+				'date,type,amount,currency,from,to,note,id,to_amount',
+				'2026-03-06,expense,500.00,USD,Yen,NewCat,Mismatch,,'
+			].join('\n')
+		);
+		const plan = planOwnImport(ledger, rows);
+		expect(plan.txs).toEqual([]);
+		expect(plan.creates).toEqual([]);
+		expect(plan.errors).toEqual([{ line: 2, error: 'Account “Yen” uses JPY, not USD' }]);
 	});
 });
 
