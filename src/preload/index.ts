@@ -153,6 +153,8 @@ const api = {
 
 	// Installable extensions (per-device; files served over `fr5a://ext/<id>/<file>`).
 	listExtensions: (): Promise<InstalledExt[]> => ipcRenderer.invoke(Channels.extList),
+	readExtensionPackage: (id: string): Promise<ExtPackageFile | null> =>
+		ipcRenderer.invoke(Channels.extRead, id),
 	installExtension: (pkg: ExtPackageFile): Promise<InstalledExt> =>
 		ipcRenderer.invoke(Channels.extInstall, pkg),
 	removeExtension: (id: string): Promise<void> => ipcRenderer.invoke(Channels.extRemove, id),

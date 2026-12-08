@@ -406,6 +406,7 @@ function registerIpc(extStore: ExtensionStore): void {
 	});
 	// Installable extensions (per-device under userData/extensions/).
 	ipcMain.handle(Channels.extList, () => extStore.list());
+	ipcMain.handle(Channels.extRead, (_e, id: string) => extStore.readPackage(id));
 	ipcMain.handle(Channels.extInstall, (_e, pkg: ExtPackageFile) => extStore.install(pkg));
 	ipcMain.handle(Channels.extRemove, (_e, id: string) => extStore.remove(id));
 	ipcMain.handle(

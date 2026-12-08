@@ -14,6 +14,7 @@ import { isValidExtFileName } from '../../../../shared/extPackage';
 import { cleanFolder, noteStem } from '../../../../shared/paths';
 import { setAiLocal } from '../editor/markdown';
 import { getAiSettings } from '../harness/config.svelte';
+import { stringifyFrontmatter } from '../harness/frontmatter';
 import { folderPrivacy } from '../harness/privacy';
 import { ICONS, type IconName } from '../icons';
 import { platform } from '../platform';
@@ -22,11 +23,134 @@ import { extensions, loadExtState, saveExtState, type AppExtension } from './reg
 
 const REFRESH_DEBOUNCE_MS = 300;
 
+/** Event fired when an extension is installed or removed on this device. */
+export type InstalledExtEvent =
+	{ kind: 'installed'; ext: InstalledExt } | { kind: 'removed'; id: string };
+
+/** Effective agent guide metadata for a loaded extension. */
+export interface InstalledAgentDoc {
+	id: string;
+	name: string;
+	version: string;
+	folders: string[];
+	marker?: string;
+	doc: string;
+}
+
 /** Per-extension startup/load errors (`manifest.id` -> message), reactive for Settings. */
 export const loadErrors = $state<Record<string, string>>({});
 
 // eslint-disable-next-line svelte/prefer-svelte-reactivity -- internal registry handle map, not reactive
 const active = new Map<string, () => void>();
+// eslint-disable-next-line svelte/prefer-svelte-reactivity -- snapshot registry for sync and AI, not reactive
+const loadedInstalled = new Map<
+	string,
+	{ ext: InstalledExt; ownedFolders: () => readonly string[] }
+>();
+// eslint-disable-next-line svelte/prefer-svelte-reactivity -- callback registry, never read reactively
+const installedListeners = new Set<(event: InstalledExtEvent) => void>();
+// eslint-disable-next-line svelte/prefer-svelte-reactivity -- per-extension doc write queue, not reactive
+const docSyncQueue = new Map<string, Promise<void>>();
+
+/** Snapshot of currently loaded installed extensions (including `manifest.agent`). */
+export function installedExtensions(): InstalledExt[] {
+	return [...loadedInstalled.values()]
+		.map((entry) => entry.ext)
+		.sort((a, b) => a.manifest.id.localeCompare(b.manifest.id));
+}
+
+/** Loaded installed extensions that ship an agent guide, paired with their effective folders. */
+export function installedAgentDocs(): InstalledAgentDoc[] {
+	const docs: InstalledAgentDoc[] = [];
+	for (const { ext, ownedFolders } of loadedInstalled.values()) {
+		const agent = ext.manifest.agent;
+		const doc = agent?.doc?.trim();
+		if (!agent || !doc) continue;
+		const live = ownedFolders();
+		const folders = live.length > 0 ? [...live] : [...(agent.folders ?? [])];
+		docs.push({
+			id: ext.manifest.id,
+			name: ext.manifest.name,
+			version: ext.manifest.version,
+			folders,
+			...(agent.marker ? { marker: agent.marker } : {}),
+			doc
+		});
+	}
+	return docs.sort((a, b) => a.id.localeCompare(b.id));
+}
+
+/** Subscribe to install and uninstall events for extensions on this device; returns unsubscribe. */
+export function onInstalledChanged(cb: (event: InstalledExtEvent) => void): () => void {
+	installedListeners.add(cb);
+	return () => {
+		installedListeners.delete(cb);
+	};
+}
+
+function notifyInstalledChanged(event: InstalledExtEvent): void {
+	for (const cb of [...installedListeners]) {
+		try {
+			cb(event);
+		} catch {
+			/* isolate listener errors */
+		}
+	}
+}
+
+/** Format the mirrored `.fr5a/extensions/<id>.md` file for an extension, or `null` without an agent doc. */
+export function formatAgentDocFile(
+	manifest: ExtManifest,
+	folders?: readonly string[]
+): string | null {
+	const doc = manifest.agent?.doc?.trim();
+	if (!doc) return null;
+	const rawFolders = folders?.length ? folders : manifest.agent?.folders;
+	const cleanFolders = rawFolders
+		? rawFolders
+				.map((f) => f.trim().replace(/^\/+|\/+$/g, ''))
+				.filter((f, i, arr) => Boolean(f) && arr.indexOf(f) === i)
+		: [];
+	const marker = manifest.agent?.marker?.trim() || undefined;
+	return (
+		stringifyFrontmatter({
+			id: manifest.id,
+			name: manifest.name,
+			version: manifest.version,
+			folders: cleanFolders.length ? cleanFolders : undefined,
+			marker
+		}) +
+		'\n' +
+		doc +
+		'\n'
+	);
+}
+
+async function syncAgentDocNow(manifest: ExtManifest, folders?: readonly string[]): Promise<void> {
+	if (!getAppState().workspace) return;
+	const text = formatAgentDocFile(manifest, folders);
+	if (!text) return;
+	const rel = `extensions/${manifest.id}.md`;
+	try {
+		const existing = await platform.readMeta(rel);
+		if (existing === text) return;
+		await platform.writeMeta(rel, text);
+	} catch {
+		// A read-only or unmounted workspace must never block loading an extension.
+	}
+}
+
+function syncAgentDoc(manifest: ExtManifest, folders?: readonly string[]): Promise<void> {
+	const id = manifest.id;
+	const prev = docSyncQueue.get(id) ?? Promise.resolve();
+	const next = prev.then(() => syncAgentDocNow(manifest, folders));
+	const settled = next.catch(() => {});
+	docSyncQueue.set(id, settled);
+	void settled.finally(() => {
+		if (docSyncQueue.get(id) === settled) docSyncQueue.delete(id);
+	});
+	return next;
+}
 
 // --- home-screen widget (Android) -------------------------------------------
 
@@ -654,6 +778,7 @@ export function createHost(manifest: ExtManifest, hooks?: HostHooks): ExtensionH
 function unload(id: string): void {
 	const off = active.get(id);
 	active.delete(id);
+	loadedInstalled.delete(id);
 	delete loadErrors[id];
 	if (off) off();
 }
@@ -662,7 +787,9 @@ async function loadOne(ext: InstalledExt): Promise<void> {
 	const id = ext.manifest.id;
 	unload(id);
 	const disposers: (() => void)[] = [];
+	let registered = false;
 	const disposeHost = () => {
+		registered = false;
 		for (const fn of disposers.splice(0)) {
 			try {
 				fn();
@@ -681,15 +808,26 @@ async function loadOne(ext: InstalledExt): Promise<void> {
 		let owned = $state.raw<string[]>([]);
 		const host = createHost(ext.manifest, {
 			onOwn: (folders) => {
+				const prev = owned;
 				owned = folders;
+				if (
+					registered &&
+					ext.manifest.agent &&
+					(prev.length !== folders.length || prev.some((f, i) => f !== folders[i]))
+				) {
+					void syncAgentDoc(ext.manifest, folders);
+				}
 			},
 			onDispose: (fn) => disposers.push(fn),
 			stamp: ext.installedAt
 		});
 		const appExt = toAppExtension(ext.manifest, def, host, () => owned, disposeHost);
 		const unregister = extensions.register(appExt);
+		registered = true;
 		active.set(id, unregister);
+		loadedInstalled.set(id, { ext, ownedFolders: () => owned });
 		delete loadErrors[id];
+		if (ext.manifest.agent) void syncAgentDoc(ext.manifest, owned);
 	} catch (err) {
 		disposeHost();
 		loadErrors[id] = err instanceof Error ? err.message : String(err);
@@ -717,6 +855,7 @@ export async function installNow(pkg: ExtPackageFile): Promise<InstalledExt> {
 		await setWidgetOwner(null);
 		await platform.setWidget(null).catch(() => {});
 	}
+	notifyInstalledChanged({ kind: 'installed', ext: installed });
 	return installed;
 }
 
@@ -732,7 +871,9 @@ export async function uninstall(id: string): Promise<void> {
 		await setWidgetOwner(null);
 		await platform.setWidget(null).catch(() => {});
 	}
+	// Keep `.fr5a/extensions/<id>.md` in the vault so synced data notes remain understandable.
 	await platform.removeExtension?.(id);
+	notifyInstalledChanged({ kind: 'removed', id });
 }
 
 /** Re-read and re-register one installed extension from host storage. */

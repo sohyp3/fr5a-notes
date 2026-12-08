@@ -178,6 +178,8 @@ export interface PlatformApi {
 
 	/** Installed extensions stored on this device (absent on hosts that cannot install). */
 	listExtensions?(): Promise<InstalledExt[]>;
+	/** Read back an installed extension as a `.fr5ax` package, or `null` if missing/corrupt. */
+	readExtensionPackage?(id: string): Promise<ExtPackageFile | null>;
 	/** Install (or replace an existing one with the same id) a `.fr5ax` package. */
 	installExtension?(pkg: ExtPackageFile): Promise<InstalledExt>;
 	/** Remove an installed extension by id. */

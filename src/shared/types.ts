@@ -232,6 +232,7 @@ export const Channels = {
 	storageMigrate: 'storage:migrate',
 	// Installable extensions (per-device under userData/extensions/).
 	extList: 'ext:list',
+	extRead: 'ext:read',
 	extInstall: 'ext:install',
 	extRemove: 'ext:remove',
 	/** Save a text file the user exports (save dialog, default ~/Downloads). */

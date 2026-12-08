@@ -34,6 +34,9 @@ const mocks = vi.hoisted(() => {
 		createFolder: vi.fn(async () => ''),
 		getState: vi.fn(async () => null),
 		setState: vi.fn(async () => {}),
+		readMeta: vi.fn<(rel: string) => Promise<string | null>>(async () => null),
+		writeMeta: vi.fn<(rel: string, content: string) => Promise<void>>(async () => {}),
+		deleteMeta: vi.fn<(rel: string) => Promise<void>>(async () => {}),
 		listExtensions: vi.fn(async () => []),
 		installExtension: vi.fn(),
 		removeExtension: vi.fn(async () => {}),
@@ -42,6 +45,7 @@ const mocks = vi.hoisted(() => {
 
 	const dismissers: (() => boolean | void)[] = [];
 	const app = {
+		workspace: null as string | null,
 		notes: [] as {
 			id: string;
 			title: string;
@@ -111,16 +115,22 @@ import {
 	type ExtensionHost,
 	type InstalledExt
 } from '../../../../shared/extApi';
+import { parseFrontmatter } from '../harness/frontmatter';
 import { ExtensionRegistry, extensions } from './registry';
 import {
 	createHost,
+	formatAgentDocFile,
+	installedAgentDocs,
+	installedExtensions,
 	installNow,
 	loadAllInstalled,
 	loadErrors,
+	onInstalledChanged,
 	resolveExtIcon,
 	runScript,
 	toAppExtension,
-	uninstall
+	uninstall,
+	type InstalledExtEvent
 } from './installed.svelte';
 
 const manifest: ExtManifest = {
@@ -170,7 +180,11 @@ function mockDocument(onAppend: (el: FakeScriptEl) => void) {
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	mocks.app.workspace = null;
 	mocks.app.notes = [];
+	mocks.platform.readMeta.mockResolvedValue(null);
+	mocks.platform.writeMeta.mockResolvedValue(undefined);
+	mocks.platform.deleteMeta.mockResolvedValue(undefined);
 	mocks.app.activeId = null;
 	mocks.app.draft = false;
 	mocks.app.view = 'editor';
@@ -602,6 +616,242 @@ describe('host.widget', () => {
 			mocks.platform.setState.mockImplementation(async () => {});
 			await uninstall('beta');
 			await uninstall('gamma');
+		}
+	});
+});
+
+describe('agent doc sync, installed snapshots, and onInstalledChanged', () => {
+	it('formats .fr5a/extensions/<id>.md with frontmatter that round-trips through parseFrontmatter', () => {
+		expect(formatAgentDocFile(manifest)).toBeNull();
+
+		const agentManifest: ExtManifest = {
+			id: 'notes-ext',
+			name: 'Notes: Helper',
+			version: '1.2.3',
+			api: EXT_API,
+			main: 'main.js',
+			agent: {
+				doc: '  # Guide\n\nKeep lines sorted.\n  ',
+				folders: ['NotesExt'],
+				marker: '<!-- fr5a-ext: 1 -->'
+			}
+		};
+
+		const fromManifest = formatAgentDocFile(agentManifest);
+		expect(fromManifest).not.toBeNull();
+		const parsed = parseFrontmatter(fromManifest!);
+		expect(parsed.data).toEqual({
+			id: 'notes-ext',
+			name: 'Notes: Helper',
+			version: '1.2.3',
+			folders: ['NotesExt'],
+			marker: '<!-- fr5a-ext: 1 -->'
+		});
+		expect(parsed.body).toBe('\n# Guide\n\nKeep lines sorted.\n');
+
+		// Live owned folders override manifest defaults; empty live list falls back to manifest defaults.
+		const withLive = parseFrontmatter(
+			formatAgentDocFile(agentManifest, ['/CustomFolder/', 'NotesExt', 'CustomFolder'])!
+		);
+		expect(withLive.data.folders).toEqual(['CustomFolder', 'NotesExt']);
+		const withEmptyLive = parseFrontmatter(formatAgentDocFile(agentManifest, [])!);
+		expect(withEmptyLive.data.folders).toEqual(['NotesExt']);
+
+		// Optional folders and marker are omitted when absent.
+		const minimal = formatAgentDocFile({
+			...manifest,
+			agent: { doc: '# Minimal' }
+		});
+		const parsedMinimal = parseFrontmatter(minimal!);
+		expect(parsedMinimal.data).toEqual({ id: 'money', name: 'Money', version: '1.0.0' });
+		expect(parsedMinimal.body).toBe('\n# Minimal\n');
+	});
+
+	it('syncs .fr5a/extensions/<id>.md on load/install, skips unchanged rewrites, updates on own(), and keeps it on uninstall', async () => {
+		mocks.app.workspace = '/notes';
+		const metaStore = new Map<string, string>();
+		mocks.platform.readMeta.mockImplementation(async (rel: string) => metaStore.get(rel) ?? null);
+		mocks.platform.writeMeta.mockImplementation(async (rel: string, content: string) => {
+			metaStore.set(rel, content);
+		});
+
+		let activeHost: ExtensionHost | null = null;
+		mockDocument((el) => {
+			queueMicrotask(() => {
+				(globalThis as { __fr5a?: { define(v: unknown): void } }).__fr5a!.define({
+					activate: (host: ExtensionHost) => {
+						activeHost = host;
+					}
+				});
+				el.onload!();
+			});
+		});
+
+		const extManifest: ExtManifest = {
+			id: 'ledger',
+			name: 'Ledger',
+			version: '1.0.0',
+			api: EXT_API,
+			main: 'main.js',
+			agent: {
+				doc: '# Ledger Guide\n\nAppend only.',
+				folders: ['Ledger'],
+				marker: '<!-- ledger: 1 -->'
+			}
+		};
+		const installedExt: InstalledExt = {
+			manifest: extManifest,
+			files: ['main.js'],
+			installedAt: 10
+		};
+
+		try {
+			await loadAllInstalled([installedExt]);
+			await vi.waitFor(() => expect(mocks.platform.writeMeta).toHaveBeenCalledTimes(1));
+
+			const expectedInitial = formatAgentDocFile(extManifest)!;
+			expect(mocks.platform.writeMeta).toHaveBeenCalledWith(
+				'extensions/ledger.md',
+				expectedInitial
+			);
+			expect(metaStore.get('extensions/ledger.md')).toBe(expectedInitial);
+
+			// Reloading with identical content skips rewriting (preserves mtime).
+			await loadAllInstalled([installedExt]);
+			await new Promise((r) => setTimeout(r, 0));
+			expect(mocks.platform.writeMeta).toHaveBeenCalledTimes(1);
+
+			// Calling host.notes.own(['CustomFolder']) updates folders in frontmatter and installedAgentDocs().
+			expect(installedAgentDocs()).toEqual([
+				{
+					id: 'ledger',
+					name: 'Ledger',
+					version: '1.0.0',
+					folders: ['Ledger'],
+					marker: '<!-- ledger: 1 -->',
+					doc: '# Ledger Guide\n\nAppend only.'
+				}
+			]);
+			activeHost!.notes.own(['CustomFolder']);
+			await vi.waitFor(() => expect(mocks.platform.writeMeta).toHaveBeenCalledTimes(2));
+
+			const updatedDoc = metaStore.get('extensions/ledger.md')!;
+			expect(parseFrontmatter(updatedDoc).data.folders).toEqual(['CustomFolder']);
+			expect(installedAgentDocs()).toEqual([
+				{
+					id: 'ledger',
+					name: 'Ledger',
+					version: '1.0.0',
+					folders: ['CustomFolder'],
+					marker: '<!-- ledger: 1 -->',
+					doc: '# Ledger Guide\n\nAppend only.'
+				}
+			]);
+			expect(installedExtensions()).toEqual([installedExt]);
+
+			// Uninstalling removes from live snapshots but keeps `.fr5a/extensions/ledger.md` on disk.
+			await uninstall('ledger');
+			expect(installedAgentDocs()).toEqual([]);
+			expect(installedExtensions()).toEqual([]);
+			expect(mocks.platform.deleteMeta).not.toHaveBeenCalled();
+			expect(metaStore.get('extensions/ledger.md')).toBe(updatedDoc);
+		} finally {
+			await uninstall('ledger');
+		}
+	});
+
+	it('ignores workspace write failures silently and skips sync when no workspace is open', async () => {
+		mockDocument((el) => {
+			queueMicrotask(() => {
+				(globalThis as { __fr5a?: { define(v: unknown): void } }).__fr5a!.define({});
+				el.onload!();
+			});
+		});
+
+		const ext: InstalledExt = {
+			manifest: {
+				id: 'readonly-ext',
+				name: 'Readonly',
+				version: '1.0.0',
+				api: EXT_API,
+				main: 'main.js',
+				agent: { doc: '# Guide' }
+			},
+			files: ['main.js'],
+			installedAt: 1
+		};
+
+		try {
+			// Workspace is null: neither readMeta nor writeMeta is called.
+			mocks.app.workspace = null;
+			await loadAllInstalled([ext]);
+			await new Promise((r) => setTimeout(r, 0));
+			expect(mocks.platform.readMeta).not.toHaveBeenCalled();
+			expect(mocks.platform.writeMeta).not.toHaveBeenCalled();
+
+			// Workspace write failure does not fail loading or record loadErrors.
+			mocks.app.workspace = '/readonly';
+			mocks.platform.writeMeta.mockRejectedValueOnce(new Error('EROFS'));
+			await loadAllInstalled([ext]);
+			await vi.waitFor(() => expect(mocks.platform.writeMeta).toHaveBeenCalledTimes(1));
+			expect(loadErrors['readonly-ext']).toBeUndefined();
+			expect(installedExtensions().map((e) => e.manifest.id)).toContain('readonly-ext');
+		} finally {
+			await uninstall('readonly-ext');
+		}
+	});
+
+	it('fires onInstalledChanged on installNow and uninstall and stops after unsubscribe', async () => {
+		mockDocument((el) => {
+			queueMicrotask(() => {
+				(globalThis as { __fr5a?: { define(v: unknown): void } }).__fr5a!.define({});
+				el.onload!();
+			});
+		});
+
+		const events: InstalledExtEvent[] = [];
+		const off = onInstalledChanged((e) => events.push(e));
+
+		const pkgManifest: ExtManifest = {
+			id: 'syncable',
+			name: 'Syncable',
+			version: '1.0.0',
+			api: EXT_API,
+			main: 'main.js',
+			agent: { doc: '# Syncable' }
+		};
+		const installedRecord: InstalledExt = {
+			manifest: pkgManifest,
+			files: ['main.js'],
+			installedAt: 99
+		};
+		mocks.platform.installExtension.mockResolvedValue(installedRecord);
+
+		try {
+			await installNow({
+				format: 'fr5a-extension',
+				manifest: pkgManifest,
+				files: { 'main.js': 'globalThis.__fr5a.define({});' }
+			});
+			expect(events).toEqual([{ kind: 'installed', ext: installedRecord }]);
+
+			await uninstall('syncable');
+			expect(events).toEqual([
+				{ kind: 'installed', ext: installedRecord },
+				{ kind: 'removed', id: 'syncable' }
+			]);
+
+			off();
+			await installNow({
+				format: 'fr5a-extension',
+				manifest: pkgManifest,
+				files: { 'main.js': 'globalThis.__fr5a.define({});' }
+			});
+			await uninstall('syncable');
+			expect(events).toHaveLength(2);
+		} finally {
+			off();
+			await uninstall('syncable');
 		}
 	});
 });

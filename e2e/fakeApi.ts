@@ -270,6 +270,11 @@ function fakeApi(): void {
 		else delete files[p];
 	};
 	// Installable extensions: in-memory store with web-style cached blob: URLs.
+	type FakeExtAgent = {
+		doc: string;
+		folders?: string[];
+		marker?: string;
+	};
 	type FakeExtManifest = {
 		id: string;
 		name: string;
@@ -278,6 +283,7 @@ function fakeApi(): void {
 		main: string;
 		description?: string;
 		permissions?: 'widget'[];
+		agent?: FakeExtAgent;
 	};
 	type FakeExtEntry = {
 		manifest: FakeExtManifest;
@@ -346,12 +352,53 @@ function fakeApi(): void {
 			}
 			permissions = [...seen];
 		}
+		const enc = new TextEncoder();
+		let agent: FakeExtAgent | undefined;
+		if (m.agent !== undefined) {
+			const a = m.agent as Record<string, unknown> | null;
+			if (!a || typeof a !== 'object' || Array.isArray(a))
+				throw new Error('Extension agent metadata must be an object.');
+			if (typeof a.doc !== 'string' || !a.doc.trim())
+				throw new Error('Extension agent doc must be non-empty text.');
+			const trimmedDoc = a.doc.trim();
+			if (enc.encode(trimmedDoc).byteLength > 16 * 1024)
+				throw new Error('Extension agent doc is too large (maximum 16 KB).');
+			let agentFolders: string[] | undefined;
+			if (a.folders !== undefined) {
+				if (!Array.isArray(a.folders) || a.folders.length > 16)
+					throw new Error('Extension agent folders must be a list.');
+				const seen = new Set<string>();
+				for (const item of a.folders) {
+					if (typeof item !== 'string' || /\p{Cc}/u.test(item) || item.includes('\\'))
+						throw new Error(`Invalid folder "${String(item)}" in extension agent metadata.`);
+					const norm = item.trim().replace(/^\/+|\/+$/g, '');
+					const segs = norm.split('/');
+					if (!norm || segs.some((s) => !s || !s.trim() || s === '.' || s === '..'))
+						throw new Error(`Invalid folder "${item}" in extension agent metadata.`);
+					seen.add(norm);
+				}
+				agentFolders = [...seen];
+			}
+			let marker: string | undefined;
+			if (a.marker !== undefined) {
+				if (typeof a.marker !== 'string' || a.marker.includes('\n') || a.marker.includes('\r'))
+					throw new Error('Extension agent marker must be a single line of text.');
+				const trimmedMarker = a.marker.trim();
+				if (!trimmedMarker || trimmedMarker.length > 200)
+					throw new Error('Extension agent marker is invalid.');
+				marker = trimmedMarker;
+			}
+			agent = {
+				doc: trimmedDoc,
+				...(agentFolders?.length ? { folders: agentFolders } : {}),
+				...(marker ? { marker } : {})
+			};
+		}
 		const rawFiles = raw.files as Record<string, unknown> | undefined;
 		if (!rawFiles || typeof rawFiles !== 'object' || Array.isArray(rawFiles))
 			throw new Error('Extension package is missing its files.');
 		const entries = Object.entries(rawFiles);
 		if (entries.length > 32) throw new Error('Extension package has too many files.');
-		const enc = new TextEncoder();
 		const cleanFiles: Record<string, string> = {};
 		let total = 0;
 		for (const [name, content] of entries) {
@@ -376,6 +423,7 @@ function fakeApi(): void {
 		};
 		if (m.description !== undefined) manifest.description = m.description;
 		if (permissions !== undefined) manifest.permissions = permissions;
+		if (agent !== undefined) manifest.agent = agent;
 		return { manifest, files: cleanFiles };
 	};
 	const syncFakeInstalled = () => {
@@ -677,6 +725,20 @@ function fakeApi(): void {
 					installedAt: e.installedAt
 				}))
 				.sort((a, b) => a.manifest.id.localeCompare(b.manifest.id));
+		},
+		readExtensionPackage: async (id: string) => {
+			if (typeof id !== 'string' || !EXT_ID_RE.test(id))
+				throw new Error(`Invalid extension id: ${String(id)}`);
+			syncFakeInstalled();
+			const entry = extStore[id];
+			if (!entry) return null;
+			return JSON.parse(
+				JSON.stringify({
+					format: 'fr5a-extension',
+					manifest: entry.manifest,
+					files: entry.files
+				})
+			);
 		},
 		installExtension: async (pkg: unknown) => {
 			const { manifest, files: cleanFiles } = validateExtPkg(pkg);

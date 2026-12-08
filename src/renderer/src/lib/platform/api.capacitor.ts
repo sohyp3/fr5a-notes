@@ -1276,6 +1276,28 @@ export function createCapacitorPlatform(): PlatformApi {
 			return installed.sort((a, b) => a.manifest.id.localeCompare(b.manifest.id));
 		},
 
+		async readExtensionPackage(id: string): Promise<ExtPackageFile | null> {
+			if (typeof id !== 'string' || !EXT_ID_RE.test(id))
+				throw new Error(`Invalid extension id: ${String(id)}`);
+			const extDir = `${EXT_ROOT}/${id}`;
+			try {
+				const manifestRaw = JSON.parse(await readExtText(`${extDir}/manifest.json`)) as unknown;
+				const kids = (await Filesystem.readdir({ path: extDir, directory: DIR })).files;
+				const jsFiles = kids
+					.filter((k) => k.type === 'file' && isValidExtFileName(k.name))
+					.map((k) => k.name)
+					.sort();
+				const files: Record<string, string> = {};
+				for (const name of jsFiles) files[name] = await readExtText(`${extDir}/${name}`);
+				const parsed = parseExtPackage(
+					JSON.stringify({ format: 'fr5a-extension', manifest: manifestRaw, files })
+				);
+				return parsed.ok && parsed.pkg.manifest.id === id ? parsed.pkg : null;
+			} catch {
+				return null;
+			}
+		},
+
 		async installExtension(pkg: ExtPackageFile): Promise<InstalledExt> {
 			const parsed = parseExtPackage(JSON.stringify(pkg) ?? '');
 			if (!parsed.ok) throw new Error(parsed.error);

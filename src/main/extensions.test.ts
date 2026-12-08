@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { EXT_API, type ExtPackageFile } from '../shared/extApi';
+import { EXT_API, type ExtAgentMeta, type ExtPackageFile } from '../shared/extApi';
 import { createExtensionStore } from './extensions';
 
 function makePkg(overrides?: {
@@ -10,6 +10,7 @@ function makePkg(overrides?: {
 	name?: string;
 	version?: string;
 	files?: Record<string, string>;
+	agent?: ExtAgentMeta;
 }): ExtPackageFile {
 	return {
 		format: 'fr5a-extension',
@@ -19,7 +20,8 @@ function makePkg(overrides?: {
 			version: overrides?.version ?? '1.0.0',
 			api: EXT_API,
 			main: 'main.js',
-			description: 'Personal ledger'
+			description: 'Personal ledger',
+			...(overrides?.agent ? { agent: overrides.agent } : {})
 		},
 		files: overrides?.files ?? {
 			'main.js': 'globalThis.__fr5a.define({ views: [] });',
@@ -138,5 +140,61 @@ describe('createExtensionStore (desktop)', () => {
 		// Valid installed file resolves to its absolute path.
 		const mainPath = await store.filePath('money', 'main.js');
 		expect(mainPath).toBe(path.join(root, 'extensions', 'money', 'main.js'));
+	});
+
+	it('reads back installed packages with manifest.agent, returns null when missing/corrupt, and rejects traversal ids', async () => {
+		const extDir = path.join(root, 'extensions');
+		const store = createExtensionStore(extDir);
+
+		// Missing root / missing id returns null.
+		expect(await store.readPackage('missing')).toBeNull();
+
+		const pkg = makePkg({
+			id: 'notes-ext',
+			name: 'Notes Ext',
+			version: '2.1.0',
+			agent: {
+				doc: '# Notes Ext\n\nKeep JSON valid.',
+				folders: ['NotesExt', 'NotesExt/Archive'],
+				marker: '<!-- fr5a-ext: 1 -->'
+			},
+			files: {
+				'main.js': 'globalThis.__fr5a.define({ views: [] });',
+				'worker.js': 'globalThis.__fr5a.define({ ok: true });'
+			}
+		});
+		await store.install(pkg);
+		expect(await store.readPackage('notes-ext')).toEqual(pkg);
+		expect(await store.readPackage('other')).toBeNull();
+
+		// Corrupt or mismatched directories return null.
+		await fs.mkdir(path.join(extDir, 'corrupt'), { recursive: true });
+		await fs.writeFile(path.join(extDir, 'corrupt', 'manifest.json'), '{bad', 'utf8');
+		expect(await store.readPackage('corrupt')).toBeNull();
+
+		await fs.mkdir(path.join(extDir, 'mismatch'), { recursive: true });
+		await fs.writeFile(
+			path.join(extDir, 'mismatch', 'manifest.json'),
+			JSON.stringify(makePkg({ id: 'different' }).manifest),
+			'utf8'
+		);
+		await fs.writeFile(path.join(extDir, 'mismatch', 'main.js'), '', 'utf8');
+		expect(await store.readPackage('mismatch')).toBeNull();
+
+		// Symlinked directory escaping root returns null.
+		const outsideDir = path.join(root, 'outside-ext');
+		await fs.mkdir(outsideDir, { recursive: true });
+		await fs.writeFile(
+			path.join(outsideDir, 'manifest.json'),
+			JSON.stringify(makePkg({ id: 'linked' }).manifest),
+			'utf8'
+		);
+		await fs.writeFile(path.join(outsideDir, 'main.js'), '', 'utf8');
+		await fs.symlink(outsideDir, path.join(extDir, 'linked'));
+		expect(await store.readPackage('linked')).toBeNull();
+
+		// Traversal and invalid ids are rejected before reading disk.
+		await expect(store.readPackage('../escape')).rejects.toThrow('Invalid extension id');
+		await expect(store.readPackage('BadId')).rejects.toThrow('Invalid extension id');
 	});
 });

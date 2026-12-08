@@ -7,6 +7,8 @@ import { EXT_ID_RE, isValidExtFileName, parseExtPackage } from '../shared/extPac
 export interface ExtensionStore {
 	/** List all valid installed extensions, skipping broken or partial directories. */
 	list(): Promise<InstalledExt[]>;
+	/** Read back an installed extension as a validated `.fr5ax` package, or `null` if missing/corrupt. */
+	readPackage(id: string): Promise<ExtPackageFile | null>;
 	/** Validate and install a package via tmp-then-swap, replacing any existing install with the same id. */
 	install(pkg: ExtPackageFile): Promise<InstalledExt>;
 	/** Remove an installed extension directory by id. */
@@ -82,6 +84,39 @@ export function createExtensionStore(dir: string): ExtensionStore {
 			}
 
 			return installed.sort((a, b) => a.manifest.id.localeCompare(b.manifest.id));
+		},
+
+		async readPackage(id: string): Promise<ExtPackageFile | null> {
+			const extDir = checkedExtDir(id);
+			try {
+				const [realRoot, realExtDir] = await Promise.all([fs.realpath(root), fs.realpath(extDir)]);
+				if (!realExtDir.startsWith(realRoot + path.sep)) return null;
+				const manifestPath = path.join(extDir, 'manifest.json');
+				const realManifest = await fs.realpath(manifestPath);
+				if (!realManifest.startsWith(realExtDir + path.sep)) return null;
+				const manifestRaw = JSON.parse(await fs.readFile(realManifest, 'utf8')) as unknown;
+
+				const kids = await fs.readdir(extDir, { withFileTypes: true });
+				const jsFiles = kids
+					.filter((k) => k.isFile() && isValidExtFileName(k.name))
+					.map((k) => k.name)
+					.sort();
+				const files: Record<string, string> = {};
+				for (const name of jsFiles) {
+					const abs = path.resolve(extDir, name);
+					if (!abs.startsWith(extDir + path.sep)) return null;
+					const realFile = await fs.realpath(abs);
+					if (!realFile.startsWith(realExtDir + path.sep)) return null;
+					files[name] = await fs.readFile(realFile, 'utf8');
+				}
+
+				const parsed = parseExtPackage(
+					JSON.stringify({ format: 'fr5a-extension', manifest: manifestRaw, files })
+				);
+				return parsed.ok && parsed.pkg.manifest.id === id ? parsed.pkg : null;
+			} catch {
+				return null;
+			}
 		},
 
 		async install(pkg: ExtPackageFile): Promise<InstalledExt> {

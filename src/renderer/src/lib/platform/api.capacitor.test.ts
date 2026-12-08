@@ -673,10 +673,19 @@ describe('capacitor platform (web build)', () => {
 			const api = createCapacitorPlatform();
 			const pkg: ExtPackageFile = {
 				format: 'fr5a-extension',
-				manifest: { id: 'money', name: 'Money', version: '1.0.0', api: EXT_API, main: 'main.js' },
+				manifest: {
+					id: 'money',
+					name: 'Money',
+					version: '1.0.0',
+					api: EXT_API,
+					main: 'main.js',
+					agent: { doc: '# Money Guide', folders: ['Money'] }
+				},
 				files: { 'main.js': '/* v1 */' }
 			};
 			await api.installExtension!(pkg);
+			expect(await api.readExtensionPackage!('money')).toEqual(pkg);
+			expect(await api.readExtensionPackage!('missing')).toBeNull();
 			const url1 = await api.extensionFileUrl!('money', 'main.js');
 			const url1Again = await api.extensionFileUrl!('money', 'main.js');
 			expect(url1).toBe('blob:ext-1');
@@ -714,12 +723,22 @@ describe('capacitor platform extensions (native)', () => {
 
 		const pkg: ExtPackageFile = {
 			format: 'fr5a-extension',
-			manifest: { id: 'money', name: 'Money', version: '1.0.0', api: EXT_API, main: 'main.js' },
+			manifest: {
+				id: 'money',
+				name: 'Money',
+				version: '1.0.0',
+				api: EXT_API,
+				main: 'main.js',
+				agent: { doc: '# Money Guide', folders: ['Money'], marker: '<!-- money: 1 -->' }
+			},
 			files: { 'main.js': '/* main */', 'grid.js': '/* grid */' }
 		};
 		const installed = await api.installExtension!(pkg);
 		expect(installed.manifest.id).toBe('money');
 		expect(installed.files).toEqual(['grid.js', 'main.js']);
+		expect(await api.readExtensionPackage!('money')).toEqual(pkg);
+		expect(await api.readExtensionPackage!('missing')).toBeNull();
+		await expect(api.readExtensionPackage!('../money')).rejects.toThrow(/Invalid extension id/);
 		// Stored under extensions/<id>/ outside notes/.
 		expect(mem.files.has('extensions/money/main.js')).toBe(true);
 		expect(mem.files.has('extensions/money/manifest.json')).toBe(true);
