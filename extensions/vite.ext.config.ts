@@ -74,15 +74,44 @@ export function detectPolyfills(code: string): string[] {
 	return needed;
 }
 
+/** `typeof require === 'function'` (or `typeof(require) == "function"`) in a dependency. */
+const REQUIRE_GUARD_RE = /typeof\s*\(?\s*require\s*\)?\s*===?\s*(['"`])function\1/g;
+
+/** Replace CommonJS `typeof require === 'function'` guards with `true`. */
+export function rewriteRequireGuards(code: string): string {
+	return code.replace(REQUIRE_GUARD_RE, 'true');
+}
+
+/**
+ * In an IIFE bundle `require` is a free global, so a dependency guarding its own
+ * `require('x')` with `typeof require === 'function'` would skip it at runtime even though
+ * the bundler already inlined `x` (Jspreadsheet CE loads jSuites this way). The app's ESM
+ * builds pass the guard through Rolldown's `__require` shim; this gives extensions the same.
+ */
+function cjsRequireGuards(): Plugin {
+	return {
+		name: 'fr5a-ext-cjs-require-guards',
+		enforce: 'pre',
+		transform(code, id) {
+			if (!id.includes('/node_modules/') || !code.includes('require')) return null;
+			const next = rewriteRequireGuards(code);
+			return next === code ? null : { code: next, map: null };
+		}
+	};
+}
+
 /**
  * Shared Vite library build config for one extension JS entry.
  * Outputs a single classic IIFE file with Svelte CSS injected by JS, targeting Chromium 92.
+ * `alias` maps module ids to absolute replacement files (the manifest's build-only `alias`),
+ * e.g. to stub a dependency's optional parts the extension never uses.
  */
 export function extBuild(
 	name: string,
 	entry: string,
 	outFile: string,
-	polyfills: readonly string[] = []
+	polyfills: readonly string[] = [],
+	alias: Readonly<Record<string, string>> = {}
 ): InlineConfig {
 	const resolvedEntry = resolve(entry);
 	const resolvedOut = resolve(outFile);
@@ -97,6 +126,8 @@ export function extBuild(
 			}
 		})
 	];
+
+	plugins.push(cjsRequireGuards());
 
 	if (polyfills.length > 0) {
 		const header = polyfills
@@ -120,6 +151,7 @@ export function extBuild(
 			'process.env.NODE_ENV': '"production"'
 		},
 		plugins,
+		resolve: { alias: { ...alias } },
 		build: {
 			outDir: dirname(resolvedOut),
 			emptyOutDir: false,

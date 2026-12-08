@@ -28,8 +28,10 @@ import {
 	type Recon,
 	type Tx
 } from './ledger/state';
+import { cleanRootPath, DEFAULT_ROOT } from './root';
+import { defaultFilter, type TxFilter } from './ui/filters';
 
-export const DEFAULT_ROOT = 'Money';
+export { cleanRootPath, DEFAULT_ROOT };
 
 const DEVICE_ID_RE = /^[0-9a-z]{4}$/;
 const LOG_FILE_RE = /^log-.+\.md$/;
@@ -166,22 +168,6 @@ function defaultDeviceLabel(platform: string): string {
 		return PLATFORM_LABELS[key];
 	}
 	return key ? key[0].toUpperCase() + key.slice(1) : 'Device';
-}
-
-export function cleanRootPath(value: unknown): string {
-	if (typeof value !== 'string') return DEFAULT_ROOT;
-	const parts = value
-		.replace(/\\/g, '/')
-		.trim()
-		.replace(/^\/+|\/+$/g, '')
-		.split('/')
-		.map((s) => s.trim())
-		.filter(Boolean);
-	if (parts.length === 0) return DEFAULT_ROOT;
-	for (const seg of parts) {
-		if (seg === '.' || seg === '..' || seg.startsWith('.')) return DEFAULT_ROOT;
-	}
-	return parts.join('/');
 }
 
 export function normalizeCurrencyCode(value: string | undefined): string {
@@ -360,6 +346,9 @@ export class MoneyStore {
 	root = $state(DEFAULT_ROOT);
 	lastFrom = $state<string | undefined>(undefined);
 	widget = $state.raw<MoneyWidgetState | undefined>(undefined);
+
+	/** Transactions viewer filters, kept while the view is open. */
+	txFilter = $state.raw<TxFilter>(defaultFilter());
 
 	/** Reactive host layout mirror. */
 	layout = $state<'phone' | 'tablet' | 'desktop'>('desktop');

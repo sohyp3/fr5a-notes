@@ -5,5 +5,14 @@
 	"api": 1,
 	"main": "main.js",
 	"description": "Personal accounting ledger stored in your notes",
-	"permissions": ["widget"]
+	"permissions": ["widget"],
+	"entries": {
+		"main.js": "src/main.ts",
+		"app.js": "src/app.ts",
+		"grid.js": "src/grid/index.ts"
+	},
+	"alias": {
+		"jsuites": "src/grid/jsuites-stub.ts",
+		"@jspreadsheet/formula": "src/grid/formula-stub.ts"
+	}
 }

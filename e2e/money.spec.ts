@@ -26,8 +26,9 @@ const SEEDED_LOG = [
 	''
 ].join('\n');
 
-async function bootWithSeededMoney(page: Page): Promise<void> {
+async function bootWithSeededMoney(page: Page, extraLines: string[] = []): Promise<void> {
 	const pkg = loadBuiltMoneyPkg();
+	const logText = extraLines.length ? `${SEEDED_LOG}${extraLines.join('\n')}\n` : SEEDED_LOG;
 	await page.addInitScript(installFakeApi);
 	await page.addInitScript(
 		({ moneyPkg, logText }) => {
@@ -41,7 +42,7 @@ async function bootWithSeededMoney(page: Page): Promise<void> {
 			).api;
 			void api.createNote('log-seed', 'Money/Personal', logText);
 		},
-		{ moneyPkg: pkg, logText: SEEDED_LOG }
+		{ moneyPkg: pkg, logText }
 	);
 	await page.goto('/');
 	const views = page.getByRole('group', { name: 'Views' });
@@ -598,4 +599,204 @@ test('phone: manage pushes and pops screens from the bottom tab bar', async ({ p
 	await expect(view.getByRole('region', { name: 'Accounts' })).toContainText('Savings');
 	await expect(view.getByRole('button', { name: 'Add transaction' })).toBeVisible();
 	expect(pageErrors).toEqual([]);
+});
+
+// --- Transactions viewer -----------------------------------------------------
+
+function localDay(d: Date): string {
+	const pad = (n: number) => String(n).padStart(2, '0');
+	return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/** Three transactions this month (newest first: a, b, c) and one last month (d). */
+function viewerLines(): string[] {
+	const now = new Date();
+	const day = (n: number) => localDay(new Date(now.getFullYear(), now.getMonth(), n));
+	const lastMonth = localDay(new Date(now.getFullYear(), now.getMonth() - 1, 15));
+	const tx = (id: string, ts: string, data: Record<string, string>) =>
+		`- 2026-01-02T10:00:0${ts}.000Z tx ${id} ${JSON.stringify(data)}`;
+	return [
+		tx('t-a', '1', {
+			amount: '12.50',
+			date: day(3),
+			from: 'a-cash',
+			note: 'Weekly shop',
+			to: 'c-groc'
+		}),
+		tx('t-b', '2', { amount: '7.50', date: day(2), from: 'a-bank', to: 'c-groc' }),
+		tx('t-c', '3', { amount: '20.00', date: day(1), from: 'a-cash', to: 'c-eat' }),
+		tx('t-d', '4', { amount: '30.00', date: lastMonth, from: 'a-cash', to: 'c-groc' })
+	];
+}
+
+const extFileLoads = (page: Page) =>
+	page.evaluate(() => (window as unknown as { __extFileLoads?: string[] }).__extFileLoads ?? []);
+
+test('desktop: transactions grid filters, sums, edits and deletes', async ({ browser }, info) => {
+	test.skip(info.project.name !== 'phone 390x844', 'desktop context runs once');
+	const page = await desktopPage(browser);
+	const pageErrors: string[] = [];
+	page.on('pageerror', (err) => pageErrors.push(err.message));
+
+	await bootWithSeededMoney(page, viewerLines());
+	const view = page.locator('.primary-view[data-view="ext.money.money"]');
+	// Cash: 100 − 12.50 − 20 − 30 (last month).
+	await expect(view.getByRole('region', { name: 'Accounts' })).toContainText('$37.50');
+
+	// The grid's code isn't fetched until the Transactions tab opens.
+	expect(await extFileLoads(page)).toContain('money/app.js');
+	expect(await extFileLoads(page)).not.toContain('money/grid.js');
+
+	const nav = view.getByRole('navigation', { name: 'Money sections' });
+	await nav.getByRole('button', { name: 'Transactions' }).click();
+	const grid = view.locator('.jss_worksheet');
+	await expect(grid).toBeVisible();
+	expect(await extFileLoads(page)).toContain('money/grid.js');
+
+	const footer = view.locator('footer[aria-label="Summary"]');
+	await expect(footer).toContainText('3 transactions');
+	await expect(footer).toContainText('Out $40.00');
+
+	// Filter by category, then by period.
+	await view.getByLabel('Filter by account or category').selectOption('c-groc');
+	await expect(view.getByRole('button', { name: 'Remove filter Groceries' })).toBeVisible();
+	await expect(footer).toContainText('2 transactions');
+	await expect(footer).toContainText('Out $20.00');
+	await view.getByLabel('Period').selectOption('last-month');
+	await expect(footer).toContainText('1 transaction');
+	await expect(footer).toContainText('Out $30.00');
+	await view.getByLabel('Period').selectOption('month');
+	await expect(footer).toContainText('2 transactions');
+
+	// Rows are newest first: t-a, then t-b. Columns: Date, Amount, Currency, From, To, Note.
+	const cell = (x: number, y: number) => grid.locator(`td[data-x="${x}"][data-y="${y}"]`);
+	await expect(cell(1, 0)).toHaveText('-12.50');
+	await expect(cell(4, 0)).toHaveText('Groceries');
+
+	// Editing the amount commits a tx op and the home balance follows.
+	await cell(1, 0).dblclick();
+	await page.keyboard.press('Control+A');
+	await page.keyboard.type('15');
+	await page.keyboard.press('Enter');
+	await expect(cell(1, 0)).toHaveText('-15.00');
+	await expect(footer).toContainText('Out $22.50');
+	await expect
+		.poll(async () =>
+			(await readDeviceLogLines(page)).some(
+				(l) => / tx t-a /.test(l) && l.includes('"amount":"15.00"')
+			)
+		)
+		.toBe(true);
+
+	// Text that doesn't match exactly one account / category reverts the cell.
+	await cell(4, 0).dblclick();
+	await page.keyboard.press('Control+A');
+	await page.keyboard.type('zzz');
+	await page.keyboard.press('Enter');
+	await expect(cell(4, 0)).toHaveText('Groceries');
+	await expect(page.getByText('No single match for “zzz”')).toBeVisible();
+
+	// A bad date reverts too.
+	await cell(0, 1).dblclick();
+	await page.keyboard.press('Control+A');
+	await page.keyboard.type('31/12/2026');
+	await page.keyboard.press('Enter');
+	await expect(cell(0, 1)).not.toHaveText('31/12/2026');
+
+	// Delete the selected row (t-b) after one confirmation.
+	await cell(5, 1).click();
+	await view.getByRole('button', { name: 'Delete', exact: true }).click();
+	const confirmDialog = page.getByRole('alertdialog');
+	await confirmDialog.getByRole('button', { name: 'Delete', exact: true }).click();
+	await expect(confirmDialog).toHaveCount(0);
+	await expect(footer).toContainText('1 transaction');
+	await expect(footer).toContainText('Out $15.00');
+	await expect
+		.poll(async () => (await readDeviceLogLines(page)).some((l) => / del t-b /.test(l)))
+		.toBe(true);
+
+	await nav.getByRole('button', { name: 'Home' }).click();
+	// Cash: 100 − 15 − 20 − 30; Bank: 500 (t-b deleted).
+	const accounts = view.getByRole('region', { name: 'Accounts' });
+	await expect(accounts).toContainText('$35.00');
+	await expect(accounts).toContainText('$500.00');
+
+	expect(pageErrors).toEqual([]);
+	await page.context().close();
+});
+
+test('phone: transactions list groups by day and a tap opens the edit sheet', async ({
+	page
+}, info) => {
+	test.skip(info.project.name !== 'phone 390x844', 'phone layout only');
+	const pageErrors: string[] = [];
+	page.on('pageerror', (err) => pageErrors.push(err.message));
+
+	await bootWithSeededMoney(page, viewerLines());
+	expect(await layoutOf(page)).toBe('phone');
+	const view = page.locator('.primary-view[data-view="ext.money.money"]');
+	await view
+		.getByRole('navigation', { name: 'Money sections' })
+		.getByRole('button', { name: 'Transactions' })
+		.click();
+
+	const list = view.getByRole('list', { name: 'Transactions' });
+	await expect(list.getByRole('listitem')).toHaveCount(3);
+	await expect(list.locator('h3.day')).toHaveCount(3);
+	await expect(view.locator('footer[aria-label="Summary"]')).toContainText('3 transactions');
+	// Phones never load the grid.
+	expect(await extFileLoads(page)).not.toContain('money/grid.js');
+
+	await list.getByRole('button', { name: /Weekly shop/ }).click();
+	const sheet = view.getByRole('dialog', { name: 'Edit transaction' });
+	await expect(sheet).toBeVisible();
+	await expect(sheet.getByLabel('Amount')).toHaveValue('12.50');
+	await sheet.getByLabel('Amount').fill('13');
+	await sheet.getByRole('button', { name: 'Save' }).click();
+	await expect(sheet).toHaveCount(0);
+	await expect(list.getByRole('button', { name: /Weekly shop/ })).toContainText('−$13.00');
+	expect(pageErrors).toEqual([]);
+});
+
+test('tablet portrait: compact grid shows From in the selected row detail', async ({
+	browser
+}, info) => {
+	test.skip(info.project.name !== 'phone 390x844', 'own contexts, runs once');
+	for (const viewport of [
+		{ width: 640, height: 1024 },
+		{ width: 800, height: 1280 }
+	]) {
+		const ctx = await browser.newContext({ viewport, isMobile: true, hasTouch: true });
+		const page = await ctx.newPage();
+		const pageErrors: string[] = [];
+		page.on('pageerror', (err) => pageErrors.push(err.message));
+
+		await bootWithSeededMoney(page, viewerLines());
+		expect(await layoutOf(page)).toBe('tablet');
+		const view = page.locator('.primary-view[data-view="ext.money.money"]');
+		await view
+			.getByRole('navigation', { name: 'Money sections' })
+			.getByRole('button', { name: 'Transactions' })
+			.click();
+		const grid = view.locator('.jss_worksheet');
+		await expect(grid).toBeVisible();
+		const headers = grid.locator('thead td');
+		await expect(headers.filter({ hasText: /^Date$/ })).toHaveCount(1);
+		await expect(headers.filter({ hasText: /^To$/ })).toHaveCount(1);
+		await expect(headers.filter({ hasText: /^From$/ })).toHaveCount(0);
+
+		// The grid fits the width: no sideways page scroll.
+		const overflow = await view.evaluate((el) => el.scrollWidth - el.clientWidth);
+		expect(overflow).toBeLessThanOrEqual(1);
+
+		await grid.locator('td[data-x="3"][data-y="0"]').click();
+		const detail = view.getByLabel('Selected transaction');
+		await expect(detail).toContainText('Cash');
+		await expect(detail).toContainText('Groceries');
+		await detail.getByRole('button', { name: 'Edit' }).click();
+		await expect(view.getByRole('dialog', { name: 'Edit transaction' })).toBeVisible();
+
+		expect(pageErrors).toEqual([]);
+		await ctx.close();
+	}
 });

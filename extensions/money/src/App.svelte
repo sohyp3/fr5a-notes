@@ -2,6 +2,7 @@
 	import EyeOff from '@lucide/svelte/icons/eye-off';
 	import Lock from '@lucide/svelte/icons/lock';
 	import House from '@lucide/svelte/icons/house';
+	import List from '@lucide/svelte/icons/list';
 	import Plus from '@lucide/svelte/icons/plus';
 	import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
 	import Wallet from '@lucide/svelte/icons/wallet';
@@ -14,6 +15,7 @@
 	import Home from './ui/Home.svelte';
 	import Manage from './ui/Manage.svelte';
 	import Sheet from './ui/Sheet.svelte';
+	import Transactions from './ui/Transactions.svelte';
 	import TxForm from './ui/TxForm.svelte';
 	import { CURRENCIES } from './ui/currencies';
 
@@ -30,9 +32,10 @@
 	let submitting = $state(false);
 	let unlocking = $state(false);
 
-	type Tab = 'home' | 'manage';
+	type Tab = 'home' | 'transactions' | 'manage';
 	const TABS: { id: Tab; label: string }[] = [
 		{ id: 'home', label: 'Home' },
+		{ id: 'transactions', label: 'Transactions' },
 		{ id: 'manage', label: 'Manage' }
 	];
 	let tab = $state<Tab>('home');
@@ -275,7 +278,7 @@
 			</section>
 		</div>
 	{:else}
-		<div class="book-shell">
+		<div class={['book-shell', { fill: tab === 'transactions' && !store.locked }]}>
 			<header class="book-header">
 				<div class="book-title-row">
 					<span class="header-icon" aria-hidden="true">
@@ -341,6 +344,11 @@
 				</div>
 			{:else if tab === 'manage'}
 				<Manage {store} host={extHost} />
+			{:else if tab === 'transactions'}
+				<Transactions {store} host={extHost} onEditTx={handleEditTx} />
+				{#if isSheetLayout}
+					{@render entrySheet()}
+				{/if}
 			{:else if isSheetLayout}
 				<Home
 					{store}
@@ -358,23 +366,7 @@
 					<Plus size={24} strokeWidth={2.2} />
 				</button>
 
-				<Sheet
-					open={sheetOpen}
-					title={editingTx ? 'Edit transaction' : 'Add transaction'}
-					onClose={closeEntry}
-				>
-					{#key `${store.activeBook ?? ''}:${editingTx?.id ?? 'new'}`}
-						<TxForm
-							{store}
-							host={extHost}
-							tx={editingTx ?? undefined}
-							inSheet={true}
-							onSaved={closeEntry}
-							onDeleted={closeEntry}
-							onCancel={closeEntry}
-						/>
-					{/key}
-				</Sheet>
+				{@render entrySheet()}
 			{:else}
 				<Home
 					{store}
@@ -415,6 +407,26 @@
 	{/if}
 </main>
 
+{#snippet entrySheet()}
+	<Sheet
+		open={sheetOpen}
+		title={editingTx ? 'Edit transaction' : 'Add transaction'}
+		onClose={closeEntry}
+	>
+		{#key `${store.activeBook ?? ''}:${editingTx?.id ?? 'new'}`}
+			<TxForm
+				{store}
+				host={extHost}
+				tx={editingTx ?? undefined}
+				inSheet={true}
+				onSaved={closeEntry}
+				onDeleted={closeEntry}
+				onCancel={closeEntry}
+			/>
+		{/key}
+	</Sheet>
+{/snippet}
+
 {#snippet nav(where: 'top' | 'bottom')}
 	<nav class={['tabs', where]} aria-label="Money sections">
 		{#each TABS as t (t.id)}
@@ -427,6 +439,8 @@
 				{#if where === 'bottom'}
 					{#if t.id === 'home'}
 						<House size={20} strokeWidth={1.8} />
+					{:else if t.id === 'transactions'}
+						<List size={20} strokeWidth={1.8} />
 					{:else}
 						<SlidersHorizontal size={20} strokeWidth={1.8} />
 					{/if}
@@ -805,6 +819,12 @@
 		flex-direction: column;
 		gap: 14px;
 		flex: 1;
+	}
+
+	/* Transactions fill the view; the grid / list scroll inside it. */
+	.book-shell.fill {
+		width: min(1280px, 100%);
+		min-height: 0;
 	}
 
 	.book-header {

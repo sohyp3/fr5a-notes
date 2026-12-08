@@ -659,6 +659,9 @@ function fakeApi(): void {
 			if (!entry || !Object.prototype.hasOwnProperty.call(entry.files, file))
 				throw new Error(`Extension file not found: ${id}/${file}`);
 			const key = `${id}/${file}`;
+			// Specs check which package files were asked for (lazy-loaded files stay unasked).
+			const w = window as unknown as { __extFileLoads?: string[] };
+			(w.__extFileLoads ??= []).push(key);
 			const hit = extBlobs.get(key);
 			if (hit) return hit;
 			const url = URL.createObjectURL(new Blob([entry.files[file]], { type: 'text/javascript' }));

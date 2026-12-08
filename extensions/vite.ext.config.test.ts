@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { build } from 'vite';
 import { describe, expect, it } from 'vitest';
-import { detectPolyfills, EXT_TARGET, extBuild } from './vite.ext.config';
+import { detectPolyfills, EXT_TARGET, extBuild, rewriteRequireGuards } from './vite.ext.config';
 
 describe('detectPolyfills', () => {
 	it('returns an empty list when code uses only Chrome 92-safe APIs', () => {
@@ -33,6 +33,19 @@ describe('detectPolyfills', () => {
 	});
 });
 
+describe('rewriteRequireGuards', () => {
+	it('turns CommonJS require guards into true and leaves other code alone', () => {
+		expect(
+			rewriteRequireGuards("if (! x && typeof(require) === 'function') { x = require('x'); }")
+		).toBe("if (! x && true) { x = require('x'); }");
+		expect(rewriteRequireGuards('a = typeof require == "function";')).toBe('a = true;');
+		expect(rewriteRequireGuards("typeof require === 'object'")).toBe("typeof require === 'object'");
+		expect(rewriteRequireGuards('typeof requireX === "function"')).toBe(
+			'typeof requireX === "function"'
+		);
+	});
+});
+
 describe('extBuild', () => {
 	it('configures a single-file Chrome 92 IIFE build with injected Svelte CSS', () => {
 		const cfg = extBuild('money', 'extensions/money/src/main.ts', 'tmp/main.js');
@@ -43,14 +56,14 @@ describe('extBuild', () => {
 		expect(cfg.build?.emptyOutDir).toBe(false);
 		expect(cfg.build?.cssCodeSplit).toBe(false);
 		expect(cfg.build?.lib && cfg.build.lib.formats).toEqual(['iife']);
-		expect(cfg.plugins).toHaveLength(1);
+		expect(cfg.plugins).toHaveLength(2);
 	});
 
 	it('prepends a polyfill plugin when polyfills are requested', () => {
 		const cfg = extBuild('money', 'extensions/money/src/main.ts', 'tmp/main.js', [
 			'core-js/actual/object/has-own'
 		]);
-		expect(cfg.plugins).toHaveLength(2);
+		expect(cfg.plugins).toHaveLength(3);
 	});
 
 	it('bundles detected Chrome 92 polyfills and ?inline CSS into a single IIFE', async () => {

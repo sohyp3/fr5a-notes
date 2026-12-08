@@ -47,7 +47,24 @@ async function main(): Promise<void> {
 		process.exit(1);
 	}
 
-	const { entries: rawEntries, ...manifest } = rawManifest;
+	// `entries` and `alias` are build-only keys; the package's manifest never carries them.
+	const { entries: rawEntries, alias: rawAlias, ...manifest } = rawManifest;
+	const alias: Record<string, string> = {};
+	if (rawAlias !== undefined) {
+		if (!isPlainRecord(rawAlias)) {
+			console.error(
+				`"alias" in ${manifestPath} must be an object mapping module id to source path.`
+			);
+			process.exit(1);
+		}
+		for (const [id, relPath] of Object.entries(rawAlias)) {
+			if (typeof relPath !== 'string' || !relPath.trim()) {
+				console.error(`Invalid alias path for "${id}" in ${manifestPath}.`);
+				process.exit(1);
+			}
+			alias[id] = resolve(extDir, relPath);
+		}
+	}
 	let entries: Record<string, string>;
 	if (rawEntries === undefined) {
 		const mainFile = typeof manifest.main === 'string' && manifest.main ? manifest.main : 'main.js';
@@ -80,11 +97,11 @@ async function main(): Promise<void> {
 				throw new Error(`Entry source not found for "${fileName}": ${entryPath}`);
 			}
 			const outPath = join(tmpDir, fileName);
-			await build(extBuild(name, entryPath, outPath));
+			await build(extBuild(name, entryPath, outPath, [], alias));
 			let code = readFileSync(outPath, 'utf8');
 			const polyfills = detectPolyfills(code);
 			if (polyfills.length > 0) {
-				await build(extBuild(name, entryPath, outPath, polyfills));
+				await build(extBuild(name, entryPath, outPath, polyfills, alias));
 				code = readFileSync(outPath, 'utf8');
 			}
 			files[fileName] = code;

@@ -102,3 +102,9 @@ shell: {
 ## Storage and publication invariants
 
 Extensions own their domain schema and migrations. Namespaced metadata avoids collisions with existing Markdown flags. Account credentials and unpublished private data must not leak into synced notes. Future immutable publication should use separate immutable snapshots with stable IDs and content hashes, plus append-only revisions linking to previous snapshots; a UI read-only flag alone cannot enforce immutability. Enforcement belongs at every writer and the authoritative storage service. This foundation does not claim immutable storage or implement publishing, trading, account integration or investment features.
+
+## Building an installable package
+
+`bun run ext <name>` builds `extensions/<name>/` into `out/ext/<name>.fr5ax` (`scripts/build-ext.ts`, one Chromium 92 IIFE per file through `extensions/vite.ext.config.ts`). Two build-only manifest keys never reach the package: `entries` (package file → source entry; default `main.js` ← `src/main.ts`) and `alias` (module id → replacement source, e.g. to stub a dependency's unused parts). CommonJS dependencies see `typeof require === 'function'` as true, as in the app's own builds, so their bundled `require('x')` guards run.
+
+`main.js` runs at every startup, so keep it a small bootstrap: register views / settings and claim folders, then `host.load()` the UI file when a view mounts. Money does this: `main.js` (no Svelte, ~1 KB) → `app.js` (the Svelte UI and store, loaded when the Money view opens) → `grid.js` (Jspreadsheet, loaded when the Transactions grid first shows; jSuites and the formula engine are aliased to small stubs in `src/grid/`). Budgets: `main.js` under 150 KB, the package under 450 KB.
