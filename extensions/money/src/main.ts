@@ -5,6 +5,24 @@
 import type { MoneyApp } from './app';
 import { defineExtension, type ExtensionHost } from './host';
 import { cleanRootPath, DEFAULT_ROOT } from './root';
+import type { WidgetRelay } from './widget';
+
+// Home-screen widget presses wait here until the app mounts (a cold start lands before it).
+let pendingAction: string | null = null;
+let onAction: ((action: string) => void) | null = null;
+const relay: WidgetRelay = {
+	take() {
+		const a = pendingAction;
+		pendingAction = null;
+		return a;
+	},
+	listen(cb) {
+		onAction = cb;
+		return () => {
+			if (onAction === cb) onAction = null;
+		};
+	}
+};
 
 function mountMoney(el: HTMLElement, host: ExtensionHost): () => void {
 	let destroyed = false;
@@ -19,7 +37,7 @@ function mountMoney(el: HTMLElement, host: ExtensionHost): () => void {
 		.then((app) => {
 			if (destroyed) return;
 			status.remove();
-			destroy = app.mountApp(el, host);
+			destroy = app.mountApp(el, host, relay);
 		})
 		.catch((err: unknown) => {
 			if (destroyed) return;
@@ -47,6 +65,11 @@ defineExtension({
 		let alive = true;
 		// Claim the root folder at startup so Money logs stay hidden from Notes before the view opens.
 		host.notes.own([DEFAULT_ROOT]);
+		const offWidget = host.widget?.onAction((action) => {
+			if (onAction) onAction(action);
+			else pendingAction = action;
+			host.ui.showView('money');
+		});
 		void host.state
 			.load<{ root?: unknown }>()
 			.then((saved) => {
@@ -59,6 +82,7 @@ defineExtension({
 			});
 		return () => {
 			alive = false;
+			offWidget?.();
 		};
 	}
 });

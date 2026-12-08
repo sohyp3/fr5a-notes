@@ -74,6 +74,16 @@ export function detectPolyfills(code: string): string[] {
 	return needed;
 }
 
+/** Four base-36 chars of a stable 32-bit FNV-1a hash of `text`. */
+export function shortHash(text: string): string {
+	let h = 0x811c9dc5;
+	for (let i = 0; i < text.length; i++) {
+		h ^= text.charCodeAt(i);
+		h = Math.imul(h, 0x01000193) >>> 0;
+	}
+	return (h % 36 ** 4).toString(36).padStart(4, '0');
+}
+
 /** `typeof require === 'function'` (or `typeof(require) == "function"`) in a dependency. */
 const REQUIRE_GUARD_RE = /typeof\s*\(?\s*require\s*\)?\s*===?\s*(['"`])function\1/g;
 
@@ -116,13 +126,20 @@ export function extBuild(
 	const resolvedEntry = resolve(entry);
 	const resolvedOut = resolve(outFile);
 	const safeName = `__fr5a_ext_${name.replace(/[^a-zA-Z0-9_$]/g, '_')}`;
+	const cssPrefix = name.replace(/[^a-z0-9]/g, '');
 	const plugins: NonNullable<InlineConfig['plugins']> = [
 		svelte({
 			configFile: false,
 			preprocess: vitePreprocess(),
 			compilerOptions: {
 				runes: true,
-				css: 'injected'
+				css: 'injected',
+				// Short scoped class names (`<ext>` + 4 base-36 chars of the component's path inside `extensions/`) instead
+				// of `svelte-<7 chars>`: they repeat on every styled element and CSS rule, so this
+				// trims several KB from a package, and the extension prefix keeps them apart from
+				// the host's and other extensions' classes.
+				cssHash: ({ filename }) =>
+					`${cssPrefix}${shortHash((filename ?? '').replace(/^.*?\/extensions\//, ''))}`
 			}
 		})
 	];

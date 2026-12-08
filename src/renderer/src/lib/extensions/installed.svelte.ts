@@ -7,7 +7,8 @@ import {
 	type ExtensionHost,
 	type FolderPrivacy,
 	type InstalledExt,
-	type SaveFileResult
+	type SaveFileResult,
+	type WidgetContent
 } from '../../../../shared/extApi';
 import { isValidExtFileName } from '../../../../shared/extPackage';
 import { cleanFolder, noteStem } from '../../../../shared/paths';
@@ -26,6 +27,133 @@ export const loadErrors = $state<Record<string, string>>({});
 
 // eslint-disable-next-line svelte/prefer-svelte-reactivity -- internal registry handle map, not reactive
 const active = new Map<string, () => void>();
+
+// --- home-screen widget (Android) -------------------------------------------
+
+/** Host-owned entry under the `ext` state key: which extension owns the widget. */
+const WIDGET_STATE = 'widget';
+const WIDGET_LINES = 4;
+const WIDGET_TEXT_MAX = 60;
+
+/** Installed extension ids on this device (a stored widget owner that's gone is free). */
+// eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, never read reactively
+const knownIds = new Set<string>();
+/** The widget's owner: `undefined` until read from state, null when free. */
+let widgetOwner: string | null | undefined;
+let ownerRead: Promise<string | null> | null = null;
+// eslint-disable-next-line svelte/prefer-svelte-reactivity -- callback registry, never read reactively
+const widgetListeners = new Map<string, Set<(action: string) => void>>();
+/** Actions that arrived before the owner subscribed. */
+// eslint-disable-next-line svelte/prefer-svelte-reactivity -- queue, never read reactively
+const widgetQueue = new Map<string, string[]>();
+let widgetActionsStarted = false;
+
+function readWidgetOwner(): Promise<string | null> {
+	if (widgetOwner !== undefined) return Promise.resolve(widgetOwner);
+	ownerRead ??= loadExtState<{ owner?: unknown }>(WIDGET_STATE).then(
+		(saved) => {
+			widgetOwner ??= typeof saved?.owner === 'string' ? saved.owner : null;
+			return widgetOwner;
+		},
+		() => (widgetOwner ??= null)
+	);
+	return ownerRead;
+}
+
+function setWidgetOwner(owner: string | null): Promise<void> {
+	widgetOwner = owner;
+	return saveExtState(WIDGET_STATE, owner ? { owner } : null);
+}
+
+function widgetText(value: unknown): string {
+	return String(value ?? '')
+		.replace(/\s+/g, ' ')
+		.trim()
+		.slice(0, WIDGET_TEXT_MAX);
+}
+
+/** Only the fields the widget draws, as plain strings, at most four lines. */
+export function cleanWidgetContent(content: WidgetContent): WidgetContent {
+	if (typeof content !== 'object' || content === null)
+		throw new Error('Widget content must be an object or null.');
+	const lines = Array.isArray(content.lines) ? content.lines.slice(0, WIDGET_LINES) : [];
+	return {
+		title: widgetText(content.title),
+		lines: lines.map((l) => ({ label: widgetText(l?.label), value: widgetText(l?.value) })),
+		button: {
+			label: widgetText(content.button?.label) || 'Open',
+			action: widgetText(content.button?.action)
+		}
+	};
+}
+
+function deliverWidgetAction(action: string): void {
+	void readWidgetOwner().then((owner) => {
+		if (!owner) return;
+		const subs = widgetListeners.get(owner);
+		if (subs?.size) {
+			for (const cb of [...subs]) cb(action);
+			return;
+		}
+		const queued = widgetQueue.get(owner) ?? [];
+		queued.push(action);
+		widgetQueue.set(owner, queued);
+	});
+}
+
+/**
+ * Route widget button presses to the widget's owner: the action that launched the app
+ * (cold start) and live ones. Runs once, after installed extensions have loaded.
+ */
+function startWidgetActions(): void {
+	if (widgetActionsStarted || !platform.onWidgetAction) return;
+	widgetActionsStarted = true;
+	platform.onWidgetAction(deliverWidgetAction);
+	void platform
+		.widgetLaunchAction?.()
+		.then((action) => {
+			if (action) deliverWidgetAction(action);
+		})
+		.catch(() => {});
+}
+
+function createWidgetApi(
+	manifest: ExtManifest,
+	trackCleanup: (off: () => void) => () => void
+): ExtensionHost['widget'] {
+	const setWidget = platform.setWidget;
+	if (!setWidget || !manifest.permissions?.includes('widget')) return undefined;
+	const id = manifest.id;
+	return {
+		async set(content: WidgetContent | null): Promise<void> {
+			const owner = await readWidgetOwner();
+			if (owner && owner !== id && knownIds.has(owner)) {
+				const msg = `The home-screen widget is already used by the "${owner}" extension.`;
+				loadErrors[id] = msg;
+				throw new Error(msg);
+			}
+			if (content === null) {
+				await setWidget(null);
+				if (owner === id) await setWidgetOwner(null);
+				return;
+			}
+			await setWidget(cleanWidgetContent(content));
+			if (owner !== id) await setWidgetOwner(id);
+		},
+		onAction(cb: (action: string) => void): () => void {
+			let subs = widgetListeners.get(id);
+			// eslint-disable-next-line svelte/prefer-svelte-reactivity -- callback set, never read reactively
+			if (!subs) widgetListeners.set(id, (subs = new Set()));
+			subs.add(cb);
+			const queued = widgetQueue.get(id);
+			if (queued) {
+				widgetQueue.delete(id);
+				for (const action of queued) cb(action);
+			}
+			return trackCleanup(() => subs.delete(cb));
+		}
+	};
+}
 
 // --- script runner -----------------------------------------------------------
 
@@ -474,6 +602,7 @@ export function createHost(manifest: ExtManifest, hooks?: HostHooks): ExtensionH
 				app.setPrimaryView(`ext.${manifest.id}.${id}`);
 			}
 		},
+		widget: createWidgetApi(manifest, trackCleanup),
 		files: {
 			async save(name: string, text: string, mime: string): Promise<SaveFileResult> {
 				if (platform.saveFile) return platform.saveFile(name, text, mime);
@@ -554,7 +683,9 @@ async function loadOne(ext: InstalledExt): Promise<void> {
 /** Load every installed extension sequentially, isolating failures per extension. */
 export async function loadAllInstalled(list?: InstalledExt[]): Promise<void> {
 	const items = list ?? (await platform.listExtensions?.()) ?? [];
+	for (const ext of items) knownIds.add(ext.manifest.id);
 	for (const ext of items) await loadOne(ext);
+	if (items.some((e) => e.manifest.permissions?.includes('widget'))) startWidgetActions();
 }
 
 /** Install (or replace) a package and register it immediately without restarting. */
@@ -562,7 +693,9 @@ export async function installNow(pkg: ExtPackageFile): Promise<InstalledExt> {
 	if (!platform.installExtension)
 		throw new Error('This host does not support installing extensions.');
 	const installed = await platform.installExtension(pkg);
+	knownIds.add(installed.manifest.id);
 	await loadOne(installed);
+	if (installed.manifest.permissions?.includes('widget')) startWidgetActions();
 	return installed;
 }
 
@@ -571,6 +704,13 @@ export async function uninstall(id: string): Promise<void> {
 	const app = getAppState();
 	if (app.primaryView.startsWith(`ext.${id}.`)) app.setPrimaryView('notes', false);
 	unload(id);
+	knownIds.delete(id);
+	widgetQueue.delete(id);
+	// Uninstalling the widget's owner empties the widget.
+	if (platform.setWidget && (await readWidgetOwner()) === id) {
+		await setWidgetOwner(null);
+		await platform.setWidget(null).catch(() => {});
+	}
 	await platform.removeExtension?.(id);
 }
 

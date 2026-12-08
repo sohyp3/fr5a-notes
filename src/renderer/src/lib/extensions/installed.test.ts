@@ -461,3 +461,98 @@ describe('loadAllInstalled error isolation', () => {
 		expect(extensions.views().map((v) => v.id)).not.toContain('ext.good.v');
 	});
 });
+
+describe('host.widget', () => {
+	it('exists only with the permission and a host widget, has one owner, routes and queues actions', async () => {
+		const stored: Record<string, unknown> = { ext: { widget: { owner: 'alpha' } } };
+		mocks.platform.getState.mockImplementation(
+			(async (key: string) => stored[key] ?? null) as never
+		);
+		mocks.platform.setState.mockImplementation((async (key: string, value: unknown) => {
+			stored[key] = value;
+		}) as never);
+		let live: ((action: string) => void) | null = null;
+		const p = mocks.platform as Record<string, unknown>;
+		const setWidget = vi.fn(async () => {});
+		p.setWidget = setWidget;
+		p.onWidgetAction = vi.fn((cb: (action: string) => void) => {
+			live = cb;
+			return () => {};
+		});
+		p.widgetLaunchAction = vi.fn(async () => 'add');
+
+		const hosts: Record<string, ExtensionHost> = {};
+		mockDocument((el) => {
+			queueMicrotask(() => {
+				const id = /ext\/([a-z]+)\//.exec(el.src)![1];
+				(globalThis as { __fr5a?: { define(v: unknown): void } }).__fr5a!.define({
+					activate: (host: ExtensionHost) => {
+						hosts[id] = host;
+					}
+				});
+				el.onload!();
+			});
+		});
+		const ext = (id: string, widget: boolean): InstalledExt => ({
+			manifest: {
+				id,
+				name: id,
+				version: '1.0.0',
+				api: EXT_API,
+				main: 'main.js',
+				...(widget ? { permissions: ['widget' as const] } : {})
+			},
+			files: ['main.js'],
+			installedAt: 1
+		});
+
+		try {
+			await loadAllInstalled([ext('alpha', true), ext('beta', true), ext('gamma', false)]);
+			expect(hosts.gamma.widget).toBeUndefined();
+			expect(hosts.alpha.widget).toBeDefined();
+
+			// The cold-start action waits for the owner to subscribe.
+			await vi.waitFor(() => expect(p.widgetLaunchAction).toHaveBeenCalled());
+			await new Promise((r) => setTimeout(r, 0));
+			const got: string[] = [];
+			hosts.alpha.widget!.onAction((a) => got.push(a));
+			expect(got).toEqual(['add']);
+			live!('again');
+			await vi.waitFor(() => expect(got).toEqual(['add', 'again']));
+
+			await hosts.alpha.widget!.set({
+				title: '  Personal ',
+				lines: Array.from({ length: 6 }, (_, i) => ({ label: `L${i}`, value: `${i}` })),
+				button: { label: 'Add', action: 'add' }
+			});
+			expect(setWidget).toHaveBeenLastCalledWith({
+				title: 'Personal',
+				lines: [0, 1, 2, 3].map((i) => ({ label: `L${i}`, value: `${i}` })),
+				button: { label: 'Add', action: 'add' }
+			});
+
+			await expect(
+				hosts.beta.widget!.set({ title: 'B', lines: [], button: { label: 'Go', action: 'go' } })
+			).rejects.toThrow(/already used/);
+			expect(loadErrors.beta).toMatch(/already used/);
+
+			// Uninstalling the owner empties the widget and frees it.
+			await uninstall('alpha');
+			expect(setWidget).toHaveBeenLastCalledWith(null);
+			await hosts.beta.widget!.set({
+				title: 'B',
+				lines: [],
+				button: { label: 'Go', action: 'go' }
+			});
+			expect((stored.ext as Record<string, unknown>).widget).toEqual({ owner: 'beta' });
+		} finally {
+			delete p.setWidget;
+			delete p.onWidgetAction;
+			delete p.widgetLaunchAction;
+			mocks.platform.getState.mockImplementation(async () => null);
+			mocks.platform.setState.mockImplementation(async () => {});
+			await uninstall('beta');
+			await uninstall('gamma');
+		}
+	});
+});

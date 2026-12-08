@@ -50,7 +50,12 @@ import {
 	type StorageResult
 } from '../../../../shared/storageMigration';
 import type { PlatformApi } from './types';
-import type { ExtPackageFile, InstalledExt, SaveFileResult } from '../../../../shared/extApi';
+import type {
+	ExtPackageFile,
+	InstalledExt,
+	SaveFileResult,
+	WidgetContent
+} from '../../../../shared/extApi';
 import { EXT_ID_RE, isValidExtFileName, parseExtPackage } from '../../../../shared/extPackage';
 import { noteSnippet } from '../../../../shared/snippet';
 import { csvSnippet } from '../../../../shared/csvMeta';
@@ -93,6 +98,39 @@ const CHANGE_DEBOUNCE = 120;
 const PdfExport = registerPlugin<{
 	print(options: { jobName: string }): Promise<void>;
 }>('PdfExport');
+
+/**
+ * App-local native plugin for the generic home-screen widget (Android only):
+ * `android/app/…/HomeWidgetPlugin.java` + `HomeWidget.java`.
+ */
+const HomeWidget = registerPlugin<{
+	set(options: { content: WidgetContent | null }): Promise<void>;
+	getLaunchAction(): Promise<{ action?: string | null }>;
+	addListener(
+		event: 'action',
+		cb: (data: { action?: string }) => void
+	): Promise<{ remove(): Promise<void> }>;
+}>('HomeWidget');
+
+/** `PlatformApi`'s widget methods on Android; other Capacitor hosts leave them undefined. */
+function widgetApi(): Pick<PlatformApi, 'setWidget' | 'onWidgetAction' | 'widgetLaunchAction'> {
+	if (Capacitor.getPlatform() !== 'android') return {};
+	return {
+		async setWidget(content) {
+			await HomeWidget.set({ content });
+		},
+		onWidgetAction(cb) {
+			const handle = HomeWidget.addListener('action', (data) => {
+				if (typeof data?.action === 'string' && data.action) cb(data.action);
+			});
+			return () => void handle.then((h) => h.remove());
+		},
+		async widgetLaunchAction() {
+			const { action } = await HomeWidget.getLaunchAction();
+			return typeof action === 'string' && action ? action : null;
+		}
+	};
+}
 
 // --- pure helpers (mirror main/fileService.ts) -------------------------------
 
@@ -650,6 +688,7 @@ export function createCapacitorPlatform(): PlatformApi {
 	});
 
 	return {
+		...widgetApi(),
 		platform: Capacitor.getPlatform(),
 		conflictsInline: true,
 

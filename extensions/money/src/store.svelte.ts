@@ -52,9 +52,24 @@ const PLATFORM_LABELS: Readonly<Record<string, string>> = {
 	web: 'Web'
 };
 
+/** Home-screen widget settings (per device; `widget.ts`). No `book`: the widget is off. */
 export interface MoneyWidgetState {
 	book?: string;
 	showBalances?: boolean;
+	/** Up to two account ids whose balances the widget lists after the totals. */
+	accounts?: string[];
+	/** The user agreed to keep an encrypted book's balances unencrypted in the widget. */
+	plainBalances?: boolean;
+}
+
+function cleanWidgetState(raw: MoneyWidgetState): MoneyWidgetState {
+	const w: MoneyWidgetState = {};
+	if (typeof raw.book === 'string') w.book = raw.book;
+	if (typeof raw.showBalances === 'boolean') w.showBalances = raw.showBalances;
+	if (Array.isArray(raw.accounts))
+		w.accounts = raw.accounts.filter((a) => typeof a === 'string').slice(0, 2);
+	if (raw.plainBalances === true) w.plainBalances = true;
+	return w;
 }
 
 /** Per-device, non-synced extension state stored via `host.state` (never holds ledger data). */
@@ -493,11 +508,7 @@ export class MoneyStore {
 			this.lastFrom = saved.lastFrom.trim();
 		}
 		if (saved?.widget && typeof saved.widget === 'object' && !Array.isArray(saved.widget)) {
-			const w: MoneyWidgetState = {};
-			if (typeof saved.widget.book === 'string') w.book = saved.widget.book;
-			if (typeof saved.widget.showBalances === 'boolean')
-				w.showBalances = saved.widget.showBalances;
-			this.widget = w;
+			this.widget = cleanWidgetState(saved.widget);
 		}
 
 		if (
@@ -545,12 +556,7 @@ export class MoneyStore {
 		const lastBook = this.activeBook ?? this.#lastBook;
 		if (lastBook) data.lastBook = lastBook;
 		if (this.lastFrom) data.lastFrom = this.lastFrom;
-		if (this.widget) {
-			const w: MoneyWidgetState = {};
-			if (this.widget.book !== undefined) w.book = this.widget.book;
-			if (this.widget.showBalances !== undefined) w.showBalances = this.widget.showBalances;
-			data.widget = w;
-		}
+		if (this.widget) data.widget = cleanWidgetState(this.widget);
 		if (Object.keys(this.#csvMappings).length > 0) data.csvMappings = { ...this.#csvMappings };
 		return data;
 	}
@@ -1020,7 +1026,7 @@ export class MoneyStore {
 
 	/** Persist widget preferences (per device). */
 	setWidget(widget: MoneyWidgetState | undefined): void {
-		this.widget = widget ? { ...widget } : undefined;
+		this.widget = widget ? cleanWidgetState(widget) : undefined;
 		void this.#saveDeviceState();
 	}
 

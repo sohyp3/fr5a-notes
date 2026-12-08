@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Generic home-screen widget (HomeWidget.java): a title, up to four lines, one button. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/home_widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/home_widget_bg"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:padding="12dp">
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/home_widget_title"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="fr5a"
+            android:textColor="@color/home_widget_text"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/home_widget_line1"
+            style="@style/HomeWidgetLine"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/home_widget_line2"
+            style="@style/HomeWidgetLine"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/home_widget_line3"
+            style="@style/HomeWidgetLine"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/home_widget_line4"
+            style="@style/HomeWidgetLine"
+            android:visibility="gone" />
+    </LinearLayout>
+
+    <Button
+        android:id="@+id/home_widget_button"
+        android:layout_width="wrap_content"
+        android:layout_height="40dp"
+        android:layout_marginStart="8dp"
+        android:background="@drawable/home_widget_button_bg"
+        android:minWidth="64dp"
+        android:paddingStart="16dp"
+        android:paddingEnd="16dp"
+        android:text="Open"
+        android:textAllCaps="false"
+        android:textColor="@color/home_widget_on_accent"
+        android:textSize="14sp"
+        android:textStyle="bold" />
+</LinearLayout>

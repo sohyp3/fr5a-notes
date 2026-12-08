@@ -13,7 +13,12 @@ import type {
 	TagNode
 } from '../../../../shared/types';
 import type { StoragePlan, StorageResult } from '../../../../shared/storageMigration';
-import type { ExtPackageFile, InstalledExt, SaveFileResult } from '../../../../shared/extApi';
+import type {
+	ExtPackageFile,
+	InstalledExt,
+	SaveFileResult,
+	WidgetContent
+} from '../../../../shared/extApi';
 
 /**
  * Everything the renderer may ask of the host. The UI talks to this interface
@@ -187,4 +192,14 @@ export interface PlatformApi {
 	 * null: cancelled.
 	 */
 	saveFile?(name: string, text: string, mime: string): Promise<SaveFileResult>;
+
+	/**
+	 * Home-screen widget (Android only; `HomeWidgetPlugin.java`): show `content` on every placed
+	 * widget, or the empty "fr5a · Open" widget for null. Extensions reach it as `host.widget`.
+	 */
+	setWidget?(content: WidgetContent | null): Promise<void>;
+	/** A widget button pressed while the app was running; returns unsubscribe. */
+	onWidgetAction?(cb: (action: string) => void): () => void;
+	/** The widget button action that launched the app (cold start), taken once; null if none. */
+	widgetLaunchAction?(): Promise<string | null>;
 }

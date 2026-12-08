@@ -286,6 +286,23 @@ function fakeApi(): void {
 	const EXT_ID_RE = /^[a-z][a-z0-9-]{1,39}$/;
 	const EXT_FILE_RE = /^[a-z0-9][a-z0-9._-]*\.js$/;
 	const EXT_SEMVER_RE = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
+	// Home-screen widget: `__widget` holds the content set last (null = empty widget),
+	// `__widgetAction(action)` plays a button press, `__widgetLaunch` a cold-start action.
+	type FakeWidget = {
+		title: string;
+		lines: { label: string; value: string }[];
+		button: { label: string; action: string };
+	};
+	const widgetWin = window as unknown as {
+		__widget: FakeWidget | null;
+		__widgetAction: (action: string) => void;
+		__widgetLaunch?: string | null;
+	};
+	widgetWin.__widget = null;
+	const widgetListeners = new Set<(action: string) => void>();
+	widgetWin.__widgetAction = (action: string) => {
+		for (const cb of [...widgetListeners]) cb(action);
+	};
 	const isExtFile = (name: string) => EXT_FILE_RE.test(name) && !name.includes('..');
 	const revokeExtBlobs = (id: string) => {
 		const prefix = `${id}/`;
@@ -404,6 +421,18 @@ function fakeApi(): void {
 		exportPdf: async (id: string) => {
 			pdfExports.push(id);
 			return 'saved';
+		},
+		setWidget: async (content: FakeWidget | null) => {
+			widgetWin.__widget = content ? JSON.parse(JSON.stringify(content)) : null;
+		},
+		onWidgetAction: (cb: (action: string) => void) => {
+			widgetListeners.add(cb);
+			return () => widgetListeners.delete(cb);
+		},
+		widgetLaunchAction: async () => {
+			const action = widgetWin.__widgetLaunch ?? null;
+			widgetWin.__widgetLaunch = null;
+			return action;
 		},
 		saveFile: async (name: string, text: string, mime: string) => {
 			savedFiles.push({ name, text, mime });

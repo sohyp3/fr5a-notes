@@ -5,15 +5,16 @@
 import { mount, unmount } from 'svelte';
 import App from './App.svelte';
 import type { ExtensionHost } from './host';
+import type { WidgetRelay } from './widget';
 
 /** What `app.js` passes to `__fr5a.define`. */
 export interface MoneyApp {
-	mountApp(el: HTMLElement, host: ExtensionHost): () => void;
+	mountApp(el: HTMLElement, host: ExtensionHost, widget?: WidgetRelay): () => void;
 }
 
 const app: MoneyApp = {
-	mountApp(el, host) {
-		const instance = mount(App, { target: el, props: { host } });
+	mountApp(el, host, widget) {
+		const instance = mount(App, { target: el, props: { host, widget } });
 		return () => {
 			void unmount(instance);
 		};

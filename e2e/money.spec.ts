@@ -1027,3 +1027,116 @@ test('desktop: CSV export with a filter, bank CSV import, and re-import marks du
 	expect(pageErrors).toEqual([]);
 	await page.context().close();
 });
+
+// --- Home-screen widget (fake host) ------------------------------------------
+
+type FakeWidget = {
+	title: string;
+	lines: { label: string; value: string }[];
+	button: { label: string; action: string };
+} | null;
+const widgetOf = (page: Page) =>
+	page.evaluate(() => (window as unknown as { __widget: FakeWidget }).__widget);
+
+test('phone: widget Quick add, balances with a starred account, and Add opens the form', async ({
+	page
+}, info) => {
+	test.skip(info.project.name !== 'phone 390x844', 'phone layout only');
+	const pageErrors: string[] = [];
+	page.on('pageerror', (err) => pageErrors.push(err.message));
+
+	await bootWithSeededMoney(page);
+	const view = page.locator('.primary-view[data-view="ext.money.money"]');
+	const nav = view.getByRole('navigation', { name: 'Money sections' });
+	await nav.getByRole('button', { name: 'Manage' }).click();
+	await view
+		.getByRole('group', { name: 'Manage sections' })
+		.getByRole('button', { name: 'Book' })
+		.click();
+
+	const section = view.getByRole('region', { name: 'Home-screen widget' });
+	const mode = section.getByLabel('Widget');
+	await expect(mode).toHaveValue('off');
+	expect(await widgetOf(page)).toBeNull();
+
+	await mode.selectOption('add');
+	await expect
+		.poll(() => widgetOf(page))
+		.toEqual({ title: 'Personal', lines: [], button: { label: 'Add', action: 'add' } });
+
+	await mode.selectOption('balances');
+	await expect
+		.poll(() => widgetOf(page).then((w) => w?.lines))
+		.toEqual([{ label: 'USD', value: '$600.00' }]);
+	await section.getByRole('checkbox', { name: 'Cash' }).check();
+	await expect
+		.poll(() => widgetOf(page).then((w) => w?.lines))
+		.toEqual([
+			{ label: 'USD', value: '$600.00' },
+			{ label: 'Cash', value: '$100.00' }
+		]);
+
+	// The widget's Add button opens the add form with the amount focused.
+	await page.evaluate(() =>
+		(window as unknown as { __widgetAction(a: string): void }).__widgetAction('add')
+	);
+	const sheet = view.getByRole('dialog', { name: 'Add transaction' });
+	await expect(sheet).toBeVisible();
+	await expect(sheet.getByLabel('Amount')).toBeFocused();
+
+	// A new transaction updates the balances (debounced): Coffee is −$3.50 from Cash.
+	await sheet.getByRole('button', { name: /Coffee/ }).click();
+	await sheet.getByRole('button', { name: 'Add', exact: true }).click();
+	await expect
+		.poll(() => widgetOf(page).then((w) => w?.lines[0]), { timeout: 5000 })
+		.toEqual({ label: 'USD', value: '$596.50' });
+
+	// Off empties the widget.
+	await page.keyboard.press('Escape');
+	await nav.getByRole('button', { name: 'Manage' }).click();
+	await view
+		.getByRole('group', { name: 'Manage sections' })
+		.getByRole('button', { name: 'Book' })
+		.click();
+	await view
+		.getByRole('region', { name: 'Home-screen widget' })
+		.getByLabel('Widget')
+		.selectOption('off');
+	await expect.poll(() => widgetOf(page)).toBeNull();
+	expect(pageErrors).toEqual([]);
+});
+
+test('desktop: widget Add from the notes view opens Money on the focused add form', async ({
+	browser
+}, info) => {
+	test.skip(info.project.name !== 'phone 390x844', 'desktop context runs once');
+	const page = await desktopPage(browser);
+	const pageErrors: string[] = [];
+	page.on('pageerror', (err) => pageErrors.push(err.message));
+
+	await bootWithSeededMoney(page);
+	const view = page.locator('.primary-view[data-view="ext.money.money"]');
+	const nav = view.getByRole('navigation', { name: 'Money sections' });
+	await nav.getByRole('button', { name: 'Manage' }).click();
+	await view
+		.getByRole('group', { name: 'Manage sections' })
+		.getByRole('button', { name: 'Book' })
+		.click();
+	await view
+		.getByRole('region', { name: 'Home-screen widget' })
+		.getByLabel('Widget')
+		.selectOption('add');
+	await expect.poll(() => widgetOf(page).then((w) => w?.title)).toBe('Personal');
+
+	await page.getByRole('group', { name: 'Views' }).getByRole('button', { name: 'Notes' }).click();
+	await expect(view).toBeHidden();
+	await page.evaluate(() =>
+		(window as unknown as { __widgetAction(a: string): void }).__widgetAction('add')
+	);
+	await expect(view).toBeVisible();
+	await expect(
+		view.getByRole('region', { name: 'Add transaction' }).getByLabel('Amount')
+	).toBeFocused();
+	expect(pageErrors).toEqual([]);
+	await page.context().close();
+});

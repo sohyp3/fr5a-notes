@@ -3,6 +3,7 @@
 	import { untrack } from 'svelte';
 	import type { ExtensionHost } from '../host';
 	import type { MoneyStore } from '../store.svelte';
+	import type { WidgetMode } from '../widget';
 	import { CURRENCIES, currencyCode } from './currencies';
 
 	let { store, host, onImport }: { store: MoneyStore; host: ExtensionHost; onImport: () => void } =
@@ -41,6 +42,53 @@
 			box.checked =
 				kind === 'encrypt' ? store.activePrivacy.encrypted : store.activePrivacy.hiddenFromAi;
 		}
+	}
+
+	// Home-screen widget (only where the host has one: Android).
+	const widgetMode = $derived<WidgetMode>(
+		store.widget?.book && store.widget.book === store.activeBook
+			? store.widget.showBalances
+				? 'balances'
+				: 'add'
+			: 'off'
+	);
+	const widgetBook = $derived(store.widget?.book);
+	const starred = $derived(store.widget?.accounts ?? []);
+
+	async function setWidgetMode(event: Event): Promise<void> {
+		const select = event.currentTarget as HTMLSelectElement;
+		const mode = select.value as WidgetMode;
+		const book = store.activeBook;
+		if (!book) return;
+		if (mode === 'off') {
+			store.setWidget(undefined);
+			return;
+		}
+		const same = store.widget?.book === book;
+		let plain = same && store.widget?.plainBalances === true;
+		if (mode === 'balances' && store.activePrivacy.encrypted && !plain) {
+			plain = await host.ui.confirm({
+				title: 'Show balances on the home screen?',
+				message: 'Balances will be stored unencrypted for the widget.',
+				confirm: 'Show balances'
+			});
+			if (!plain) {
+				select.value = widgetMode;
+				return;
+			}
+		}
+		store.setWidget({
+			book,
+			showBalances: mode === 'balances',
+			accounts: same ? store.widget?.accounts : undefined,
+			plainBalances: plain || undefined
+		});
+	}
+
+	function starAccount(id: string, on: boolean): void {
+		const next = starred.filter((a) => a !== id);
+		if (on) next.push(id);
+		store.setWidget({ ...store.widget, accounts: next.slice(0, 2) });
 	}
 
 	function saveLabel(): void {
@@ -112,6 +160,36 @@
 			</p>
 		{/if}
 	</section>
+
+	{#if host.widget}
+		<section class="group" aria-label="Home-screen widget">
+			<h3 class="group-title">Home-screen widget</h3>
+			<label class="field">
+				<span class="field-label">Widget</span>
+				<select value={widgetMode} onchange={(e) => void setWidgetMode(e)}>
+					<option value="off">Off</option>
+					<option value="add">Quick add</option>
+					<option value="balances">Quick add + balances</option>
+				</select>
+			</label>
+			{#if widgetMode === 'balances'}
+				<p class="hint">Also show (up to 2):</p>
+				{#each store.accounts.filter((a) => !a.archived) as acc (acc.id)}
+					<label class="toggle-row">
+						<input
+							type="checkbox"
+							checked={starred.includes(acc.id)}
+							disabled={!starred.includes(acc.id) && starred.length >= 2}
+							onchange={(e) => starAccount(acc.id, e.currentTarget.checked)}
+						/>
+						<span class="toggle-title">{acc.name}</span>
+					</label>
+				{/each}
+			{:else if widgetBook && widgetBook !== store.activeBook}
+				<p class="hint">It shows {widgetBook}. Turning it on here moves it to this book.</p>
+			{/if}
+		</section>
+	{/if}
 
 	<section class="group" aria-label="Import">
 		<h3 class="group-title">Import</h3>

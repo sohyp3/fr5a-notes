@@ -7,7 +7,8 @@
 	import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
 	import Wallet from '@lucide/svelte/icons/wallet';
 	import X from '@lucide/svelte/icons/x';
-	import { onDestroy, untrack } from 'svelte';
+	import { onDestroy, tick, untrack } from 'svelte';
+	import type { WidgetContent } from '../../../src/shared/extApi';
 	import type { ExtensionHost } from './host';
 	import { DEFAULT_CURRENCY } from './ledger/amount';
 	import type { Tx } from './ledger/state';
@@ -20,11 +21,63 @@
 	import Transactions from './ui/Transactions.svelte';
 	import TxForm from './ui/TxForm.svelte';
 	import { CURRENCIES } from './ui/currencies';
+	import { WIDGET_ADD, widgetContent, widgetPusher, type WidgetRelay } from './widget';
 
-	let { host }: { host: ExtensionHost } = $props();
+	let { host, widget }: { host: ExtensionHost; widget?: WidgetRelay } = $props();
 
 	const extHost = untrack(() => host);
 	const store = createMoney(extHost);
+
+	// --- home-screen widget (Android) ---------------------------------------
+
+	/** The widget's content, or undefined while its book isn't the open, readable one. */
+	function readWidget(): WidgetContent | undefined {
+		const w = store.widget;
+		if (!w?.book || w.book !== store.activeBook || store.locked || store.loading) return undefined;
+		const accounts = [];
+		for (const id of w.accounts ?? []) {
+			const a = store.ledger.accounts.get(id);
+			if (a) accounts.push({ name: a.name, balance: store.balanceOf(id), currency: a.currency });
+		}
+		return widgetContent({
+			book: w.book,
+			balances: Boolean(w.showBalances),
+			locked: store.activePrivacy.encrypted && !w.plainBalances,
+			totals: store.totals,
+			accounts
+		});
+	}
+
+	const pusher = extHost.widget ? widgetPusher(extHost.widget, readWidget) : null;
+	let pushedSettings: unknown = undefined;
+	$effect(() => {
+		if (!pusher) return;
+		const settings = store.widget;
+		void [store.ledger, store.activeBook, store.activePrivacy, store.locked, store.loading];
+		// A settings change shows at once; edits wait a second so a burst pushes once.
+		if (settings !== pushedSettings) {
+			const wasOn = Boolean((pushedSettings as typeof settings)?.book);
+			pushedSettings = settings;
+			if (!settings?.book) {
+				if (wasOn) pusher.clear();
+			} else untrack(() => pusher.now());
+		} else pusher.schedule();
+	});
+
+	async function onWidgetAction(action: string): Promise<void> {
+		if (action !== WIDGET_ADD) return;
+		await store.whenReady();
+		const book = store.widget?.book;
+		if (book && book !== store.activeBook && store.books.some((b) => b.name === book))
+			await store.openBook(book);
+		creatingExtra = false;
+		csv = null;
+		editingTx = null;
+		tab = 'home';
+		if (isSheetLayout) sheetOpen = true;
+		await tick();
+		document.getElementById('money-tx-amount')?.focus();
+	}
 
 	let creatingExtra = $state(false);
 	let formName = $state('Personal');
@@ -67,8 +120,15 @@
 		return false;
 	});
 
+	const relay = untrack(() => widget);
+	const offWidget = relay?.listen((a) => void onWidgetAction(a));
+	const launched = relay?.take();
+	if (launched) void onWidgetAction(launched);
+
 	onDestroy(() => {
 		offBack();
+		offWidget?.();
+		pusher?.stop();
 		void store.destroy();
 	});
 
