@@ -380,6 +380,7 @@ class AppState {
 	/** Show a primary view ('notes' = the notes UI, only while Labs is on). */
 	setPrimaryView(id: string, remember = true): void {
 		if (id === 'notes' ? !this.labs : !this.primaryViews.some((v) => v.id === id)) return;
+		if (remember && this.view !== 'editor') this.view = 'editor';
 		if (id === this.primaryView) return;
 		if (remember) this.viewTrail = [...this.viewTrail, this.primaryView].slice(-20);
 		this.primaryView = id;

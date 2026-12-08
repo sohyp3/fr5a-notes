@@ -53,7 +53,9 @@ const mocks = vi.hoisted(() => {
 		draft: false,
 		layout: 'desktop' as 'phone' | 'tablet' | 'desktop',
 		touch: false,
+		view: 'editor' as 'editor' | 'settings' | 'changes' | 'graph',
 		primaryView: 'notes',
+		activeView: undefined as { id: string } | undefined,
 		settings: { encryption: false },
 		vault: null as null | {
 			hasKey: boolean;
@@ -112,6 +114,7 @@ import {
 import { ExtensionRegistry, extensions } from './registry';
 import {
 	createHost,
+	installNow,
 	loadAllInstalled,
 	loadErrors,
 	resolveExtIcon,
@@ -170,7 +173,9 @@ beforeEach(() => {
 	mocks.app.notes = [];
 	mocks.app.activeId = null;
 	mocks.app.draft = false;
+	mocks.app.view = 'editor';
 	mocks.app.primaryView = 'notes';
+	mocks.app.activeView = undefined;
 	mocks.app.vault = null;
 	mocks.app.dismissers.length = 0;
 	mocks.app.folderEncrypted.mockReturnValue(false);
@@ -409,18 +414,48 @@ describe('createHost & ownedFolders reactivity', () => {
 		expect(mocks.platform.createNote).not.toHaveBeenCalled();
 	});
 
-	it('routes showView and onBack through the store', () => {
+	it('routes showView and onBack through the store, ignoring Back when hidden or under an overlay', () => {
 		const host = createHost(manifest);
 		host.ui.showView('home');
 		expect(mocks.app.setPrimaryView).toHaveBeenCalledWith('ext.money.home');
 
-		const handler = vi.fn(() => false);
+		const handler = vi.fn(() => true);
 		const off = host.ui.onBack(handler);
 		expect(mocks.app.dismissers).toHaveLength(1);
+
+		// Notes active -> hidden extension must not steal Back.
+		mocks.app.activeView = undefined;
 		expect(mocks.app.dismissers[0]()).toBe(false);
+		expect(handler).not.toHaveBeenCalled();
+
+		// Settings overlay on top -> hidden extension must not steal Back.
+		mocks.app.activeView = { id: 'ext.money.home' };
+		mocks.app.view = 'settings';
+		expect(mocks.app.dismissers[0]()).toBe(false);
+		expect(handler).not.toHaveBeenCalled();
+
+		// Extension view actually in front -> handler runs.
+		mocks.app.view = 'editor';
+		expect(mocks.app.dismissers[0]()).toBe(true);
 		expect(handler).toHaveBeenCalledTimes(1);
+
 		off();
 		expect(mocks.app.dismissers).toHaveLength(0);
+	});
+
+	it('cache-busts non-blob extension script URLs with install stamp', async () => {
+		const srcs: string[] = [];
+		mockDocument((el) => {
+			srcs.push(el.src);
+			queueMicrotask(() => {
+				(globalThis as { __fr5a?: { define(v: unknown): void } }).__fr5a!.define({ ok: true });
+				el.onload!();
+			});
+		});
+
+		const host = createHost(manifest, { stamp: 42 });
+		await host.load('grid.js');
+		expect(srcs).toEqual(['fr5a://ext/money/grid.js?v=42']);
 	});
 });
 
@@ -545,6 +580,20 @@ describe('host.widget', () => {
 				button: { label: 'Go', action: 'go' }
 			});
 			expect((stored.ext as Record<string, unknown>).widget).toEqual({ owner: 'beta' });
+
+			// Updating the owner without the widget permission clears ownership and the widget.
+			mocks.platform.installExtension.mockResolvedValueOnce({
+				manifest: { id: 'beta', name: 'beta', version: '2.0.0', api: EXT_API, main: 'main.js' },
+				files: ['main.js'],
+				installedAt: 2
+			});
+			await installNow({
+				format: 'fr5a-extension',
+				manifest: { id: 'beta', name: 'beta', version: '2.0.0', api: EXT_API, main: 'main.js' },
+				files: { 'main.js': '' }
+			});
+			expect(setWidget).toHaveBeenLastCalledWith(null);
+			expect((stored.ext as Record<string, unknown>).widget).toBeUndefined();
 		} finally {
 			delete p.setWidget;
 			delete p.onWidgetAction;

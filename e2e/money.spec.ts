@@ -549,6 +549,11 @@ test('desktop: manage accounts, categories, presets and book encryption', async 
 	await expect(settings).toHaveCount(0);
 
 	await nav.getByRole('button', { name: 'Manage' }).click();
+	// Used account (Checking has the Bus transaction) locks currency so existing txs stay valid.
+	await list.getByRole('button', { name: /^Checking/ }).click();
+	await expect(
+		view.getByRole('form', { name: 'Edit account' }).getByLabel('Currency')
+	).toBeDisabled();
 	await sections.getByRole('button', { name: 'Book' }).click();
 	await expect(view).toContainText('Money/Personal/');
 	await expect(view).toContainText('Hiding from AI also encrypts the book.');
@@ -702,6 +707,15 @@ test('desktop: transactions grid filters, sums, edits and deletes', async ({ bro
 	await page.keyboard.type('31/12/2026');
 	await page.keyboard.press('Enter');
 	await expect(cell(0, 1)).not.toHaveText('31/12/2026');
+
+	// Selecting a row then narrowing the filter drops the stale selection (cannot delete hidden rows).
+	await cell(5, 1).click();
+	await expect(view.getByRole('button', { name: 'Delete', exact: true })).toBeEnabled();
+	await view.getByLabel('Search transactions').fill('Weekly shop');
+	await expect(footer).toContainText('1 transaction');
+	await expect(view.getByRole('button', { name: 'Delete', exact: true })).toBeDisabled();
+	await view.getByLabel('Search transactions').fill('');
+	await expect(footer).toContainText('2 transactions');
 
 	// Delete the selected row (t-b) after one confirmation.
 	await cell(5, 1).click();
@@ -1134,6 +1148,17 @@ test('desktop: widget Add from the notes view opens Money on the focused add for
 		(window as unknown as { __widgetAction(a: string): void }).__widgetAction('add')
 	);
 	await expect(view).toBeVisible();
+	await expect(
+		view.getByRole('region', { name: 'Add transaction' }).getByLabel('Amount')
+	).toBeFocused();
+
+	// Widget Add also closes a host overlay (Settings) even when Money was already the active view.
+	await page.keyboard.press('Control+,');
+	await expect(page.locator('.view-overlay .settings')).toBeVisible();
+	await page.evaluate(() =>
+		(window as unknown as { __widgetAction(a: string): void }).__widgetAction('add')
+	);
+	await expect(page.locator('.view-overlay .settings')).toHaveCount(0);
 	await expect(
 		view.getByRole('region', { name: 'Add transaction' }).getByLabel('Amount')
 	).toBeFocused();

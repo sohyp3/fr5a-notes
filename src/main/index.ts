@@ -483,7 +483,10 @@ app.whenReady().then(async () => {
 				const body = await fs.readFile(abs, 'utf8');
 				return new Response(body, {
 					status: 200,
-					headers: { 'Content-Type': 'text/javascript; charset=utf-8' }
+					headers: {
+						'Content-Type': 'text/javascript; charset=utf-8',
+						'Cache-Control': 'no-store'
+					}
 				});
 			} catch {
 				return new Response(null, { status: 404 });

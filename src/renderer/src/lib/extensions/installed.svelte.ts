@@ -376,6 +376,14 @@ export interface HostHooks {
 	onOwn?(folders: string[]): void;
 	/** Register a teardown callback to run when this extension is unloaded. */
 	onDispose?(fn: () => void): void;
+	/** Install timestamp used to cache-bust non-blob script URLs across hot updates. */
+	stamp?: number;
+}
+
+/** Append a version query param so hot-reinstalling an extension never executes cached JS. */
+function cacheBust(url: string, stamp?: number): string {
+	if (!stamp || url.startsWith('blob:') || url.startsWith('data:')) return url;
+	return `${url}${url.includes('?') ? '&' : '?'}v=${stamp}`;
 }
 
 /** Build the isolated plain-object `ExtensionHost` handed to an installed extension. */
@@ -596,7 +604,14 @@ export function createHost(manifest: ExtManifest, hooks?: HostHooks): ExtensionH
 				return trackCleanup(() => layoutListeners.delete(cb));
 			},
 			onBack(cb: () => boolean): () => void {
-				return trackCleanup(app.onDismiss(() => cb()));
+				return trackCleanup(
+					app.onDismiss(() => {
+						// Ignore Back while another view or host overlay (Settings, Changes, Graph) is on top.
+						if (app.view !== 'editor' || !app.activeView?.id.startsWith(`${stateId}.`))
+							return false;
+						return cb();
+					})
+				);
 			},
 			showView(id: string): void {
 				app.setPrimaryView(`ext.${manifest.id}.${id}`);
@@ -621,7 +636,7 @@ export function createHost(manifest: ExtManifest, hooks?: HostHooks): ExtensionH
 				if (!platform.extensionFileUrl)
 					throw new Error('This host does not support loading extension files.');
 				const url = await platform.extensionFileUrl(manifest.id, file);
-				return runScript(url);
+				return runScript(cacheBust(url, hooks?.stamp));
 			})();
 			loadedModules.set(file, promise);
 			promise.catch(() => {
@@ -661,14 +676,15 @@ async function loadOne(ext: InstalledExt): Promise<void> {
 		if (!platform.extensionFileUrl)
 			throw new Error('This host does not support loading extension files.');
 		const url = await platform.extensionFileUrl(id, ext.manifest.main);
-		const def = validateDefinition(await runScript(url));
+		const def = validateDefinition(await runScript(cacheBust(url, ext.installedAt)));
 
 		let owned = $state.raw<string[]>([]);
 		const host = createHost(ext.manifest, {
 			onOwn: (folders) => {
 				owned = folders;
 			},
-			onDispose: (fn) => disposers.push(fn)
+			onDispose: (fn) => disposers.push(fn),
+			stamp: ext.installedAt
 		});
 		const appExt = toAppExtension(ext.manifest, def, host, () => owned, disposeHost);
 		const unregister = extensions.register(appExt);
@@ -695,7 +711,12 @@ export async function installNow(pkg: ExtPackageFile): Promise<InstalledExt> {
 	const installed = await platform.installExtension(pkg);
 	knownIds.add(installed.manifest.id);
 	await loadOne(installed);
-	if (installed.manifest.permissions?.includes('widget')) startWidgetActions();
+	if (installed.manifest.permissions?.includes('widget')) {
+		startWidgetActions();
+	} else if (platform.setWidget && (await readWidgetOwner()) === installed.manifest.id) {
+		await setWidgetOwner(null);
+		await platform.setWidget(null).catch(() => {});
+	}
 	return installed;
 }
 
