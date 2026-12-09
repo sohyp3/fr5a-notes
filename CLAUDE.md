@@ -4,6 +4,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 fr5a is a Bear-style Markdown editor for Linux: **Electron + Svelte 5 + TipTap**, bundled by **electron-vite**, packaged with **Bun**. The filesystem (a user-chosen folder of `.md` files) is the source of truth; SQLite is a disposable index.
 
+## Workspace
+
+This repo lives in `~/Documents/projects/fr5a/` beside its sibling repos. Refer to them by relative path:
+
+- `../fr5a-foss`: the AGPL open app (GitHub `sohyp3/fr5a-notes`).
+- `../fr5a-pro`: the private paid fork of it (`upstream` = fr5a-notes).
+- `../fr5a-server`: the Python agent server, package `fawr` (GitHub `sohyp3/fr5a-server`).
+
 ## Commands
 
 - `bun install` — deps; `postinstall` rebuilds `better-sqlite3` for Electron's ABI.
