@@ -20,7 +20,7 @@
 		"check": "svelte-check --tsconfig ./tsconfig.json",
 		"lint": "prettier --check . \"!fixtures/vault/**\" \"!fixtures/vault.expected.json\" && eslint . && bun scripts/no-pro.ts",
 		"format": "prettier --write . \"!fixtures/vault/**\" \"!fixtures/vault.expected.json\"",
-		"test": "vitest --run",
+		"test": "vitest --run --exclude extensions/money/src/store.test.ts && vitest --run extensions/money/src/store.test.ts",
 		"test:watch": "vitest",
 		"test:e2e": "playwright test",
 		"test:e2e:web": "playwright test -c playwright.web.config.ts",

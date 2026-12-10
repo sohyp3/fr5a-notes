@@ -19,7 +19,7 @@ This repo lives in `~/Documents/projects/fr5a/` beside its sibling repos. Refer 
 - `bun run build` — bundle main/preload/renderer into `out/`.
 - `bun run check` — `svelte-check` type check (the real type gate; the build uses esbuild and does **not** type-check).
 - `bun run lint` — `prettier --check` + `eslint`. `bun run format` to fix.
-- `bun run test` — vitest (`--run`). `bun run test:watch` for watch mode.
+- `bun run test` — vitest (`--run`); the Money store tests run by themselves afterwards, since one checks a 16 ms limit. `bun run test:watch` for watch mode.
 - Single test: `bunx vitest run src/main/tags.test.ts` (or `-t "<name>"` to filter by test name).
 - `bun run rebuild` — re-run the native `better-sqlite3` build after an Electron upgrade or ABI error.
 - `bun run dist` — package a Linux AppImage + `.deb` via electron-builder.
