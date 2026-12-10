@@ -129,9 +129,29 @@ export interface PlatformApi {
 	httpStream?(id: string, req: HttpRequest, onChunk: (text: string) => void): Promise<HttpResponse>;
 	httpAbort?(id: string): Promise<void>;
 
-	/** Secrets (API keys): OS keyring on desktop, Keystore on Android. */
-	getSecret(name: string): Promise<string | null>;
-	setSecret(name: string, value: string | null): Promise<void>;
+	/**
+	 * Secrets (API keys): OS keyring on desktop, Keystore on Android, this tab's session on the
+	 * web. `device`: the secret belongs to the device, not to the open space, and on the web it
+	 * survives closing the tab (localStorage). Hosts without spaces have one set of secrets.
+	 */
+	getSecret(name: string, opts?: { device?: boolean }): Promise<string | null>;
+	setSecret(name: string, value: string | null, opts?: { device?: boolean }): Promise<void>;
+
+	/**
+	 * Spaces: fully separate sets of notes, state and secrets on one device
+	 * (docs/extensions.md → Spaces). Hosts without these have only the default one.
+	 * Ids match `/^[a-z0-9]{1,64}$/`; anything else throws.
+	 */
+	/** The open space's id; null = the default one. */
+	currentSpace?(): Promise<string | null>;
+	/**
+	 * Open a space (made on first use), then reload the app. `adopt`: a space that doesn't
+	 * exist yet takes over the default space's notes, state and secrets, which leaves the
+	 * default space empty. Flush edits first. Does nothing when the space is already open.
+	 */
+	openSpace?(id: string | null, opts?: { adopt?: boolean }): Promise<void>;
+	/** Delete a space's notes, state and secrets from this device. Not the open one. */
+	removeSpace?(id: string): Promise<void>;
 
 	/**
 	 * A URL an `<img>` can load for a workspace image (workspace-relative

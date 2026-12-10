@@ -29,6 +29,10 @@ if (import.meta.env.DEV) {
 	};
 }
 
+// The web e2e build only (playwright.web.config.ts): its specs call what no button does.
+if (import.meta.env.VITE_FR5A_E2E === '1')
+	(window as { __fr5aPlatform?: PlatformApi }).__fr5aPlatform = hostPlatform;
+
 /**
  * True on the phone/tablet hosts (Android, iOS): on-screen keyboard, no hover,
  * touch-sized controls. Derived from the chosen host — never true on desktop,

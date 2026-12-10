@@ -122,7 +122,8 @@ vi.mock('@capacitor/preferences', () => ({
 	Preferences: {
 		get: async ({ key }: { key: string }) => ({ value: mem.prefs.get(key) ?? null }),
 		set: async ({ key, value }: { key: string; value: string }) => void mem.prefs.set(key, value),
-		remove: async ({ key }: { key: string }) => void mem.prefs.delete(key)
+		remove: async ({ key }: { key: string }) => void mem.prefs.delete(key),
+		keys: async () => ({ keys: [...mem.prefs.keys()] })
 	}
 }));
 
@@ -139,7 +140,8 @@ vi.mock('@aparajita/capacitor-secure-storage', () => ({
 	SecureStorage: {
 		getItem: async (key: string) => mem.secure.get(key) ?? null,
 		setItem: async (key: string, value: string) => void mem.secure.set(key, value),
-		remove: async (key: string) => mem.secure.delete(key)
+		remove: async (key: string) => mem.secure.delete(key),
+		keys: async () => [...mem.secure.keys()]
 	}
 }));
 
@@ -178,6 +180,20 @@ function seed(id: string, data: string) {
 	)
 		mem.dirs.add(d);
 	mem.files.set(path, { data, mtime: ++mem.clock });
+}
+
+/** An in-memory `Storage`, for the web build's secrets. */
+function fakeStorage() {
+	const map = new Map<string, string>();
+	return {
+		getItem: (k: string) => map.get(k) ?? null,
+		setItem: (k: string, v: string) => void map.set(k, v),
+		removeItem: (k: string) => void map.delete(k),
+		key: (i: number) => [...map.keys()][i] ?? null,
+		get length() {
+			return map.size;
+		}
+	};
 }
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -577,12 +593,8 @@ describe('capacitor platform (web build)', () => {
 	beforeEach(() => {
 		mem.platform = 'web';
 		mem.timesMissing = true;
-		const session = new Map<string, string>();
-		vi.stubGlobal('sessionStorage', {
-			getItem: (k: string) => session.get(k) ?? null,
-			setItem: (k: string, v: string) => void session.set(k, v),
-			removeItem: (k: string) => void session.delete(k)
-		});
+		vi.stubGlobal('sessionStorage', fakeStorage());
+		vi.stubGlobal('localStorage', fakeStorage());
 		vi.stubGlobal('window', new EventTarget());
 		vi.stubGlobal(
 			'document',
@@ -615,6 +627,57 @@ describe('capacitor platform (web build)', () => {
 		await api.setSecret('openai', null);
 		expect(sessionStorage.getItem(`fr5a:${TOKEN_KEY}`)).toBeNull();
 		expect(await api.getSecret('openai')).toBeNull();
+	});
+
+	it('keeps device secrets in localStorage, apart from the session ones', async () => {
+		const api = createCapacitorPlatform();
+		await api.setSecret('login', 'device', { device: true });
+		await api.setSecret('login', 'session');
+		expect(localStorage.getItem('fr5a:device:login')).toBe('device');
+		expect(sessionStorage.length).toBe(1);
+		expect(await api.getSecret('login', { device: true })).toBe('device');
+		expect(await api.getSecret('login')).toBe('session');
+		await api.setSecret('login', null, { device: true });
+		expect(localStorage.length).toBe(0);
+		expect(await api.getSecret('login')).toBe('session');
+	});
+
+	/** What another tab's write looks like here. */
+	const storageEvent = (key: string, newValue: string | null) =>
+		window.dispatchEvent(
+			Object.assign(new Event('storage'), { key: `CapacitorStorage.${key}`, newValue })
+		);
+
+	it('follows another tab into its space, after saving its edits into its own', async () => {
+		const reload = vi.fn();
+		vi.stubGlobal('location', { reload });
+		const api = createCapacitorPlatform();
+		const id = (await api.createNote('Mine')).id;
+		api.onLeave!(() => api.writeNote(id, '# Late edit'));
+		storageEvent('fr5a:space', 'a');
+		await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+		expect(mem.files.get('notes/Mine.md')!.data).toBe('# Late edit');
+		expect(await api.currentSpace!()).toBeNull();
+	});
+
+	it('a second tab of an adopted space saves its edits where the notes went', async () => {
+		const reload = vi.fn();
+		vi.stubGlobal('location', { reload });
+		const api = createCapacitorPlatform();
+		const id = (await api.createNote('Mine')).id;
+		await api.setSecret('openai', 'sk-1');
+		api.onLeave!(() => api.writeNote(id, '# Late edit'));
+		mem.dirs.add('spaces/a/notes');
+		mem.files.set('spaces/a/notes/Mine.md', { data: '# Mine', mtime: 1 });
+		mem.files.delete('notes/Mine.md');
+		storageEvent('fr5a:spaceAdopt', 'a');
+		storageEvent('fr5a:space', 'a');
+		storageEvent('fr5a:spaceAdopt', null);
+		await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+		expect(mem.files.get('spaces/a/notes/Mine.md')!.data).toBe('# Late edit');
+		expect(mem.files.has('notes/Mine.md')).toBe(false);
+		expect(sessionStorage.getItem('fr5a:@a:secret:openai')).toBe('sk-1');
+		expect(sessionStorage.getItem('fr5a:secret:openai')).toBeNull();
 	});
 
 	it('swallows FileTimes errors and drops utimes from the git fs', async () => {
@@ -765,5 +828,216 @@ describe('capacitor platform extensions (native)', () => {
 		await api.removeExtension!('money');
 		expect(await api.listExtensions!()).toEqual([]);
 		await expect(api.extensionFileUrl!('money', 'main.js')).rejects.toThrow();
+	});
+});
+
+describe('capacitor platform spaces', () => {
+	const reload = vi.fn();
+	beforeEach(() => {
+		reload.mockClear();
+		vi.stubGlobal('location', { reload });
+		return () => vi.unstubAllGlobals();
+	});
+
+	/** Switch, then start over as the reload would. */
+	async function open(
+		api: ReturnType<typeof createCapacitorPlatform>,
+		id: string | null,
+		opts?: { adopt?: boolean }
+	) {
+		await api.openSpace!(id, opts);
+		expect(reload).toHaveBeenCalledTimes(1);
+		reload.mockClear();
+		return createCapacitorPlatform();
+	}
+	const titles = async (api: ReturnType<typeof createCapacitorPlatform>) =>
+		(await api.listNotes()).map((n) => n.title).sort();
+	const pathsIn = (dir: string) => [...mem.files.keys()].filter((p) => p.startsWith(`${dir}/`));
+
+	/** The default space with a note, its git folder, state and secrets. */
+	async function fillDefault() {
+		const api = createCapacitorPlatform();
+		await api.createNote('Mine');
+		mem.dirs.add('notes/.git');
+		mem.files.set('notes/.git/HEAD', { data: 'ref: refs/heads/main', mtime: 1 });
+		await api.setState('settings', { vim: true });
+		await api.setState('theme', 'dark');
+		mem.prefs.set('fr5a:syncRepos', '["private"]');
+		await api.setSecret('openai', 'sk-1');
+		await api.setSecret('login', 'dev', { device: true });
+		mem.secure.set(TOKEN_KEY, 'tok');
+		mem.secure.set('token:private', 'tok2');
+		return api;
+	}
+
+	it('keeps the names of the default space as they were', async () => {
+		const api = await fillDefault();
+		expect(await api.currentSpace!()).toBeNull();
+		expect(await api.getWorkspace()).toBe('/data/app/files/notes');
+		expect(mem.files.has('notes/Mine.md')).toBe(true);
+		expect([...mem.prefs.keys()].sort()).toEqual(['fr5a:settings', 'fr5a:syncRepos', 'fr5a:theme']);
+		expect([...mem.secure.keys()].sort()).toEqual([
+			'device:login',
+			TOKEN_KEY,
+			'secret:openai',
+			'token:private'
+		]);
+	});
+
+	it('separates notes, state, secrets and the git folder; shares the theme', async () => {
+		let api = await open(await fillDefault(), 'a');
+		expect(await api.currentSpace!()).toBe('a');
+		expect(await api.getWorkspace()).toBe('/data/app/files/spaces/a/notes');
+		expect(await api.listNotes()).toEqual([]);
+		expect(await api.getState('settings')).toBeNull();
+		expect(await api.getState('theme')).toBe('dark');
+		expect(await api.getSecret('openai')).toBeNull();
+		expect(await api.getSecret('login', { device: true })).toBe('dev');
+		expect(await api.syncStatus!()).toEqual({ remote: null, hasToken: false });
+		expect(await api.syncRepos!()).toHaveLength(1);
+		expect(await api.syncPull()).toMatchObject({ ok: false, error: { code: 'not-a-repo' } });
+
+		await api.createNote('Theirs');
+		await api.setState('settings', { vim: false });
+		await api.setSecret('openai', 'sk-a');
+		await api.syncSetup!('https://github.com/me/notes.git', 'tok-a');
+		expect(pathsIn('spaces/a/notes')).toContain('spaces/a/notes/Theirs.md');
+		expect(mem.prefs.get('fr5a:@a:settings')).toBe('{"vim":false}');
+		expect(mem.secure.get('@a:secret:openai')).toBe('sk-a');
+		expect(mem.secure.get(`@a:${TOKEN_KEY}`)).toBe('tok-a');
+
+		api = await open(api, null);
+		expect(await api.currentSpace!()).toBeNull();
+		expect(mem.prefs.has('fr5a:space')).toBe(false);
+		expect(await titles(api)).toEqual(['Mine']);
+		expect(await api.getState('settings')).toEqual({ vim: true });
+		expect(await api.getSecret('openai')).toBe('sk-1');
+		expect(mem.secure.get(TOKEN_KEY)).toBe('tok');
+		expect(mem.files.has('notes/.git/HEAD')).toBe(true);
+	});
+
+	it('adopt moves everything into a new space and empties the default one', async () => {
+		let api = await open(await fillDefault(), 'a', { adopt: true });
+		expect(await api.currentSpace!()).toBe('a');
+		expect(await titles(api)).toEqual(['Mine']);
+		expect(mem.files.has('spaces/a/notes/.git/HEAD')).toBe(true);
+		expect(pathsIn('notes')).toEqual([]);
+		expect(await api.getState('settings')).toEqual({ vim: true });
+		expect(await api.getSecret('openai')).toBe('sk-1');
+		expect([...mem.prefs.keys()].sort()).toEqual([
+			'fr5a:@a:settings',
+			'fr5a:@a:syncRepos',
+			'fr5a:space',
+			'fr5a:theme'
+		]);
+		expect([...mem.secure.keys()].sort()).toEqual([
+			`@a:${TOKEN_KEY}`,
+			'@a:secret:openai',
+			'@a:token:private',
+			'device:login'
+		]);
+
+		api = await open(api, null);
+		expect(await api.listNotes()).toEqual([]);
+		expect(await api.getState('settings')).toBeNull();
+		expect(await api.syncStatus!()).toEqual({ remote: null, hasToken: false });
+	});
+
+	it('adopt leaves the default space alone when the space exists', async () => {
+		let api = await open(await fillDefault(), 'a');
+		api = await open(api, null);
+		api = await open(api, 'a', { adopt: true });
+		expect(await api.listNotes()).toEqual([]);
+		expect(mem.files.has('notes/Mine.md')).toBe(true);
+		expect(mem.prefs.get('fr5a:settings')).toBe('{"vim":true}');
+		expect(mem.secure.get(TOKEN_KEY)).toBe('tok');
+	});
+
+	it('an adoption that fails before the move changes nothing, and can be tried again', async () => {
+		let api = await fillDefault();
+		mem.failRename = () => true;
+		await expect(api.openSpace!('a', { adopt: true })).rejects.toThrow('EXDEV');
+		expect(reload).not.toHaveBeenCalled();
+		expect(await titles(api)).toEqual(['Mine']);
+
+		// The app was closed there: the next start drops the copies.
+		api = createCapacitorPlatform();
+		expect(await api.currentSpace!()).toBeNull();
+		expect(await titles(api)).toEqual(['Mine']);
+		expect([...mem.prefs.keys(), ...mem.secure.keys()].filter((k) => /@|Adopt/.test(k))).toEqual(
+			[]
+		);
+
+		mem.failRename = null;
+		api = await open(api, 'a', { adopt: true });
+		expect(await titles(api)).toEqual(['Mine']);
+		expect(await api.getSecret('openai')).toBe('sk-1');
+	});
+
+	it('an adoption cut off after the move is finished at the next start', async () => {
+		await fillDefault();
+		// What the disk holds then: the notes moved, everything else copied, nothing cleaned up.
+		mem.prefs.set('fr5a:spaceAdopt', 'a');
+		mem.prefs.set('fr5a:@a:settings', '{"vim":true}');
+		mem.dirs.add('spaces').add('spaces/a').add('spaces/a/notes');
+		for (const p of pathsIn('notes')) {
+			mem.files.set(`spaces/a/${p}`, mem.files.get(p)!);
+			mem.files.delete(p);
+		}
+		const api = createCapacitorPlatform();
+		expect(await api.currentSpace!()).toBe('a');
+		expect(await titles(api)).toEqual(['Mine']);
+		expect(await api.getSecret('openai')).toBe('sk-1');
+		expect(mem.prefs.has('fr5a:spaceAdopt')).toBe(false);
+		expect(mem.prefs.has('fr5a:settings')).toBe(false);
+		expect(mem.secure.has(TOKEN_KEY)).toBe(false);
+	});
+
+	it('saves queued edits before it switches', async () => {
+		const api = await fillDefault();
+		api.onLeave!(() => api.writeNote('Mine.md', '# Edited'));
+		await open(api, 'a', { adopt: true });
+		expect(mem.files.get('spaces/a/notes/Mine.md')!.data).toBe('# Edited');
+	});
+
+	it('waits for a running sync', async () => {
+		const api = await fillDefault();
+		const order: string[] = [];
+		const sync = api.syncSetup!('https://github.com/me/notes.git', 'tok').then(() =>
+			order.push('sync')
+		);
+		reload.mockImplementationOnce(() => order.push('reload'));
+		await Promise.all([sync, api.openSpace!('a')]);
+		expect(order).toEqual(['sync', 'reload']);
+	});
+
+	it('does nothing for the space that is open', async () => {
+		const api = await open(createCapacitorPlatform(), 'a');
+		await api.openSpace!('a', { adopt: true });
+		expect(reload).not.toHaveBeenCalled();
+	});
+
+	it('removes a space, but not the open one', async () => {
+		let api = await open(await fillDefault(), 'a');
+		await api.createNote('Theirs');
+		await api.setState('settings', { vim: false });
+		await api.setSecret('openai', 'sk-a');
+		await expect(api.removeSpace!('a')).rejects.toThrow(/open space/);
+		api = await open(api, null);
+		await api.removeSpace!('a');
+		const left = [...mem.files.keys(), ...mem.dirs, ...mem.prefs.keys(), ...mem.secure.keys()];
+		expect(left.filter((k) => k.includes('@a:') || k.startsWith('spaces/'))).toEqual([]);
+		expect(await titles(api)).toEqual(['Mine']);
+		expect(await api.getSecret('openai')).toBe('sk-1');
+		await api.removeSpace!('never');
+	});
+
+	it('refuses bad ids', async () => {
+		const api = createCapacitorPlatform();
+		for (const id of ['', 'A', '../a', 'a/b', 'a b', 'a'.repeat(65)]) {
+			await expect(api.openSpace!(id)).rejects.toThrow('Invalid space id');
+			await expect(api.removeSpace!(id)).rejects.toThrow('Invalid space id');
+		}
+		expect(reload).not.toHaveBeenCalled();
 	});
 });

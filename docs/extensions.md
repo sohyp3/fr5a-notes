@@ -109,6 +109,17 @@ With a `nav` the title bar has no switcher and no Settings button (a phone's Mor
 
 `loadExtState<T>(id)` / `saveExtState(id, value)` (from `registry.ts`) keep a small JSON value per extension id under the host state key `ext` (`platform.getState` / `setState`: electron-store on desktop, Preferences on mobile, per device, never synced). Saves are serialized and merge, so extensions never overwrite each other's entries; saving `null` removes the entry. Keep an extension's settings here rather than in the open `Settings` type. Secrets go to `platform.setSecret`, never here.
 
+## Spaces
+
+A space is a separate set of notes, per-device state and secrets on one device, for an extension that has accounts. `platform.currentSpace()` names the open one (`null` = the default: the notes everybody has today), `openSpace(id, { adopt })` switches and reloads the app, `removeSpace(id)` deletes one that isn't open. The methods are optional (a host without them has only the default space), ids match `/^[a-z0-9]{1,64}$/`, and nothing in the open app calls `openSpace`.
+
+- `openSpace` makes the space on first use. With `adopt`, a space that doesn't exist yet takes over the default space's notes (with their git repo), state and secrets, and the default one is left empty; when the space exists already, `adopt` changes nothing. The notes move in one step, so an interrupted adoption is finished or undone at the next start.
+- It waits for a running sync, and other tabs of the web build save their edits into their own space and reload too.
+- Shared by all spaces: the theme and the installed extensions. Opening a space empties the Android home-screen widget.
+- `getSecret` / `setSecret` belong to the open space. Pass `{ device: true }` for a secret the device keeps whichever space is open (a login, say); on the web those live in `localStorage` and survive closing the tab, while the rest stay in `sessionStorage`.
+
+On Android, iOS and the web the default space keeps its names; space `<id>` has its notes in `spaces/<id>/notes`, state under `fr5a:@<id>:<key>` and secrets under `@<id>:<name>`.
+
 ## Storage and publication invariants
 
 Extensions own their domain schema and migrations. Namespaced metadata avoids collisions with existing Markdown flags. Account credentials and unpublished private data must not leak into synced notes. Future immutable publication should use separate immutable snapshots with stable IDs and content hashes, plus append-only revisions linking to previous snapshots; a UI read-only flag alone cannot enforce immutability. Enforcement belongs at every writer and the authoritative storage service. This foundation does not claim immutable storage or implement publishing, trading, account integration or investment features.

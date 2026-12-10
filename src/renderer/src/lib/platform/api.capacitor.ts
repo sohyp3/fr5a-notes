@@ -17,7 +17,7 @@ import type {
 	SyncResult
 } from '../../../../shared/types';
 import webHttp from 'isomorphic-git/http/web';
-import { createCapFs, isWeb, setFileMtime } from './git/capFs';
+import { createCapFs, isWeb, moveDir, setFileMtime } from './git/capFs';
 import { createCapHttp, toBase64 } from './git/capHttp';
 import { classify, createIsoGitSync, GitSyncError } from './git/isoGit';
 import {
@@ -63,7 +63,8 @@ import { isEncryptedNote } from '../../../../shared/encrypted';
 import { markdownBody } from '../../../../shared/frontmatter';
 
 /**
- * Mobile host (Capacitor, Android and iOS). Notes live in `notes/` under
+ * Mobile host (Capacitor, Android and iOS). Notes live in `notes/` (another
+ * space's in `spaces/<id>/notes/`, see docs/extensions.md → Spaces) under
  * app-private storage (Directory.Data — app files on Android, the app's
  * Documents folder on iOS) — the folder a git working copy will be cloned into
  * once sync lands. No SAF, no storage permissions. The note index is in-memory,
@@ -80,14 +81,27 @@ import { markdownBody } from '../../../../shared/frontmatter';
  */
 
 const DIR = Directory.Data;
-/** Workspace root, relative to Directory.Data. */
+/** The default space's notes, relative to Directory.Data. */
 export const NOTES_ROOT = 'notes';
+/** Other spaces: `spaces/<id>/notes`. */
+const SPACES_ROOT = 'spaces';
+const SPACE_ID_RE = /^[a-z0-9]{1,64}$/;
+const notesRoot = (space: string | null) =>
+	space === null ? NOTES_ROOT : `${SPACES_ROOT}/${space}/notes`;
 /** Per-device installed extensions, relative to Directory.Data (never synced). */
 export const EXT_ROOT = 'extensions';
 const TRASH_DIR = '.fr5a_trash';
 /** Hidden app folder (sessions, skills, images, maps); the walk only enters its `chats/`. */
 const META_DIR = APP_DIR;
 const STATE_PREFIX = 'fr5a:';
+/** The open space's id (none: the default space). */
+const SPACE_KEY = `${STATE_PREFIX}space`;
+/** The space taking over the default one's data, while that's under way (`settleAdoption`). */
+const ADOPT_KEY = `${STATE_PREFIX}spaceAdopt`;
+/** What a space's state and secret names start with (nothing in the default space). */
+const spaceMark = (space: string | null) => (space === null ? '' : `@${space}:`);
+/** State names that belong to the device, not to a space. */
+const SHARED_STATE = ['theme', 'space', 'spaceAdopt'];
 const CHANGE_DEBOUNCE = 120;
 
 /**
@@ -241,12 +255,25 @@ function sortNotes(notes: NoteMeta[]): NoteMeta[] {
 
 /** Keystore-backed secure storage key prefix for harness secrets (API keys). */
 const SECRET_PREFIX = 'secret:';
+/** Same, for secrets that belong to the device rather than a space. */
+const DEVICE_SECRET_PREFIX = 'device:';
 
-interface SecretStore {
+interface KeyStore {
 	getItem(key: string): Promise<string | null>;
 	setItem(key: string, value: string): Promise<void>;
 	remove(key: string): Promise<unknown>;
+	keys(): Promise<string[]>;
 }
+
+const webStore = (storage: () => Storage): KeyStore => ({
+	getItem: async (key) => storage().getItem(STATE_PREFIX + key),
+	setItem: async (key, value) => storage().setItem(STATE_PREFIX + key, value),
+	remove: async (key) => storage().removeItem(STATE_PREFIX + key),
+	keys: async () => {
+		const all = Array.from({ length: storage().length }, (_, i) => storage().key(i) ?? '');
+		return all.filter((k) => k.startsWith(STATE_PREFIX)).map((k) => k.slice(STATE_PREFIX.length));
+	}
+});
 
 /**
  * Web secrets (API keys, sync tokens) live in sessionStorage. The secure-storage
@@ -255,10 +282,20 @@ interface SecretStore {
  * holds them for this tab's session only, then the user signs in again (the
  * paid app's own login can hand them back).
  */
-const sessionSecrets: SecretStore = {
-	getItem: async (key) => sessionStorage.getItem(STATE_PREFIX + key),
-	setItem: async (key, value) => sessionStorage.setItem(STATE_PREFIX + key, value),
-	remove: async (key) => sessionStorage.removeItem(STATE_PREFIX + key)
+const sessionSecrets = webStore(() => sessionStorage);
+
+/** Web device secrets: localStorage, so they survive closing the tab. */
+const localSecrets = webStore(() => localStorage);
+
+/** Per-device state, by name without `STATE_PREFIX`. */
+const stateStore: KeyStore = {
+	getItem: async (name) => (await Preferences.get({ key: STATE_PREFIX + name })).value,
+	setItem: (name, value) => Preferences.set({ key: STATE_PREFIX + name, value }),
+	remove: (name) => Preferences.remove({ key: STATE_PREFIX + name }),
+	keys: async () =>
+		(await Preferences.keys()).keys
+			.filter((k) => k.startsWith(STATE_PREFIX))
+			.map((k) => k.slice(STATE_PREFIX.length))
 };
 
 const IMAGE_TYPES: Record<string, string> = {
@@ -333,7 +370,9 @@ export const TOKEN_KEY = 'github-token';
 
 export function createCapacitorPlatform(): PlatformApi {
 	const web = isWeb();
-	const SecureStorage: SecretStore = web ? sessionSecrets : NativeSecureStorage;
+	const secretStore: KeyStore = web ? sessionSecrets : NativeSecureStorage;
+	const deviceStore: KeyStore = web ? localSecrets : NativeSecureStorage;
+	const widget = widgetApi();
 	const index = new Map<string, NoteMeta>();
 	const changeListeners = new Set<() => void>();
 	const doneListeners = new Set<() => void>();
@@ -341,8 +380,108 @@ export function createCapacitorPlatform(): PlatformApi {
 	let rootUri = '';
 	let changeTimer: ReturnType<typeof setTimeout> | null = null;
 
+	// --- the open space: which notes folder, state and secrets everything below uses --
+
+	/**
+	 * Read once at start (`opened`) and kept until the app reloads. The one exception:
+	 * when the default space is adopted, a tab that had it open follows its notes.
+	 */
+	let space: string | null = null;
+	let root = NOTES_ROOT;
+	const marked = (name: string) => spaceMark(space) + name;
+	const stateName = (name: string) => (SHARED_STATE.includes(name) ? name : marked(name));
+
+	/** One tab at a time switches, adopts or removes spaces (web; a native app has one). */
+	async function exclusive<T>(op: () => Promise<T>): Promise<T> {
+		// Absent outside secure contexts.
+		const locks = web ? (navigator.locks as LockManager | undefined) : undefined;
+		return locks ? ((await locks.request(SPACE_KEY, op)) as T) : op();
+	}
+
+	async function isDir(path: string): Promise<boolean> {
+		try {
+			return (await Filesystem.stat({ path, directory: DIR })).type === 'directory';
+		} catch {
+			return false;
+		}
+	}
+
+	async function makeDir(path: string): Promise<void> {
+		if (await isDir(path)) return;
+		await Filesystem.mkdir({ path, directory: DIR, recursive: true });
+	}
+
+	/** Names of a space's own entries, without its mark. */
+	async function namesIn(store: KeyStore, id: string | null): Promise<string[]> {
+		const mark = spaceMark(id);
+		const all = await store.keys();
+		if (id !== null) return all.filter((k) => k.startsWith(mark)).map((k) => k.slice(mark.length));
+		return all.filter(
+			(k) => !k.startsWith('@') && !k.startsWith(DEVICE_SECRET_PREFIX) && !SHARED_STATE.includes(k)
+		);
+	}
+
+	/** Copy the default space's state and secrets into space `id`. */
+	async function copyDefaultTo(id: string): Promise<void> {
+		for (const store of [stateStore, secretStore])
+			for (const name of await namesIn(store, null)) {
+				const value = await store.getItem(name);
+				if (value !== null) await store.setItem(spaceMark(id) + name, value);
+			}
+	}
+
+	/** Delete a space's state and secrets. */
+	async function clearSpace(id: string | null): Promise<void> {
+		for (const store of [stateStore, secretStore])
+			for (const name of await namesIn(store, id)) await store.remove(spaceMark(id) + name);
+	}
+
+	const readSpaceKey = async (key: string): Promise<string | null> => {
+		const { value } = await Preferences.get({ key });
+		return value && SPACE_ID_RE.test(value) ? value : null;
+	};
+
+	/**
+	 * Finish or undo an adoption that was started. The notes move in one step, so where they
+	 * are says how far it got: moved = open the space and empty the default one (its state and
+	 * secrets are copied already); not moved = drop the copies, the default space is untouched.
+	 */
+	async function settleAdoption(): Promise<void> {
+		const id = await readSpaceKey(ADOPT_KEY);
+		if (id === null) return;
+		if (await isDir(notesRoot(id))) {
+			await Preferences.set({ key: SPACE_KEY, value: id });
+			// Again: web secrets are per tab, and this may not be the tab that started it.
+			await copyDefaultTo(id);
+			await clearSpace(null);
+		} else await clearSpace(id);
+		await Preferences.remove({ key: ADOPT_KEY });
+	}
+
+	/** The open space is known; state, secrets and `ready` wait for this. */
+	const opened = exclusive(async () => {
+		await settleAdoption().catch((err) => console.error('Adopting the notes failed', err));
+		useSpace(await readSpaceKey(SPACE_KEY));
+	});
+
+	/** This space's secrets. */
+	const secrets = {
+		async getItem(name: string): Promise<string | null> {
+			await opened;
+			return secretStore.getItem(marked(name));
+		},
+		async setItem(name: string, value: string): Promise<void> {
+			await opened;
+			await secretStore.setItem(marked(name), value);
+		},
+		async remove(name: string): Promise<void> {
+			await opened;
+			await secretStore.remove(marked(name));
+		}
+	};
+
 	/** Path under Directory.Data for a workspace-relative id. */
-	const rel = (id: string) => join(NOTES_ROOT, id);
+	const rel = (id: string) => join(root, id);
 	const abs = (id: string) => join(rootUri, id);
 
 	/** Workspace-relative id of a `.fr5a/` path (`..` can't climb out). */
@@ -475,8 +614,9 @@ export function createCapacitorPlatform(): PlatformApi {
 	}
 
 	const ready = (async () => {
+		await opened;
 		await ensureDir('');
-		rootUri = (await Filesystem.getUri({ path: NOTES_ROOT, directory: DIR })).uri.replace(
+		rootUri = (await Filesystem.getUri({ path: root, directory: DIR })).uri.replace(
 			/^file:\/\//,
 			''
 		);
@@ -485,21 +625,28 @@ export function createCapacitorPlatform(): PlatformApi {
 
 	// --- git sync (mirrors main/syncIpc.ts: one op at a time, pending conflicts) --
 
-	const getToken = async () => (await SecureStorage.getItem(TOKEN_KEY)) || null;
-	const git = createIsoGitSync({
-		fs: createCapFs(),
-		// Web: the browser's fetch (CORS applies; the remote must allow it).
-		http: web ? webHttp : createCapHttp(),
-		dir: `/${NOTES_ROOT}`,
-		getToken
-	});
+	const getToken = async () => (await secrets.getItem(TOKEN_KEY)) || null;
+	/** The root working copy; set by `useSpace`, so only after `opened` (or `ready`). */
+	let git: ReturnType<typeof createIsoGitSync>;
+	function useSpace(id: string | null): void {
+		space = id;
+		root = notesRoot(id);
+		git = createIsoGitSync({
+			fs: createCapFs(),
+			// Web: the browser's fetch (CORS applies; the remote must allow it).
+			http: web ? webHttp : createCapHttp(),
+			dir: `/${root}`,
+			getToken
+		});
+	}
 
 	// Nested repos (e.g. `private/` → your own server): each its own working
 	// copy + token, listed in the root's .gitignore.
-	const REPOS_KEY = 'fr5a:syncRepos';
+	const REPOS_STATE = 'syncRepos';
 	const repoTokenKey = (path: string) => `token:${path}`;
 	async function nestedRepos(): Promise<string[]> {
-		const { value } = await Preferences.get({ key: REPOS_KEY });
+		await opened;
+		const value = await stateStore.getItem(stateName(REPOS_STATE));
 		try {
 			return value ? (JSON.parse(value) as string[]) : [];
 		} catch {
@@ -507,14 +654,15 @@ export function createCapacitorPlatform(): PlatformApi {
 		}
 	}
 	async function setNestedRepos(paths: string[]): Promise<void> {
-		await Preferences.set({ key: REPOS_KEY, value: JSON.stringify([...new Set(paths)].sort()) });
+		await opened;
+		await stateStore.setItem(stateName(REPOS_STATE), JSON.stringify([...new Set(paths)].sort()));
 	}
 	function repoGit(path: string) {
 		return createIsoGitSync({
 			fs: createCapFs(),
 			http: web ? webHttp : createCapHttp(),
-			dir: `/${NOTES_ROOT}/${path}`,
-			getToken: async () => (await SecureStorage.getItem(repoTokenKey(path))) || null
+			dir: `/${root}/${path}`,
+			getToken: async () => (await secrets.getItem(repoTokenKey(path))) || null
 		});
 	}
 	async function ignoreNested(paths: string[]): Promise<void> {
@@ -586,6 +734,106 @@ export function createCapacitorPlatform(): PlatformApi {
 			await rebuild();
 			emitChange();
 		}
+	}
+
+	// --- switching spaces --------------------------------------------------------
+
+	/** The app's flush (`onLeave`): writes queued edits into the space this tab has open. */
+	let leave: (() => Promise<void>) | null = null;
+
+	const checkSpaceId = (id: unknown) => {
+		if (typeof id !== 'string' || !SPACE_ID_RE.test(id))
+			throw new Error(`Invalid space id: ${String(id)}`);
+	};
+
+	async function openSpace(
+		id: string | null,
+		{ adopt = false }: { adopt?: boolean } = {}
+	): Promise<void> {
+		if (id !== null) checkSpaceId(id);
+		await opened;
+		if (id === space && (await readSpaceKey(SPACE_KEY)) === id) return;
+		await ready;
+		// Let a running sync finish, then keep new ones out until the reload.
+		while (busy) await new Promise((r) => setTimeout(r, 50));
+		busy = true;
+		try {
+			await leave?.();
+			await exclusive(async () => {
+				await settleAdoption();
+				if (id !== null && !(await isDir(notesRoot(id)))) {
+					if (adopt && (await isDir(NOTES_ROOT))) {
+						await Preferences.set({ key: ADOPT_KEY, value: id });
+						await copyDefaultTo(id);
+						await makeDir(`${SPACES_ROOT}/${id}`);
+						await moveDir(NOTES_ROOT, notesRoot(id));
+						// From here the notes are the new space's, and so is a late edit in this tab.
+						if (space === null) useSpace(id);
+						// A failure now is picked up at the next start: the marker is still there.
+						await settleAdoption().catch((err) =>
+							console.error('Emptying the default space failed', err)
+						);
+						return;
+					}
+					await makeDir(notesRoot(id));
+				}
+				if (id === null) await Preferences.remove({ key: SPACE_KEY });
+				else await Preferences.set({ key: SPACE_KEY, value: id });
+				// The home-screen widget still shows the other space's content.
+				await widget.setWidget?.(null).catch(() => {});
+			});
+		} catch (err) {
+			busy = false;
+			throw err;
+		}
+		location.reload();
+	}
+
+	async function removeSpace(id: string): Promise<void> {
+		checkSpaceId(id);
+		await opened;
+		await exclusive(async () => {
+			await settleAdoption();
+			if (id === space || id === (await readSpaceKey(SPACE_KEY)))
+				throw new Error('The open space can’t be removed.');
+			const dir = `${SPACES_ROOT}/${id}`;
+			if (await isDir(dir)) await Filesystem.rmdir({ path: dir, directory: DIR, recursive: true });
+			await clearSpace(id);
+		});
+	}
+
+	/** Web: another tab opened `next`. Save this tab's edits into its own space, then follow. */
+	async function followSpace(next: string | null, adopted: boolean): Promise<void> {
+		if (next === space) return;
+		if (adopted && next !== null && space === null) {
+			// The notes this tab has open moved there; its own secrets (per tab) go along.
+			useSpace(next);
+			for (const name of await namesIn(secretStore, null)) {
+				const value = await secretStore.getItem(name);
+				if (value !== null) await secretStore.setItem(marked(name), value);
+				await secretStore.remove(name);
+			}
+		}
+		await leave?.().catch(() => {});
+		location.reload();
+	}
+
+	if (web) {
+		let adopting: string | null = null;
+		window.addEventListener('storage', (e) => {
+			// Preferences prefixes its localStorage keys.
+			if (e.key?.endsWith(ADOPT_KEY)) adopting = e.newValue;
+			else if (e.key?.endsWith(SPACE_KEY)) {
+				const next = e.newValue || null;
+				const adopted = next !== null && next === adopting;
+				void opened.then(() => followSpace(next, adopted));
+			}
+		});
+		// A tab brought back from the back/forward cache got no events while it was away.
+		window.addEventListener('pageshow', (e) => {
+			if (e.persisted)
+				void opened.then(async () => followSpace(await readSpaceKey(SPACE_KEY), false));
+		});
 	}
 
 	const repoSync = (repo: string) => (repo ? repoGit(repo) : git);
@@ -688,7 +936,7 @@ export function createCapacitorPlatform(): PlatformApi {
 	});
 
 	return {
-		...widgetApi(),
+		...widget,
 		platform: Capacitor.getPlatform(),
 		conflictsInline: true,
 
@@ -889,7 +1137,8 @@ export function createCapacitorPlatform(): PlatformApi {
 		},
 
 		async getState<T = unknown>(key: StateKey): Promise<T | null> {
-			const { value } = await Preferences.get({ key: STATE_PREFIX + key });
+			await opened;
+			const value = await stateStore.getItem(stateName(key));
 			if (value == null) return null;
 			try {
 				return JSON.parse(value) as T;
@@ -898,10 +1147,18 @@ export function createCapacitorPlatform(): PlatformApi {
 			}
 		},
 		async setState(key, value) {
-			const k = STATE_PREFIX + key;
-			if (value === undefined || value === null) await Preferences.remove({ key: k });
-			else await Preferences.set({ key: k, value: JSON.stringify(value) });
+			await opened;
+			const name = stateName(key);
+			if (value === undefined || value === null) await stateStore.remove(name);
+			else await stateStore.setItem(name, JSON.stringify(value));
 		},
+
+		async currentSpace() {
+			await opened;
+			return space;
+		},
+		openSpace,
+		removeSpace,
 
 		// Native HTTP: no CORS, but no streaming either — the harness parses the
 		// buffered body (SSE included) in one go. Web: the browser's fetch, streamed.
@@ -934,12 +1191,17 @@ export function createCapacitorPlatform(): PlatformApi {
 				}
 			: {}),
 
-		async getSecret(name) {
-			return ((await SecureStorage.getItem(SECRET_PREFIX + name)) as string | null) || null;
+		async getSecret(name, opts) {
+			const value = opts?.device
+				? await deviceStore.getItem(DEVICE_SECRET_PREFIX + name)
+				: await secrets.getItem(SECRET_PREFIX + name);
+			return value || null;
 		},
-		async setSecret(name, value) {
-			if (value) await SecureStorage.setItem(SECRET_PREFIX + name, value);
-			else await SecureStorage.remove(SECRET_PREFIX + name);
+		async setSecret(name, value, opts) {
+			const store = opts?.device ? deviceStore : secrets;
+			const key = (opts?.device ? DEVICE_SECRET_PREFIX : SECRET_PREFIX) + name;
+			if (value) await store.setItem(key, value);
+			else await store.remove(key);
 		},
 
 		assetUrl(path) {
@@ -1097,7 +1359,7 @@ export function createCapacitorPlatform(): PlatformApi {
 				(await nestedRepos()).map(async (path) => ({
 					path,
 					remote: await repoGit(path).remoteUrl(),
-					hasToken: !!(await SecureStorage.getItem(repoTokenKey(path)))
+					hasToken: !!(await secrets.getItem(repoTokenKey(path)))
 				}))
 			);
 			return [root, ...nested];
@@ -1109,7 +1371,7 @@ export function createCapacitorPlatform(): PlatformApi {
 			// HTTPS, or plain http to this machine (a local test / self-hosted remote).
 			if (!/^(https:\/\/|http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/)\S+$/i.test(url.trim()))
 				return { ok: false, error: { code: 'no-remote', message: 'Use an HTTPS clone URL.' } };
-			if (token.trim()) await SecureStorage.setItem(repoTokenKey(path), token.trim());
+			if (token.trim()) await secrets.setItem(repoTokenKey(path), token.trim());
 			return guarded(async () => {
 				await ensureDir(path);
 				// Ignore first, so the root never commits the folder's notes, and
@@ -1129,7 +1391,7 @@ export function createCapacitorPlatform(): PlatformApi {
 		async syncRemoveRepo(folder) {
 			const path = safeSubdir(folder);
 			await setNestedRepos((await nestedRepos()).filter((p) => p !== path));
-			await SecureStorage.remove(repoTokenKey(path));
+			await secrets.remove(repoTokenKey(path));
 		},
 		syncConflicts: async () => pending ?? [],
 
@@ -1189,7 +1451,7 @@ export function createCapacitorPlatform(): PlatformApi {
 			// HTTPS, or plain http to this machine (a local test / self-hosted remote).
 			if (!/^(https:\/\/|http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/)\S+$/i.test(url.trim()))
 				return { ok: false, error: { code: 'no-remote', message: 'Use an HTTPS clone URL.' } };
-			if (token.trim()) await SecureStorage.setItem(TOKEN_KEY, token.trim());
+			if (token.trim()) await secrets.setItem(TOKEN_KEY, token.trim());
 			return guarded(async () => {
 				await git.connect(url.trim());
 				return git.pull();
@@ -1200,7 +1462,7 @@ export function createCapacitorPlatform(): PlatformApi {
 			return { remote: await git.remoteUrl(), hasToken: (await getToken()) !== null };
 		},
 		async syncForgetToken() {
-			await SecureStorage.remove(TOKEN_KEY);
+			await secrets.remove(TOKEN_KEY);
 		},
 
 		onBackButton(cb) {
@@ -1213,6 +1475,10 @@ export function createCapacitorPlatform(): PlatformApi {
 		},
 
 		onLeave(cb) {
+			leave = cb;
+			const forget = () => {
+				if (leave === cb) leave = null;
+			};
 			if (web) {
 				// The tab closing, reloading or going to the background.
 				const hidden = () => {
@@ -1222,12 +1488,16 @@ export function createCapacitorPlatform(): PlatformApi {
 				window.addEventListener('pagehide', hide);
 				document.addEventListener('visibilitychange', hidden);
 				return () => {
+					forget();
 					window.removeEventListener('pagehide', hide);
 					document.removeEventListener('visibilitychange', hidden);
 				};
 			}
 			const handle = App.addListener('pause', () => void cb());
-			return () => void handle.then((h) => h.remove());
+			return () => {
+				forget();
+				void handle.then((h) => h.remove());
+			};
 		},
 
 		onSyncConflict(cb) {

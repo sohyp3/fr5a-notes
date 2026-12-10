@@ -569,10 +569,13 @@ class AppState {
 
 		// Settings: electron-store first, localStorage as a one-time migration.
 		try {
-			const stored =
-				(await platform.getState<Partial<Settings>>('settings')) ??
-				JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? 'null');
-			if (stored) this.settings = { ...DEFAULT_SETTINGS, ...stored };
+			const stored = await platform.getState<Partial<Settings>>('settings');
+			const copy = localStorage.getItem(SETTINGS_KEY);
+			const found = stored ?? (JSON.parse(copy ?? 'null') as Partial<Settings> | null);
+			if (found) this.settings = { ...DEFAULT_SETTINGS, ...found };
+			if (!stored && found) await platform.setState('settings', found);
+			// Not kept: localStorage is shared by every space on this device.
+			if (copy) localStorage.removeItem(SETTINGS_KEY);
 		} catch {
 			/* ignore malformed settings */
 		}
@@ -2343,7 +2346,6 @@ class AppState {
 		if (patch.autoLockMinutes !== undefined) this.vault?.rearm();
 		if (patch.tabs !== undefined) this.tabsToggled(patch.tabs);
 		if (patch.maxTabs !== undefined) this.limitTabs();
-		localStorage.setItem(SETTINGS_KEY, JSON.stringify(this.settings));
 		void platform.setState('settings', $state.snapshot(this.settings));
 		this.applyFonts();
 		this.applyGhost();

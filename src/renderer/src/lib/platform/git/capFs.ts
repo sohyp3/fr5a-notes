@@ -42,6 +42,52 @@ export async function setFileMtime(path: string, mtime: number): Promise<void> {
 	}
 }
 
+/**
+ * Move a folder with everything in it (paths relative to Directory.Data; `to` must be
+ * free, its parent there), all or nothing. Native: a plain rename. Web: Filesystem's
+ * rename copies and deletes one file after another, so a closed tab would leave the
+ * folder in two halves; here its entries are re-keyed in a single IndexedDB transaction,
+ * which also keeps their times.
+ */
+export async function moveDir(from: string, to: string): Promise<void> {
+	if (!isWeb())
+		return Filesystem.rename({ from, to, directory: DIR, toDirectory: DIR }).then(() => {});
+	// Rejects when there's nothing to move, and makes sure the plugin has set its database up.
+	await Filesystem.stat({ path: from, directory: DIR });
+	const db = await new Promise<IDBDatabase>((resolve, reject) => {
+		const req = indexedDB.open('Disc');
+		req.onsuccess = () => resolve(req.result);
+		req.onerror = () => reject(req.error);
+	});
+	try {
+		const [src, dest] = [`/${DIR}/${from}`, `/${DIR}/${to}`];
+		const moved = (p: string) => dest + p.slice(src.length);
+		await new Promise<void>((resolve, reject) => {
+			const tx = db.transaction('FileStorage', 'readwrite');
+			tx.oncomplete = () => resolve();
+			tx.onabort = () => reject(tx.error ?? new Error(`Couldn’t move ${from}`));
+			const store = tx.objectStore('FileStorage');
+			const top = store.get(src);
+			top.onsuccess = () => {
+				// `add` fails, and so aborts everything, when `to` exists.
+				store.add({ ...top.result, path: dest, folder: dest.slice(0, dest.lastIndexOf('/')) });
+				store.delete(src);
+			};
+			const inside = store.openCursor(IDBKeyRange.bound(`${src}/`, `${src}/\uffff`));
+			inside.onsuccess = () => {
+				const cursor = inside.result;
+				if (!cursor) return;
+				const entry = cursor.value as { path: string; folder: string };
+				store.add({ ...entry, path: moved(entry.path), folder: moved(entry.folder) });
+				cursor.delete();
+				cursor.continue();
+			};
+		});
+	} finally {
+		db.close();
+	}
+}
+
 /** Web: a stored entry's bytes (a Blob is binary; a string is text). */
 async function webBytes(data: string | Blob): Promise<Uint8Array> {
 	return typeof data === 'string'

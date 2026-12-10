@@ -17,7 +17,7 @@ export default defineConfig({
 		command:
 			'bun run build:web --outDir ../../out/web-e2e && bunx vite preview -c vite.web.config.ts --outDir ../../out/web-e2e --host 127.0.0.1 --port 5298 --strictPort',
 		url: 'http://127.0.0.1:5298',
-		env: { FR5A_CONNECT_SRC: 'http://127.0.0.1:5398' },
+		env: { FR5A_CONNECT_SRC: 'http://127.0.0.1:5398', VITE_FR5A_E2E: '1' },
 		timeout: 180_000,
 		reuseExistingServer: false
 	},
