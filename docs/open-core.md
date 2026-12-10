@@ -21,4 +21,5 @@ Paid modules plug in only through the extension registry (never a second registr
 - `AppExtension` fields: `documentTypes`, `tabs` (document tabs, rendered by `ExtensionViews.svelte`), `modes` (slash-command skills), `harnesses` (agent loops), `tools` (guarded host tools), `activate` (resources, released on unregister). See `docs/extensions.md`.
 - Settings sections (added in open-core step 03).
 - Primary views and the Labs switch that can turn the notes UI off (step 04).
+- `shell.nav`: the extension's own navigation bar instead of the title bar's view switcher.
 - Extra network origins from a build variable: CSP + Android allow-list (step 05).

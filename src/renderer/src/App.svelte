@@ -4,7 +4,8 @@
 	import { fade, fly } from 'svelte/transition';
 	import { untrack } from 'svelte';
 	import { Spring } from 'svelte/motion';
-	import { MediaQuery } from 'svelte/reactivity';
+	import { on } from 'svelte/events';
+	import { createSubscriber, MediaQuery } from 'svelte/reactivity';
 	import { innerWidth } from 'svelte/reactivity/window';
 	import { getAppState, PANE_WIDTHS, type Pane, type PaneName } from './lib/stores/app.svelte';
 	import TitleBar from './lib/components/TitleBar.svelte';
@@ -74,6 +75,54 @@
 	const winW = $derived(innerWidth.current ?? window.innerWidth);
 	$effect(() => app.setLayout(layoutFor(winW, touch), touch));
 
+	// --- an extension's navigation bar (`shell.nav`) --------------------------
+	const ShellNav = $derived(app.shellNav);
+	const viewportMoved = createSubscriber((update) => {
+		const offResize = on(window, 'resize', update);
+		const offViewport = window.visualViewport && on(window.visualViewport, 'resize', update);
+		return () => {
+			offResize();
+			offViewport?.();
+		};
+	});
+	// The window without a keyboard. Not reactive on purpose: it only remembers.
+	let full = { w: 0, h: 0 };
+	/** Is the on-screen keyboard up? It covers the page or, in a WebView that resizes, shrinks it. */
+	const keyboardOpen = $derived.by(() => {
+		viewportMoved();
+		const vv = window.visualViewport;
+		// `scale`: pinch zoom shrinks the visual viewport too.
+		const h = vv ? vv.height * vv.scale : window.innerHeight;
+		if (h < 0.75 * window.innerHeight) return true;
+		const el = document.activeElement;
+		const typing =
+			el instanceof HTMLElement && (el.isContentEditable || el.matches('input, textarea'));
+		// Shrunk with nothing to type in (split screen, rotation): that's the new size.
+		if (!typing || window.innerWidth !== full.w || h >= full.h) {
+			full = { w: window.innerWidth, h };
+			return false;
+		}
+		return h < 0.75 * full.h;
+	});
+	// Phones give the note the whole height; Settings, Changes and maps over it bring the bar back.
+	const navShown = $derived(
+		!!ShellNav &&
+			!(phone && keyboardOpen) &&
+			!app.zen &&
+			!(phone && app.pane === 'editor' && !app.viewFront && app.view === 'editor')
+	);
+	let navW = $state(0);
+	/** Keeps the bar's last width while it's hidden, so showing it again fits the panes at once. */
+	function navWidth(node: HTMLElement): () => void {
+		const seen = new ResizeObserver(() => {
+			if (node.offsetWidth) navW = node.offsetWidth;
+		});
+		seen.observe(node);
+		return () => seen.disconnect();
+	}
+	/** The width the panes share: the window's, less a navigation bar at the side. */
+	const bodyW = $derived(winW - (navShown && !phone ? navW : 0));
+
 	/**
 	 * Desktop widths actually used. On a narrow window (a landscape tablet, a
 	 * half-screen laptop window, the AI pane open) the editor keeps EDITOR_MIN:
@@ -87,7 +136,7 @@
 		let ai = app.harnessOpen ? app.widths.harness : 0;
 		if (!desktop) return { side, list, ai: app.widths.harness };
 		const fitted = fitDesktopPanes(
-			winW,
+			bodyW,
 			{ side, list, ai },
 			{ side: PANE_WIDTHS.sidebar.min, list: PANE_WIDTHS.list.min, ai: PANE_WIDTHS.harness.min },
 			!!app.selectedTag && showList && app.view === 'editor'
@@ -127,7 +176,7 @@
 		// At narrow widths the list owns the single available sidebar slot.
 		// Hide it to reveal navigation; the selected tag remains intact.
 		const withNav = fitDesktopPanes(
-			winW,
+			bodyW,
 			{ side: app.widths.sidebar, list: showList ? app.widths.list : 0, ai: fit.ai },
 			{ side: PANE_WIDTHS.sidebar.min, list: PANE_WIDTHS.list.min, ai: PANE_WIDTHS.harness.min },
 			!!app.selectedTag && showList
@@ -213,7 +262,7 @@
 			(pane !== 'sidebar' && showSidebar ? app.widths.sidebar : 0) +
 			(pane !== 'list' && showList ? app.widths.list : 0) +
 			(pane !== 'harness' && app.harnessOpen && desktop ? app.widths.harness : 0);
-		const room = window.innerWidth - others - EDITOR_MIN - 40;
+		const room = bodyW - others - EDITOR_MIN - 40;
 		app.setWidth(pane, Math.min(px, Math.max(PANE_WIDTHS[pane].min, room)));
 	}
 
@@ -601,167 +650,180 @@
 
 <div class={['app', { zen: app.zen, resizing: app.resizing }]}>
 	<TitleBar sidebarVisible={sidebarShown} onSidebarToggle={toggleNavigation} />
-	<!-- The body renders only once init() has restored the workspace, settings
-	     and last-open note, then fades in — no flash from empty to full. -->
-	{#if app.booted && !app.labs}
-		<!-- Labs off (an extension shell): only its views; the notes panes aren't
-		     mounted. Switching Labs is a rare settings change, not a rotation. -->
-		<div
-			class={[`body views-only layout-${app.layout}`, { overlay }]}
-			data-layout={app.layout}
-			data-pane={phone && overlay ? app.view : undefined}
-			in:fade={{ duration: ms.pane, easing: easeOut }}
-		>
-			<PrimaryViews />
-			{@render viewOverlay()}
-		</div>
-	{:else if app.booted}
-		<div
-			class={[
-				`body layout-${app.layout}`,
-				{
-					'views-front': app.viewFront,
-					'drawer-open': app.drawerOpen,
-					'harness-open': tablet ? sheetShown : app.harnessOpen,
-					'sheet-expanded': app.sheetExpanded,
-					overlay
-				}
-			]}
-			data-layout={app.layout}
-			data-pane={phone ? (overlay ? app.view : app.pane) : undefined}
-			onpointerdowncapture={edgeDown}
-			style:--sidebar-w="{fit.side || app.widths.sidebar}px"
-			style:--list-w="{fit.list || app.widths.list}px"
-			style:--harness-w="{fit.ai}px"
-			in:fade={{ duration: ms.pane, easing: easeOut }}
-		>
+	<div class={['stage', { 'nav-bottom': phone }]}>
+		{#if app.booted && ShellNav}
+			<!-- One instance first in the DOM for both placements, so rotation keeps its state. -->
 			<div
-				class="sidebar-wrap"
-				{@attach pane('nav')}
-				data-pos={pos('nav')}
-				style:width={desktop ? `${sidebarWidth.current}px` : null}
-				aria-hidden={!sidebarShown}
-				inert={!sidebarShown || (phone && overlay)}
+				class="shell-nav"
+				hidden={!navShown}
+				{@attach navWidth}
+				in:fade={{ duration: ms.pane, easing: easeOut }}
 			>
-				<Sidebar />
+				<ShellNav placement={phone ? 'bottom' : 'side'} />
 			</div>
-			{#if desktop && fit.side > 0}
-				<Resizer
-					value={app.widths.sidebar}
-					min={PANE_WIDTHS.sidebar.min}
-					max={PANE_WIDTHS.sidebar.max}
-					label="Resize sidebar"
-					onresize={(px) => resize('sidebar', px)}
-					onreset={() => app.resetWidth('sidebar')}
-				/>
-			{/if}
-			{#if tablet && app.drawerOpen}
-				<button
-					class="scrim"
-					aria-label="Close folders"
-					onclick={() => app.toggleDrawer()}
-					in:fade={{ duration: ms.pane, easing: easeOut }}
-					out:fade={{ duration: ms.exit }}
-				></button>
-			{/if}
-			<main class="content">
+		{/if}
+		<!-- The body renders only once init() has restored the workspace, settings
+		     and last-open note, then fades in — no flash from empty to full. -->
+		{#if app.booted && !app.labs}
+			<!-- Labs off (an extension shell): only its views; the notes panes aren't
+			     mounted. Switching Labs is a rare settings change, not a rotation. -->
+			<div
+				class={[`body views-only layout-${app.layout}`, { overlay }]}
+				data-layout={app.layout}
+				data-pane={phone && overlay ? app.view : undefined}
+				in:fade={{ duration: ms.pane, easing: easeOut }}
+			>
+				<PrimaryViews />
+				{@render viewOverlay()}
+			</div>
+		{:else if app.booted}
+			<div
+				class={[
+					`body layout-${app.layout}`,
+					{
+						'views-front': app.viewFront,
+						'drawer-open': app.drawerOpen,
+						'harness-open': tablet ? sheetShown : app.harnessOpen,
+						'sheet-expanded': app.sheetExpanded,
+						overlay
+					}
+				]}
+				data-layout={app.layout}
+				data-pane={phone ? (overlay ? app.view : app.pane) : undefined}
+				onpointerdowncapture={edgeDown}
+				style:--sidebar-w="{fit.side || app.widths.sidebar}px"
+				style:--list-w="{fit.list || app.widths.list}px"
+				style:--harness-w="{fit.ai}px"
+				in:fade={{ duration: ms.pane, easing: easeOut }}
+			>
 				<div
-					class="list-wrap"
-					{@attach pane('list')}
-					data-pos={pos('list')}
-					style:width={phone ? null : `${listWidth.current}px`}
-					aria-hidden={!listShown || overlay}
-					inert={!listShown || overlay}
+					class="sidebar-wrap"
+					{@attach pane('nav')}
+					data-pos={pos('nav')}
+					style:width={desktop ? `${sidebarWidth.current}px` : null}
+					aria-hidden={!sidebarShown}
+					inert={!sidebarShown || (phone && overlay)}
 				>
-					<NoteList />
+					<Sidebar />
 				</div>
-				{#if !phone && fit.list > 0}
+				{#if desktop && fit.side > 0}
 					<Resizer
-						value={app.widths.list}
-						min={PANE_WIDTHS.list.min}
-						max={PANE_WIDTHS.list.max}
-						label="Resize note list"
-						onresize={(px) => resize('list', px)}
-						onreset={() => app.resetWidth('list')}
+						value={app.widths.sidebar}
+						min={PANE_WIDTHS.sidebar.min}
+						max={PANE_WIDTHS.sidebar.max}
+						label="Resize sidebar"
+						onresize={(px) => resize('sidebar', px)}
+						onreset={() => app.resetWidth('sidebar')}
+					/>
+				{/if}
+				{#if tablet && app.drawerOpen}
+					<button
+						class="scrim"
+						aria-label="Close folders"
+						onclick={() => app.toggleDrawer()}
+						in:fade={{ duration: ms.pane, easing: easeOut }}
+						out:fade={{ duration: ms.exit }}
+					></button>
+				{/if}
+				<main class="content">
+					<div
+						class="list-wrap"
+						{@attach pane('list')}
+						data-pos={pos('list')}
+						style:width={phone ? null : `${listWidth.current}px`}
+						aria-hidden={!listShown || overlay}
+						inert={!listShown || overlay}
+					>
+						<NoteList />
+					</div>
+					{#if !phone && fit.list > 0}
+						<Resizer
+							value={app.widths.list}
+							min={PANE_WIDTHS.list.min}
+							max={PANE_WIDTHS.list.max}
+							label="Resize note list"
+							onresize={(px) => resize('list', px)}
+							onreset={() => app.resetWidth('list')}
+						/>
+					{/if}
+					<div
+						class="editor-wrap"
+						{@attach pane('editor')}
+						data-pos={pos('editor')}
+						aria-hidden={!editorShown || overlay}
+						inert={!editorShown || overlay}
+					>
+						<ExtensionViews><Editor /></ExtensionViews>
+					</div>
+					{@render viewOverlay()}
+				</main>
+				{#if sheetShown}
+					<button
+						class="scrim sheet-scrim"
+						bind:this={sheetScrim}
+						aria-label="Close AI"
+						onclick={() => app.closeHarness()}
+						in:fade={scrimIn}
+						out:fade={scrimOut}
+					></button>
+				{/if}
+				{#if desktop && app.harnessOpen && fit.ai > 0}
+					<Resizer
+						value={app.widths.harness}
+						min={PANE_WIDTHS.harness.min}
+						max={PANE_WIDTHS.harness.max}
+						edge="start"
+						label="Resize AI pane"
+						onresize={(px) => resize('harness', px)}
+						onreset={() => app.resetWidth('harness')}
 					/>
 				{/if}
 				<div
-					class="editor-wrap"
-					{@attach pane('editor')}
-					data-pos={pos('editor')}
-					aria-hidden={!editorShown || overlay}
-					inert={!editorShown || overlay}
+					bind:this={sheetEl}
+					{@attach pane('harness')}
+					class="harness-wrap"
+					data-pos={pos('harness')}
+					style:width={desktop ? `${harnessWidth.current}px` : null}
+					aria-hidden={!harnessShown}
+					inert={!harnessShown}
 				>
-					<ExtensionViews><Editor /></ExtensionViews>
+					{#if tablet}
+						<div
+							class="sheet-handle"
+							role="button"
+							tabindex="0"
+							aria-label={app.sheetExpanded ? 'Shrink AI sheet' : 'Expand AI sheet'}
+							onpointerdown={sheetDown}
+							onpointermove={sheetMove}
+							onpointerup={sheetUp}
+							onpointercancel={sheetUp}
+							onkeydown={(e) => {
+								if (e.key === 'Enter' || e.key === ' ') {
+									e.preventDefault();
+									toggleSheet();
+								}
+							}}
+						>
+							<span></span>
+						</div>
+					{/if}
+					{#if harnessModule}
+						{#await harnessModule then m}
+							<m.default />
+						{/await}
+					{/if}
 				</div>
-				{@render viewOverlay()}
-			</main>
-			{#if sheetShown}
-				<button
-					class="scrim sheet-scrim"
-					bind:this={sheetScrim}
-					aria-label="Close AI"
-					onclick={() => app.closeHarness()}
-					in:fade={scrimIn}
-					out:fade={scrimOut}
-				></button>
-			{/if}
-			{#if desktop && app.harnessOpen && fit.ai > 0}
-				<Resizer
-					value={app.widths.harness}
-					min={PANE_WIDTHS.harness.min}
-					max={PANE_WIDTHS.harness.max}
-					edge="start"
-					label="Resize AI pane"
-					onresize={(px) => resize('harness', px)}
-					onreset={() => app.resetWidth('harness')}
-				/>
-			{/if}
-			<div
-				bind:this={sheetEl}
-				{@attach pane('harness')}
-				class="harness-wrap"
-				data-pos={pos('harness')}
-				style:width={desktop ? `${harnessWidth.current}px` : null}
-				aria-hidden={!harnessShown}
-				inert={!harnessShown}
-			>
-				{#if tablet}
-					<div
-						class="sheet-handle"
-						role="button"
-						tabindex="0"
-						aria-label={app.sheetExpanded ? 'Shrink AI sheet' : 'Expand AI sheet'}
-						onpointerdown={sheetDown}
-						onpointermove={sheetMove}
-						onpointerup={sheetUp}
-						onpointercancel={sheetUp}
-						onkeydown={(e) => {
-							if (e.key === 'Enter' || e.key === ' ') {
-								e.preventDefault();
-								toggleSheet();
-							}
-						}}
-					>
-						<span></span>
-					</div>
-				{/if}
-				{#if harnessModule}
-					{#await harnessModule then m}
-						<m.default />
-					{/await}
+				<div class="pane-dim" bind:this={dimEl} aria-hidden="true"></div>
+				{#if app.viewsLoaded && app.primaryViews.length}
+					<!-- Extension views cover the panes, which stay mounted (and keep the
+					     editor's text and undo) beneath. -->
+					<PrimaryViews />
 				{/if}
 			</div>
-			<div class="pane-dim" bind:this={dimEl} aria-hidden="true"></div>
-			{#if app.viewsLoaded && app.primaryViews.length}
-				<!-- Extension views cover the panes, which stay mounted (and keep the
-				     editor's text and undo) beneath. -->
-				<PrimaryViews />
-			{/if}
-		</div>
-	{:else}
-		<div class="body"></div>
-	{/if}
+		{:else}
+			<div class="body"></div>
+		{/if}
+	</div>
 
 	{#if app.cheatSheetOpen}
 		<CheatSheet />
@@ -801,8 +863,32 @@
 		cursor: col-resize;
 		user-select: none;
 	}
+	/* The body, with an extension's navigation bar beside or under it. */
+	.stage {
+		flex: 1;
+		display: flex;
+		min-height: 0;
+	}
+	.stage.nav-bottom {
+		flex-direction: column-reverse;
+	}
+	/* A grid, so the bar fills it both ways. */
+	.shell-nav {
+		flex: 0 0 auto;
+		display: grid;
+		grid-template: minmax(0, 1fr) / minmax(0, auto);
+		min-height: 0;
+	}
+	.nav-bottom > .shell-nav {
+		grid-template: auto / minmax(0, 1fr);
+		padding-bottom: env(safe-area-inset-bottom, 0px);
+	}
+	.shell-nav[hidden] {
+		display: none;
+	}
 	.body {
 		flex: 1;
+		min-width: 0;
 		display: flex;
 		min-height: 0;
 		position: relative;

@@ -62,6 +62,11 @@ export interface ExtensionShell {
 	labs(): boolean;
 	/** View to open at start ('notes' = the normal app). */
 	startView(): string;
+	/**
+	 * Replaces the title bar's view switcher. Gets the prop `placement: 'side' | 'bottom'`.
+	 * Read reactively; undefined = the switcher.
+	 */
+	nav?: Component<{ placement: 'side' | 'bottom' }>;
 }
 /** Compact agent guide contributed by an extension for AI prompt injection. */
 export interface ExtensionAgentDoc {

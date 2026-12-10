@@ -1129,6 +1129,7 @@ html.md-image-dragging * {
 	body,
 	#app,
 	.app,
+	.stage,
 	.body,
 	.content,
 	.editor-wrap,
@@ -1155,6 +1156,7 @@ html.md-image-dragging * {
 	}
 
 	.titlebar,
+	.shell-nav,
 	.extension-views > nav,
 	.sidebar-wrap,
 	.list-wrap,

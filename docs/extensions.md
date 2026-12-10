@@ -94,11 +94,16 @@ settings: [
 ```ts
 shell: {
 	labs: () => account.labs, // read reactively: back it with $state
-	startView: () => 'agent'
+	startView: () => 'agent',
+	nav: AppNav // optional
 }
 ```
 
-`labs()` false means the notes UI (sidebar, list, editor, AI pane) isn't mounted at all: only the views show, and the title bar offers Settings directly. `startView()` names the view open at start (`'notes'` = the normal app). With no shell the app is exactly the notes app.
+`labs()` false means the notes UI (sidebar, list, editor, AI pane) isn't mounted at all: only the views show. The title bar offers Settings whenever a view is in front, since the sidebar that has it is covered or gone. `startView()` names the view open at start (`'notes'` = the normal app). With no shell the app is exactly the notes app.
+
+`nav` (optional, a component) is the extension's own navigation bar, in place of the title bar's view switcher. It gets the prop `placement`: `'side'` (desktop and tablet: a column left of the body, full height below the title bar, as wide as the component makes itself) or `'bottom'` (phones: a full-width bar under the body; the host adds the safe-area padding below it). Rotation changes the prop, not the instance. Make `nav` a getter to switch it on and off; undefined = the switcher. The bar lists its own entries through the store: `app.primaryViews` / `app.activeView` / `app.setPrimaryView(id)` (`'notes'` while `app.labs`), and it must offer Settings (`app.toggleSettings()`). It sits outside `.body`, so pane widths are fitted to what it leaves, and it stays visible beside Settings, Changes and maps. The host hides it (still mounted) in zen mode and, on phones, while the note editor is in front or the on-screen keyboard is up.
+
+With a `nav` the title bar has no switcher and no Settings button (a phone's More menu keeps Settings); Pull, Push and Changes show only while the notes UI is in front, also in More; and the centre names the extension view in front, else the folder (phones name the screen, as always).
 
 ## Extension state
 

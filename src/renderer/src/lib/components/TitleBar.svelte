@@ -27,6 +27,10 @@
 		...(app.labs ? [{ id: 'notes', label: 'Notes', icon: 'note' as const }] : []),
 		...app.primaryViews
 	]);
+	/** An extension's own navigation bar takes over the switcher and Settings. */
+	const hasNav = $derived(!!app.shellNav);
+	/** Pull, Push and Changes are about the notes: with a nav, never over an extension view. */
+	const showSync = $derived(!hasNav || !app.viewFront);
 	const currentView = $derived(app.activeView?.id ?? 'notes');
 
 	let moreBtn = $state<HTMLButtonElement | null>(null);
@@ -69,7 +73,7 @@
 		moreAt = { x: r.right - 200, y: r.bottom + 4 };
 	}
 
-	const moreItems = $derived.by((): MenuItem[] => [
+	const syncItems = $derived<MenuItem[]>([
 		{
 			label: app.syncing === 'pull' ? 'Pulling…' : 'Pull',
 			icon: 'pull',
@@ -87,7 +91,10 @@
 			icon: 'diff',
 			hint: app.changes === null ? undefined : String(changeCount),
 			action: () => app.showChanges()
-		},
+		}
+	]);
+	const moreItems = $derived.by((): MenuItem[] => [
+		...(showSync ? syncItems : []),
 		...(app.vault?.hasKey
 			? [
 					{
@@ -100,7 +107,7 @@
 		{
 			label: app.theme === 'light' ? 'Dark theme' : 'Light theme',
 			icon: app.theme === 'light' ? 'moon' : 'sun',
-			divider: true,
+			divider: showSync || !!app.vault?.hasKey,
 			action: () => app.toggleTheme()
 		},
 		{ label: 'Settings', icon: 'settings', action: () => app.openSettings() }
@@ -109,7 +116,7 @@
 
 <header class={['titlebar', { mac: isMac, touch: app.touch, phone }]}>
 	{#snippet viewSwitch()}
-		{#if switchItems.length > 1}
+		{#if !hasNav && switchItems.length > 1}
 			<div class="view-switch" role="group" aria-label="Views">
 				{#each switchItems as item (item.id)}
 					<button
@@ -182,6 +189,8 @@
 	<div class="center">
 		{#if phone}
 			<span class="screen-title" dir="auto">{screenTitle}</span>
+		{:else if hasNav && app.viewFront}
+			<span class="workspace" dir="auto">{app.activeView?.label ?? ''}</span>
 		{:else}
 			<span class="workspace" title={app.workspace ?? ''}>{folderName(app.workspace)}</span>
 		{/if}
@@ -225,10 +234,10 @@
 				onclick={openMore}
 			>
 				<Icon name="more" size={20} />
-				{#if changeCount}<span class="count-dot" aria-hidden="true"></span>{/if}
+				{#if changeCount && showSync}<span class="count-dot" aria-hidden="true"></span>{/if}
 			</button>
 		{:else}
-			{#if app.workspace}
+			{#if app.workspace && showSync}
 				<button
 					class={['icon-btn', { busy: app.syncing === 'pull' }]}
 					title="Pull (git)"
@@ -285,8 +294,8 @@
 					<Icon name={app.zen ? 'zenOff' : 'zenOn'} size={16} />
 				</button>
 			{/if}
-			{#if !app.labs}
-				<!-- No sidebar to reach Settings from while Labs is off. -->
+			{#if app.viewFront && !hasNav}
+				<!-- No sidebar to reach Settings from under an extension view or with Labs off. -->
 				<button
 					class={['icon-btn', { on: app.view === 'settings' }]}
 					title="Settings"

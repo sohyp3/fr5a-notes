@@ -44,7 +44,7 @@ import type { Vault } from '../vault/vault.svelte';
 import type { SettingsSection } from '../settingsSections';
 import { createSubscriber } from 'svelte/reactivity';
 import { buildTagTree } from '../../../../main/tags';
-import { extensions, type ExtensionView } from '../extensions/registry';
+import { extensions, type ExtensionShell, type ExtensionView } from '../extensions/registry';
 
 /**
  * Auto-save after this long without typing. Mobile: 5 s, since each save
@@ -353,6 +353,12 @@ class AppState {
 	get labs(): boolean {
 		this.extTrack();
 		return extensions.shell()?.labs() ?? true;
+	}
+
+	/** The shell's own navigation bar; undefined = the title bar's view switcher. */
+	get shellNav(): ExtensionShell['nav'] {
+		this.extTrack();
+		return extensions.shell()?.nav;
 	}
 
 	get primaryViews(): ExtensionView[] {
