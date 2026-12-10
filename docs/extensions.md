@@ -120,6 +120,8 @@ A space is a separate set of notes, per-device state and secrets on one device, 
 
 On Android, iOS and the web the default space keeps its names; space `<id>` has its notes in `spaces/<id>/notes`, state under `fr5a:@<id>:<key>` and secrets under `@<id>:<name>`.
 
+On desktop each space has a notes folder the user picks (none at first), so a space may be open with `getWorkspace()` null. Adopting hands over the folder where it is, and `removeSpace` forgets the folder but never deletes it. A folder another space uses, or one above or below it, is refused in the picker. The default space keeps the top-level keys of `fr5a.json`; the others live in `spaces.<id>` (`workspace`, `state`), the open one is `space`, and their secrets are `@<id>:<name>` (`src/main/spaces.ts`).
+
 ## Storage and publication invariants
 
 Extensions own their domain schema and migrations. Namespaced metadata avoids collisions with existing Markdown flags. Account credentials and unpublished private data must not leak into synced notes. Future immutable publication should use separate immutable snapshots with stable IDs and content hashes, plus append-only revisions linking to previous snapshots; a UI read-only flag alone cannot enforce immutability. Enforcement belongs at every writer and the authoritative storage service. This foundation does not claim immutable storage or implement publishing, trading, account integration or investment features.

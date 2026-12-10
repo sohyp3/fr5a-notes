@@ -815,7 +815,14 @@ class AppState {
 	async pickWorkspace(): Promise<void> {
 		// Note ids are relative: an edit still queued would land in the new folder.
 		await this.flush();
-		const path = await platform.pickWorkspace();
+		let path: string | null;
+		try {
+			path = await platform.pickWorkspace();
+		} catch (err) {
+			// Another space keeps its notes there.
+			this.notify('error', err instanceof Error ? err.message : String(err));
+			return;
+		}
 		if (path) {
 			this.workspace = path;
 			this.closeEditor();

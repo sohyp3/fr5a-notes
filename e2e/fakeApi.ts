@@ -438,7 +438,43 @@ function fakeApi(): void {
 		}
 	};
 	syncFakeInstalled();
+	// Spaces, only for tests that set `__fakeSpaces` first (a host may have none). The open one
+	// survives the reload in sessionStorage; notes, state and secrets start over with each page,
+	// and a space that didn't adopt the default one's starts empty.
+	const spacesApi = () => {
+		if (!(window as unknown as { __fakeSpaces?: boolean }).__fakeSpaces) return {};
+		const KEY = 'fakeSpaces';
+		type Saved = { open: string | null; known: string[]; adopted: string | null };
+		const saved = JSON.parse(
+			sessionStorage.getItem(KEY) ?? '{"open":null,"known":[],"adopted":null}'
+		) as Saved;
+		const save = () => sessionStorage.setItem(KEY, JSON.stringify(saved));
+		if (saved.open !== saved.adopted) {
+			for (const all of [files, state, secrets, trash]) for (const k in all) delete all[k];
+			folders.clear();
+		}
+		return {
+			currentSpace: async () => saved.open,
+			openSpace: async (id: string | null, opts: { adopt?: boolean } = {}) => {
+				if (id !== null && !/^[a-z0-9]{1,64}$/.test(id)) throw new Error(`Invalid space id: ${id}`);
+				if (id === saved.open) return;
+				if (id !== null && !saved.known.includes(id)) {
+					saved.known.push(id);
+					if (opts.adopt && saved.adopted === null) saved.adopted = id;
+				}
+				saved.open = id;
+				save();
+				location.reload();
+			},
+			removeSpace: async (id: string) => {
+				if (id === saved.open) throw new Error('The open space can’t be removed.');
+				saved.known = saved.known.filter((k) => k !== id);
+				save();
+			}
+		};
+	};
 	(window as unknown as { api: unknown }).api = {
+		...spacesApi(),
 		platform: 'linux',
 		getWorkspace: async () => '/notes',
 		pickWorkspace: async () => '/notes',

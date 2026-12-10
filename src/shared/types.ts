@@ -164,6 +164,10 @@ export interface SyncRepo {
 export const Channels = {
 	workspacePick: 'workspace:pick',
 	workspaceGet: 'workspace:get',
+	/** Spaces: separate folders, state and secrets (docs/extensions.md). */
+	spaceCurrent: 'space:current',
+	spaceOpen: 'space:open',
+	spaceRemove: 'space:remove',
 	notesList: 'notes:list',
 	noteRead: 'note:read',
 	noteWrite: 'note:write',

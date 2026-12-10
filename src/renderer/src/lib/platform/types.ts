@@ -33,6 +33,7 @@ export interface PlatformApi {
 	readonly conflictsInline?: boolean;
 
 	getWorkspace(): Promise<string | null>;
+	/** Let the user pick the notes folder; null = cancelled. Rejects with a message to show. */
 	pickWorkspace(): Promise<string | null>;
 
 	listNotes(): Promise<NoteMeta[]>;
@@ -147,10 +148,13 @@ export interface PlatformApi {
 	/**
 	 * Open a space (made on first use), then reload the app. `adopt`: a space that doesn't
 	 * exist yet takes over the default space's notes, state and secrets, which leaves the
-	 * default space empty. Flush edits first. Does nothing when the space is already open.
+	 * default space empty (on desktop the folder stays where it is). Flush edits first. Does nothing when the space is already open.
 	 */
 	openSpace?(id: string | null, opts?: { adopt?: boolean }): Promise<void>;
-	/** Delete a space's notes, state and secrets from this device. Not the open one. */
+	/**
+	 * Delete a space's notes, state and secrets from this device. Not the open one. On desktop
+	 * the notes folder is the user's and stays.
+	 */
 	removeSpace?(id: string): Promise<void>;
 
 	/**

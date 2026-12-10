@@ -11,7 +11,8 @@ interface SecretStore {
 	set(key: 'secrets', value: Record<string, string>): void;
 }
 
-const NAME_RE = /^[\w.:-]{1,128}$/;
+/** `@<space>:` in front: another space's own secret (spaces.ts). */
+const NAME_RE = /^(?:@[a-z0-9]{1,64}:)?[\w.:-]{1,128}$/;
 
 export function createSecrets(store: SecretStore) {
 	const all = () => ({ ...(store.get('secrets') ?? {}) });

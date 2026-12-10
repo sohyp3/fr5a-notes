@@ -12,6 +12,7 @@ import { buildTagTree } from './tags';
 import { registerSyncHandlers, SYNC_TOKEN } from './syncIpc';
 import { createHttp } from './http';
 import { createSecrets } from './secrets';
+import { createSpaces, FOLDER_TAKEN, type SpacesSchema } from './spaces';
 import { deleteMeta, listMeta, readMeta, writeMeta } from './metaFiles';
 import { workspaceChanges } from './gitChanges';
 import { findNestedRepos } from './repos';
@@ -33,9 +34,8 @@ let index: NoteIndex | null = null;
 
 // --- persisted state (electron-store) --------------------------------------
 
-interface StoreSchema {
-	/** Root directory of the last-opened workspace. */
-	workspace?: string;
+/** The default space's state at the top level; other spaces' under `spaces` (spaces.ts). */
+interface StoreSchema extends SpacesSchema {
 	/** Note id (workspace-relative) re-opened on launch. */
 	lastOpenFile?: string;
 	/** Last selected curated map, or the automatic all-notes view. */
@@ -55,8 +55,6 @@ interface StoreSchema {
 	aiModels?: unknown;
 	/** Extension state, one entry per extension id (renderer-owned shape). */
 	ext?: unknown;
-	/** safeStorage-encrypted secrets (API keys), base64. */
-	secrets?: Record<string, string>;
 }
 
 const store = new Store<StoreSchema>({ name: 'fr5a' });
@@ -82,12 +80,14 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 const secrets = createSecrets(store);
+const spaces = createSpaces(store, RENDERER_KEYS);
 // net.fetch goes through Chromium's stack, so system proxy / VPN settings apply.
 const http = createHttp((url, init) => net.fetch(url, init));
 
 /** One-time migration from the old hand-rolled fr5a-config.json. */
 async function migrateLegacyConfig(): Promise<void> {
-	if (store.get('workspace')) return;
+	// With spaces, an empty default one is meant: its notes moved into an account's.
+	if (store.get('workspace') || store.get('spaces')) return;
 	try {
 		const legacy = path.join(app.getPath('userData'), 'fr5a-config.json');
 		const config = JSON.parse(await fs.readFile(legacy, 'utf8')) as { workspace?: string };
@@ -103,14 +103,93 @@ function pushNotesChanged(): void {
 	mainWindow?.webContents.send(Channels.notesChanged);
 }
 
-async function openWorkspace(root: string): Promise<void> {
-	await fileService?.stop();
-	index?.close();
+async function closeWorkspace(): Promise<void> {
+	const [files, notes] = [fileService, index];
+	fileService = null;
+	index = null;
+	await files?.stop();
+	notes?.close();
+}
 
+/** Open a notes folder and remember it as the open space's. The index starts from scratch. */
+async function openWorkspace(root: string): Promise<void> {
+	await closeWorkspace();
 	index = new NoteIndex(path.join(app.getPath('userData'), 'fr5a-index.db'));
 	fileService = new FileService(root, index, pushNotesChanged);
 	await fileService.start();
-	store.set('workspace', root);
+	spaces.setWorkspace(root);
+}
+
+/** Re-open the open space's folder if it has one that still exists. */
+async function openSavedWorkspace(): Promise<void> {
+	const root = spaces.workspace();
+	if (!root) return;
+	try {
+		await fs.access(root);
+		await openWorkspace(root);
+	} catch (err) {
+		// Folder moved/deleted, or the index failed to open — log and fall
+		// back to the empty state rather than failing silently.
+		console.error('[fr5a] failed to open workspace:', err);
+	}
+}
+
+// --- spaces ------------------------------------------------------------------
+
+/**
+ * Set while another space opens: requests the old page still sends wait, and are dropped
+ * once the window reloads (false), or go on when the switch failed (true).
+ */
+let switching: Promise<boolean> | null = null;
+
+/** `ipcMain.handle`, held back while the page that asks is on its way out. */
+const ipc = {
+	handle(channel: string, listener: Parameters<typeof ipcMain.handle>[1]): void {
+		ipcMain.handle(channel, async (e, ...args) => {
+			if (switching && e.sender === mainWindow?.webContents && !(await switching))
+				return new Promise(() => {});
+			return listener(e, ...args);
+		});
+	}
+};
+
+/** How long the page may take to write its edits before a switch goes on without them. */
+const FLUSH_WAIT = 10_000;
+
+/** One switch at a time; the page is gone once it is through. */
+let opening = false;
+
+async function openSpace(id: string | null, adopt: boolean): Promise<void> {
+	spaces.check(id);
+	const win = mainWindow;
+	if (!win || opening || id === spaces.current()) return;
+	opening = true;
+	const release = await syncHandlers!.hold();
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const late = new Promise<void>((resolve) => (timer = setTimeout(resolve, FLUSH_WAIT)));
+	await Promise.race([rendererFlush(win), late]);
+	clearTimeout(timer);
+
+	let settle: (stays: boolean) => void = () => {};
+	switching = new Promise((resolve) => (settle = resolve));
+	const done = (stays: boolean) => {
+		settle(stays);
+		switching = null;
+		opening = false;
+		release();
+	};
+	try {
+		await closeWorkspace();
+		spaces.open(id, adopt);
+		await openSavedWorkspace();
+	} catch (err) {
+		await openSavedWorkspace();
+		done(true);
+		throw err;
+	}
+	if (win.isDestroyed()) return done(false);
+	win.webContents.once('did-navigate', () => done(false));
+	win.webContents.reload();
 }
 
 // --- window ----------------------------------------------------------------
@@ -275,38 +354,45 @@ let syncHandlers: ReturnType<typeof registerSyncHandlers> | null = null;
 // --- IPC -------------------------------------------------------------------
 
 function registerIpc(extStore: ExtensionStore): void {
-	ipcMain.handle(Channels.workspaceGet, () => fileService?.root ?? null);
+	ipc.handle(Channels.workspaceGet, () => fileService?.root ?? null);
 
-	ipcMain.handle(Channels.workspacePick, async () => {
-		if (!mainWindow) return null;
+	ipc.handle(Channels.workspacePick, async () => {
+		if (!mainWindow) return { path: null };
 		const result = await dialog.showOpenDialog(mainWindow, {
 			title: 'Choose your notes folder',
 			properties: ['openDirectory', 'createDirectory']
 		});
-		if (result.canceled || result.filePaths.length === 0) return null;
+		if (result.canceled || result.filePaths.length === 0) return { path: null };
+		if (spaces.taken(result.filePaths[0])) return { path: null, error: FOLDER_TAKEN };
 		await openWorkspace(result.filePaths[0]);
-		return result.filePaths[0];
+		return { path: result.filePaths[0] };
 	});
 
-	ipcMain.handle(Channels.notesList, (): NoteMeta[] => index?.all() ?? []);
+	ipc.handle(Channels.spaceCurrent, () => spaces.current());
+	ipc.handle(Channels.spaceOpen, (_e, id: string | null, opts?: { adopt?: boolean }) =>
+		openSpace(id, opts?.adopt === true)
+	);
+	ipc.handle(Channels.spaceRemove, (_e, id: string) => spaces.remove(id));
+
+	ipc.handle(Channels.notesList, (): NoteMeta[] => index?.all() ?? []);
 
 	// Saved chats (`.fr5a/chats/`) are notes, but their tags stay out of the sidebar.
-	ipcMain.handle(Channels.tagsList, () =>
+	ipc.handle(Channels.tagsList, () =>
 		buildTagTree((index?.tagPairs() ?? []).filter((p) => !isAppNotePath(p.noteId)))
 	);
 
-	ipcMain.handle(Channels.noteRead, (_e, id: string) => fileService?.read(id) ?? '');
+	ipc.handle(Channels.noteRead, (_e, id: string) => fileService?.read(id) ?? '');
 
-	ipcMain.handle(Channels.noteWrite, (_e, id: string, content: string) =>
+	ipc.handle(Channels.noteWrite, (_e, id: string, content: string) =>
 		fileService?.write(id, content)
 	);
 
-	ipcMain.handle(Channels.noteCreate, (_e, title?: string, folder?: string, content?: string) =>
+	ipc.handle(Channels.noteCreate, (_e, title?: string, folder?: string, content?: string) =>
 		fileService?.create(title, folder, content)
 	);
 
-	ipcMain.handle(Channels.noteDelete, (_e, id: string) => fileService?.delete(id));
-	ipcMain.handle(Channels.noteExportPdf, async (_e, id: string): Promise<'saved' | null> => {
+	ipc.handle(Channels.noteDelete, (_e, id: string) => fileService?.delete(id));
+	ipc.handle(Channels.noteExportPdf, async (_e, id: string): Promise<'saved' | null> => {
 		if (!mainWindow || !fileService) throw new Error('No workspace open');
 		const filename = `${path.basename(id, path.extname(id)) || 'note'}.pdf`;
 		const picked = await dialog.showSaveDialog(mainWindow, {
@@ -334,105 +420,111 @@ function registerIpc(extStore: ExtensionStore): void {
 		await fs.writeFile(output, pdf);
 		return 'saved';
 	});
-	ipcMain.handle(Channels.noteMove, (_e, id: string, to: string) => {
+	ipc.handle(Channels.noteMove, (_e, id: string, to: string) => {
 		if (!fileService) throw new Error('No workspace open');
 		return fileService.move(id, to);
 	});
-	ipcMain.handle(Channels.folderMove, (_e, dir: string, to: string) => {
+	ipc.handle(Channels.folderMove, (_e, dir: string, to: string) => {
 		if (!fileService) throw new Error('No workspace open');
 		return fileService.moveFolder(dir, to);
 	});
-	ipcMain.handle(Channels.folderDelete, (_e, dir: string) => {
+	ipc.handle(Channels.folderDelete, (_e, dir: string) => {
 		if (!fileService) throw new Error('No workspace open');
 		return fileService.deleteFolder(dir);
 	});
 
-	ipcMain.handle(
+	ipc.handle(
 		Channels.foldersList,
 		(): Promise<string[]> => fileService?.listFolders() ?? Promise.resolve([])
 	);
-	ipcMain.handle(Channels.folderCreate, (_e, name: string, parent?: string) =>
+	ipc.handle(Channels.folderCreate, (_e, name: string, parent?: string) =>
 		fileService?.createFolder(name, parent)
 	);
 
 	// Trash.
-	ipcMain.handle(
+	ipc.handle(
 		Channels.trashList,
 		(): Promise<NoteMeta[]> => fileService?.listTrash() ?? Promise.resolve([])
 	);
-	ipcMain.handle(Channels.noteRestore, (_e, id: string) => fileService?.restore(id));
-	ipcMain.handle(Channels.trashDelete, (_e, id: string) => fileService?.permanentDelete(id));
+	ipc.handle(Channels.noteRestore, (_e, id: string) => fileService?.restore(id));
+	ipc.handle(Channels.trashDelete, (_e, id: string) => fileService?.permanentDelete(id));
 
 	// Persistent UI state (last open file, sidebar layout, settings).
-	ipcMain.handle(Channels.stateGet, (_e, key: StateKey) =>
-		RENDERER_KEYS.has(key) ? (store.get(key) ?? null) : null
+	ipc.handle(Channels.stateGet, (_e, key: StateKey) =>
+		RENDERER_KEYS.has(key) ? spaces.getState(key) : null
 	);
-	ipcMain.handle(Channels.stateSet, (_e, key: StateKey, value: unknown) => {
-		if (!RENDERER_KEYS.has(key)) return;
-		if (value === null || value === undefined) store.delete(key);
-		else store.set(key, value);
+	ipc.handle(Channels.stateSet, (_e, key: StateKey, value: unknown) => {
+		if (RENDERER_KEYS.has(key)) spaces.setState(key, value);
 	});
 
 	// AI harness: outbound HTTP (the renderer's CSP blocks fetch), secrets, `.fr5a/` files.
-	ipcMain.handle(Channels.httpFetch, (_e, req: HttpRequest) => http.fetch(req));
-	ipcMain.handle(Channels.httpStream, (e, id: string, req: HttpRequest) =>
+	ipc.handle(Channels.httpFetch, (_e, req: HttpRequest) => http.fetch(req));
+	ipc.handle(Channels.httpStream, (e, id: string, req: HttpRequest) =>
 		http.stream(id, req, (text) => {
 			if (!e.sender.isDestroyed()) e.sender.send(Channels.httpChunk, id, text);
 		})
 	);
-	ipcMain.handle(Channels.httpAbort, (_e, id: string) => http.abort(id));
-	ipcMain.handle(Channels.secretGet, (_e, name: string) => secrets.get(name));
-	ipcMain.handle(Channels.secretSet, (_e, name: string, value: string | null) =>
-		secrets.set(name, value)
+	ipc.handle(Channels.httpAbort, (_e, id: string) => http.abort(id));
+	ipc.handle(Channels.secretGet, (_e, name: string, opts?: { device?: boolean }) => {
+		const device = opts?.device === true;
+		const value = secrets.get(spaces.secretName(name, device));
+		// Also one saved before there were spaces.
+		if (device && value !== null) spaces.markDevice(name, true);
+		return value;
+	});
+	ipc.handle(
+		Channels.secretSet,
+		(_e, name: string, value: string | null, opts?: { device?: boolean }) => {
+			const device = opts?.device === true;
+			secrets.set(spaces.secretName(name, device), value);
+			if (device) spaces.markDevice(name, !!value);
+		}
 	);
 	const root = () => {
 		if (!fileService) throw new Error('No workspace open');
 		return fileService.root;
 	};
-	ipcMain.handle(Channels.metaRead, (_e, rel: string) => readMeta(root(), rel));
-	ipcMain.handle(Channels.metaWrite, (_e, rel: string, content: string) =>
+	ipc.handle(Channels.metaRead, (_e, rel: string) => readMeta(root(), rel));
+	ipc.handle(Channels.metaWrite, (_e, rel: string, content: string) =>
 		writeMeta(root(), rel, content)
 	);
-	ipcMain.handle(Channels.metaList, (_e, rel: string) => listMeta(root(), rel));
-	ipcMain.handle(Channels.metaDelete, (_e, rel: string) => deleteMeta(root(), rel));
-	ipcMain.handle(Channels.assetSave, (_e, rel: string, data: Uint8Array) => {
+	ipc.handle(Channels.metaList, (_e, rel: string) => listMeta(root(), rel));
+	ipc.handle(Channels.metaDelete, (_e, rel: string) => deleteMeta(root(), rel));
+	ipc.handle(Channels.assetSave, (_e, rel: string, data: Uint8Array) => {
 		if (!fileService) throw new Error('No workspace open');
 		return fileService.saveAsset(rel, data);
 	});
-	ipcMain.handle(Channels.assetList, (_e, dir: string) => fileService?.listImages(dir) ?? []);
-	ipcMain.handle(Channels.storageMigrate, (_e, plan: StoragePlan) => {
+	ipc.handle(Channels.assetList, (_e, dir: string) => fileService?.listImages(dir) ?? []);
+	ipc.handle(Channels.storageMigrate, (_e, plan: StoragePlan) => {
 		if (!fileService) throw new Error('No workspace open');
 		return fileService.migrateStorage(plan);
 	});
 	// Installable extensions (per-device under userData/extensions/).
-	ipcMain.handle(Channels.extList, () => extStore.list());
-	ipcMain.handle(Channels.extRead, (_e, id: string) => extStore.readPackage(id));
-	ipcMain.handle(Channels.extInstall, (_e, pkg: ExtPackageFile) => extStore.install(pkg));
-	ipcMain.handle(Channels.extRemove, (_e, id: string) => extStore.remove(id));
-	ipcMain.handle(
-		Channels.fileSave,
-		async (_e, name: string, text: string): Promise<'saved' | null> => {
-			if (!mainWindow) throw new Error('No window');
-			const file = path.basename(String(name)) || 'export.txt';
-			const ext = path.extname(file).slice(1);
-			const picked = await dialog.showSaveDialog(mainWindow, {
-				title: 'Save file',
-				defaultPath: path.join(app.getPath('downloads'), file),
-				filters: ext ? [{ name: `${ext.toUpperCase()} file`, extensions: [ext] }] : []
-			});
-			if (picked.canceled || !picked.filePath) return null;
-			await fs.writeFile(picked.filePath, String(text), 'utf8');
-			return 'saved';
-		}
-	);
+	ipc.handle(Channels.extList, () => extStore.list());
+	ipc.handle(Channels.extRead, (_e, id: string) => extStore.readPackage(id));
+	ipc.handle(Channels.extInstall, (_e, pkg: ExtPackageFile) => extStore.install(pkg));
+	ipc.handle(Channels.extRemove, (_e, id: string) => extStore.remove(id));
+	ipc.handle(Channels.fileSave, async (_e, name: string, text: string): Promise<'saved' | null> => {
+		if (!mainWindow) throw new Error('No window');
+		const file = path.basename(String(name)) || 'export.txt';
+		const ext = path.extname(file).slice(1);
+		const picked = await dialog.showSaveDialog(mainWindow, {
+			title: 'Save file',
+			defaultPath: path.join(app.getPath('downloads'), file),
+			filters: ext ? [{ name: `${ext.toUpperCase()} file`, extensions: [ext] }] : []
+		});
+		if (picked.canceled || !picked.filePath) return null;
+		await fs.writeFile(picked.filePath, String(text), 'utf8');
+		return 'saved';
+	});
 	// Read-only git status of the notes (root + nested repos), for the Changes view.
-	ipcMain.handle(Channels.gitChanges, async () => {
+	ipc.handle(Channels.gitChanges, async () => {
 		const r = fileService?.root;
 		return r ? workspaceChanges(r, await findNestedRepos(r)) : null;
 	});
 
 	// Git sync. The renderer never runs git itself; results/errors come back as data.
-	syncHandlers = registerSyncHandlers(ipcMain, {
+	syncHandlers = registerSyncHandlers(ipc, {
 		getRoot: () => fileService?.root ?? null,
 		emit: (channel, ...args) => mainWindow?.webContents.send(channel, ...args),
 		openConflicts: () => openConflictWindow(),
@@ -440,18 +532,19 @@ function registerIpc(extStore: ExtensionStore): void {
 		trash: async (id) => {
 			await fileService?.delete(id);
 		},
-		getToken: () => secrets.get(SYNC_TOKEN),
-		setToken: (token) => secrets.set(SYNC_TOKEN, token)
+		// The token belongs to the open space, like its folder.
+		getToken: () => secrets.get(spaces.secretName(SYNC_TOKEN)),
+		setToken: (token) => secrets.set(spaces.secretName(SYNC_TOKEN), token)
 	});
 
 	// Frameless window controls.
-	ipcMain.handle(Channels.windowMinimize, () => mainWindow?.minimize());
-	ipcMain.handle(Channels.windowMaximize, () => {
+	ipc.handle(Channels.windowMinimize, () => mainWindow?.minimize());
+	ipc.handle(Channels.windowMaximize, () => {
 		if (!mainWindow) return;
 		if (mainWindow.isMaximized()) mainWindow.unmaximize();
 		else mainWindow.maximize();
 	});
-	ipcMain.handle(Channels.windowClose, () => mainWindow?.close());
+	ipc.handle(Channels.windowClose, () => mainWindow?.close());
 }
 
 // --- bootstrap -------------------------------------------------------------
@@ -505,18 +598,8 @@ app.whenReady().then(async () => {
 
 	// Re-open the last workspace if it still exists.
 	await migrateLegacyConfig();
-	const workspace = store.get('workspace');
-	if (workspace) {
-		try {
-			await fs.access(workspace);
-			await openWorkspace(workspace);
-			pushNotesChanged();
-		} catch (err) {
-			// Folder moved/deleted, or the index failed to open — log and fall
-			// back to the empty state rather than failing silently.
-			console.error('[fr5a] failed to open workspace:', err);
-		}
-	}
+	await openSavedWorkspace();
+	if (fileService) pushNotesChanged();
 
 	app.on('activate', () => {
 		if (BrowserWindow.getAllWindows().length === 0) createWindow();
@@ -524,7 +607,6 @@ app.whenReady().then(async () => {
 });
 
 app.on('window-all-closed', async () => {
-	await fileService?.stop();
-	index?.close();
+	await closeWorkspace();
 	if (process.platform !== 'darwin') app.quit();
 });

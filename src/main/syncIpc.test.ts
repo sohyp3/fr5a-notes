@@ -397,6 +397,31 @@ describe('conflict window handlers', () => {
 		expect(ipc.events.at(-1)?.channel).toBe(Channels.syncDone);
 	});
 
+	it('hold undoes a waiting merge and keeps syncs out until released', async () => {
+		write(a, 'f.md', 'from a\n');
+		await setup(a).invoke(Channels.syncPush);
+		write(b, 'f.md', 'from b\n');
+		const main = setup(b);
+		await main.invoke(Channels.syncPull);
+		expect(main.windows.opened).toHaveLength(1);
+
+		const release = await main.controller.hold();
+		expect(main.windows.closed).toBe(1);
+		expect(read(b, 'f.md')).toBe('from b\n');
+		expect(await main.invoke(Channels.syncConflicts)).toEqual([]);
+		expect(await main.invoke(Channels.syncPull)).toMatchObject({ error: { code: 'busy' } });
+		release();
+		expect(await main.invoke(Channels.syncPull)).toMatchObject({ result: { status: 'conflict' } });
+	});
+
+	it('hold waits for a sync that is running', async () => {
+		write(a, 'f.md', 'from a\n');
+		const main = setup(a);
+		const push = main.invoke(Channels.syncPush);
+		(await main.controller.hold())();
+		expect(await Promise.race([push, 'still running'])).toMatchObject({ ok: true });
+	});
+
 	it('closing the conflict window from its frame aborts the pending merge', async () => {
 		const ipc = await conflictOnB();
 		await ipc.controller.abortPending();

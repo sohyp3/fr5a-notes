@@ -27,7 +27,21 @@ const api = {
 	platform: process.platform,
 
 	getWorkspace: (): Promise<string | null> => ipcRenderer.invoke(Channels.workspaceGet),
-	pickWorkspace: (): Promise<string | null> => ipcRenderer.invoke(Channels.workspacePick),
+	/** Rejects with a message to show when the folder can't be used. */
+	pickWorkspace: async (): Promise<string | null> => {
+		const { path, error } = (await ipcRenderer.invoke(Channels.workspacePick)) as {
+			path: string | null;
+			error?: string;
+		};
+		if (error) throw new Error(error);
+		return path;
+	},
+
+	// Spaces: main closes one folder, opens the other's, then reloads the window.
+	currentSpace: (): Promise<string | null> => ipcRenderer.invoke(Channels.spaceCurrent),
+	openSpace: (id: string | null, opts?: { adopt?: boolean }): Promise<void> =>
+		ipcRenderer.invoke(Channels.spaceOpen, id, opts),
+	removeSpace: (id: string): Promise<void> => ipcRenderer.invoke(Channels.spaceRemove, id),
 
 	listNotes: (): Promise<NoteMeta[]> => ipcRenderer.invoke(Channels.notesList),
 	listTags: (): Promise<TagNode[]> => ipcRenderer.invoke(Channels.tagsList),
@@ -132,9 +146,11 @@ const api = {
 		}
 	},
 	httpAbort: (id: string): Promise<void> => ipcRenderer.invoke(Channels.httpAbort, id),
-	getSecret: (name: string): Promise<string | null> => ipcRenderer.invoke(Channels.secretGet, name),
-	setSecret: (name: string, value: string | null): Promise<void> =>
-		ipcRenderer.invoke(Channels.secretSet, name, value),
+	/** The open space's secret, or the device's own. */
+	getSecret: (name: string, opts?: { device?: boolean }): Promise<string | null> =>
+		ipcRenderer.invoke(Channels.secretGet, name, opts),
+	setSecret: (name: string, value: string | null, opts?: { device?: boolean }): Promise<void> =>
+		ipcRenderer.invoke(Channels.secretSet, name, value, opts),
 	readMeta: (rel: string): Promise<string | null> => ipcRenderer.invoke(Channels.metaRead, rel),
 	writeMeta: (rel: string, content: string): Promise<void> =>
 		ipcRenderer.invoke(Channels.metaWrite, rel, content),

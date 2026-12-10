@@ -179,6 +179,24 @@ export function registerSyncHandlers(ipc: IpcLike, deps: SyncIpcDeps) {
 		/** Abort the pending merge if one is still open (conflict window closed via its frame). */
 		async abortPending(): Promise<void> {
 			if (pending) await abort();
+		},
+		/**
+		 * Before another folder opens: let a running sync finish, undo a merge that waits for
+		 * answers (like Cancel), then keep syncs out until the returned function is called.
+		 */
+		async hold(): Promise<() => void> {
+			const idle = async () => {
+				while (busy) await new Promise((r) => setTimeout(r, 50));
+			};
+			await idle();
+			if (pending) await abort();
+			await idle();
+			busy = true;
+			if (pending) deps.closeConflicts();
+			pending = null;
+			return () => {
+				busy = false;
+			};
 		}
 	};
 }
