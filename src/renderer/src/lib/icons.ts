@@ -90,6 +90,13 @@ import Scan from '@lucide/svelte/icons/scan';
 import Redo2 from '@lucide/svelte/icons/redo-2';
 import Palette from '@lucide/svelte/icons/palette';
 import Magnet from '@lucide/svelte/icons/magnet';
+import Inbox from '@lucide/svelte/icons/inbox';
+import Mic from '@lucide/svelte/icons/mic';
+import UserRound from '@lucide/svelte/icons/user-round';
+import Bot from '@lucide/svelte/icons/bot';
+import Blocks from '@lucide/svelte/icons/blocks';
+import LogOut from '@lucide/svelte/icons/log-out';
+import Volume2 from '@lucide/svelte/icons/volume-2';
 
 export const ICONS = {
 	// note / folder actions
@@ -189,7 +196,14 @@ export const ICONS = {
 	addColumn: BetweenVerticalEnd,
 	// extensions
 	puzzle: Puzzle,
-	wallet: Wallet
+	wallet: Wallet,
+	inbox: Inbox,
+	mic: Mic,
+	user: UserRound,
+	bot: Bot,
+	apps: Blocks,
+	signOut: LogOut,
+	volume: Volume2
 } as const satisfies Record<string, Component>;
 
 export type IconName = keyof typeof ICONS;

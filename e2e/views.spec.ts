@@ -119,6 +119,36 @@ for (const kind of ['phone', 'desktop'] as const) {
 		}
 	});
 
+	test(`${kind}: a view's badge shows on its button and in its name`, async ({
+		page: phonePage,
+		browser
+	}, info) => {
+		test.skip(info.project.name !== 'phone 390x844', 'one run per layout is enough');
+		const page = kind === 'phone' ? phonePage : await desktopPage(browser);
+		await page.addInitScript(installFakeApi);
+		await page.addInitScript(() => {
+			const mount = () => () => {};
+			(window as unknown as { __fr5aTestExtensions: unknown[] }).__fr5aTestExtensions = [
+				{
+					id: 'test-badge',
+					views: [
+						{ id: 'inbox', label: 'Inbox', icon: 'inbox', badge: 3, mount },
+						{ id: 'many', label: 'Many', icon: 'bot', badge: 120, mount },
+						{ id: 'none', label: 'None', icon: 'user', badge: 0, mount }
+					]
+				}
+			];
+		});
+		await page.goto('/');
+		const views = page.getByRole('group', { name: 'Views' });
+		const inbox = views.getByRole('button', { name: 'Inbox, 3 waiting', exact: true });
+		await expect(inbox.getByText('3', { exact: true })).toBeVisible();
+		const many = views.getByRole('button', { name: 'Many, 120 waiting', exact: true });
+		await expect(many.getByText('99+', { exact: true })).toBeVisible();
+		await expect(views.getByRole('button', { name: 'None', exact: true })).toHaveText('');
+		await expect(views.getByRole('button', { name: 'Notes', exact: true })).toHaveText('');
+	});
+
 	test(`${kind}: mounted view + settings section render, clean up, and ownedFolders hide Work`, async ({
 		page: phonePage,
 		browser

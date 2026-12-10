@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { platform } from '../platform';
+	import type { ExtensionView } from '../extensions/registry';
 	import { getAppState } from '../stores/app.svelte';
 	import ActionMenu, { type MenuItem } from './ActionMenu.svelte';
 	import Icon from './Icon.svelte';
@@ -22,7 +23,7 @@
 	const changeCount = $derived(app.changes?.length ?? 0);
 
 	// Primary views from extensions, plus the notes UI while Labs is on.
-	const switchItems = $derived([
+	const switchItems = $derived<ExtensionView[]>([
 		...(app.labs ? [{ id: 'notes', label: 'Notes', icon: 'note' as const }] : []),
 		...app.primaryViews
 	]);
@@ -114,11 +115,14 @@
 					<button
 						class={['icon-btn', { on: currentView === item.id }]}
 						title={item.label}
-						aria-label={item.label}
+						aria-label={item.badge ? `${item.label}, ${item.badge} waiting` : item.label}
 						aria-pressed={currentView === item.id}
 						onclick={() => app.setPrimaryView(item.id)}
 					>
 						<Icon name={item.icon} size={phone ? 19 : 16} />
+						{#if item.badge}
+							<span class="count">{item.badge > 99 ? '99+' : item.badge}</span>
+						{/if}
 					</button>
 				{/each}
 			</div>
@@ -491,6 +495,20 @@
 		font-weight: 700;
 		color: var(--accent-ink);
 		font-variant-numeric: tabular-nums;
+	}
+	/* A view's count sits on its icon's top corner, so the buttons keep their size. */
+	.view-switch .count {
+		position: absolute;
+		top: 1px;
+		left: 55%;
+		padding: 0 2px;
+		border-radius: 6px;
+		line-height: 12px;
+		background: var(--bg-primary);
+		pointer-events: none;
+	}
+	.titlebar.touch .view-switch .count {
+		top: 6px;
 	}
 	.count-dot {
 		position: absolute;

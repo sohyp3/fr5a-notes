@@ -51,6 +51,8 @@ export interface ExtensionView {
 	id: string;
 	label: string;
 	icon: IconName;
+	/** A small count on the view's button; read reactively; 0 or undefined shows nothing. */
+	badge?: number;
 	component?: Component;
 	mount?: MountFn;
 }
