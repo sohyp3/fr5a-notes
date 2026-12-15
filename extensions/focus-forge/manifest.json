@@ -1,0 +1,17 @@
+{
+	"id": "focus-forge",
+	"name": "Focus Forge",
+	"version": "1.0.0",
+	"api": 1,
+	"main": "main.js",
+	"description": "Cozy pixel-art focus RPG: battle distraction bosses with sprints and real Markdown tasks, temper relics at the anvil, and upgrade your camp.",
+	"entries": {
+		"main.js": "src/main.ts",
+		"app.js": "src/app.ts"
+	},
+	"agent": {
+		"folders": ["FocusForge"],
+		"marker": "<!-- fr5a-focus-forge: 1 -->",
+		"doc": "# Focus Forge\nStores Focus Forge RPG progress, micro-quests, camp upgrades, and forged relics under `FocusForge/chronicle.md`."
+	}
+}
