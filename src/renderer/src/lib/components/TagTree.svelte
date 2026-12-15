@@ -53,9 +53,9 @@
 		align-items: center;
 		gap: 2px;
 		height: 30px;
-		border-radius: 8px;
+		border-radius: var(--row-radius);
 		padding-right: 8px;
-		margin: 1px 6px;
+		margin: 1px var(--row-inset, 6px);
 		color: var(--text);
 		transition: background var(--dur-fast) ease;
 	}
@@ -68,11 +68,11 @@
 		background: var(--bg-active);
 	}
 	.tag-row.selected {
-		background: var(--accent-soft);
+		background: var(--bg-selected);
 	}
 	.tag-row.selected .name,
 	.tag-row.selected .hash {
-		color: var(--accent-ink);
+		color: var(--text-strong);
 	}
 	.twist {
 		width: 16px;
@@ -98,7 +98,7 @@
 		display: flex;
 		align-items: center;
 		gap: 3px;
-		font-size: 13.5px;
+		font-size: 14px;
 		min-width: 0;
 	}
 	.hash {
@@ -111,7 +111,7 @@
 	}
 	.count {
 		margin-left: auto;
-		font-size: 11px;
+		font-size: 12px;
 		color: var(--text-muted);
 		font-variant-numeric: tabular-nums;
 	}

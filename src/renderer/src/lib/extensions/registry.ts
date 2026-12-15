@@ -1,4 +1,4 @@
-import type { Component } from 'svelte';
+import type { Component, Snippet } from 'svelte';
 import type { ExtToolContext } from '../../../../shared/extApi';
 import type { Skill } from '../harness/skills';
 import type { Tool } from '../harness/tools';
@@ -6,7 +6,7 @@ import type { LoopOptions } from '../harness/loop';
 import { parseFrontmatter, type FrontValue } from '../harness/frontmatter';
 import type { IconName } from '../icons';
 import type { PlatformApi } from '../platform/types';
-import { BUILTIN_SETTINGS_IDS } from '../settingsSections';
+import { BUILTIN_SETTINGS_IDS, type SettingsGroup } from '../settingsSections';
 
 export interface DocumentContext {
 	id: string;
@@ -43,6 +43,8 @@ export interface ExtensionSettingsSection {
 	icon: IconName;
 	/** One line under the label in the phone section list. */
 	desc: string;
+	/** The heading it's listed under (`SETTINGS_GROUPS`); left out, "Extensions". */
+	group?: SettingsGroup;
 	component?: Component;
 	mount?: MountFn;
 }
@@ -56,6 +58,16 @@ export interface ExtensionView {
 	component?: Component;
 	mount?: MountFn;
 }
+/** What a shell's navigation gets. */
+export interface ShellNavProps {
+	/** `side`: the whole sidebar; `rail`: its narrow form, icons only; `bottom`: a phone's bar. */
+	placement: 'side' | 'rail' | 'bottom';
+	/**
+	 * Only for `sidebar` shells, in `side`: what belongs to the screen in front (the notes'
+	 * folders and tags, the settings' sections). Undefined when the screen has none.
+	 */
+	panel?: Snippet;
+}
 /** How the app shell starts. At most one extension may provide it. */
 export interface ExtensionShell {
 	/** False: the notes UI (Labs) isn't mounted; only views show. Read reactively. */
@@ -63,10 +75,15 @@ export interface ExtensionShell {
 	/** View to open at start ('notes' = the normal app). */
 	startView(): string;
 	/**
-	 * Replaces the title bar's view switcher. Gets the prop `placement: 'side' | 'bottom'`.
-	 * Read reactively; undefined = the switcher.
+	 * Replaces the title bar's view switcher. Read reactively; undefined = the switcher.
 	 */
-	nav?: Component<{ placement: 'side' | 'bottom' }>;
+	nav?: Component<ShellNavProps>;
+	/**
+	 * `nav` is the app's only sidebar: the notes' folders and the settings' sections show in
+	 * it (as `panel`) instead of in a sidebar of their own, and the sidebar button folds it
+	 * into the rail.
+	 */
+	sidebar?: boolean;
 }
 /** Compact agent guide contributed by an extension for AI prompt injection. */
 export interface ExtensionAgentDoc {
@@ -94,6 +111,11 @@ export interface AppExtension {
 	views?: readonly ExtensionView[];
 	/** Labs switch + start view; only one extension may provide it. */
 	shell?: ExtensionShell;
+	/**
+	 * Replaces the AI pane beside the notes, and turns its buttons on whatever Settings → AI
+	 * says. Read reactively; undefined = the app's own pane. The first extension's wins.
+	 */
+	assistant?(): Component | undefined;
 	/** Workspace folder paths (no leading/trailing `/`) owned by this extension; read reactively. */
 	ownedFolders?(): readonly string[];
 	/** Optional AI agent guide describing this extension's files and safe rules. */
@@ -192,6 +214,13 @@ export class ExtensionRegistry {
 	}
 	shell(): ExtensionShell | undefined {
 		return this.all().find((e) => e.shell)?.shell;
+	}
+	assistant(): Component | undefined {
+		for (const e of this.all()) {
+			const pane = e.assistant?.();
+			if (pane) return pane;
+		}
+		return undefined;
 	}
 	ownedFolders(): string[] {
 		return this.all()

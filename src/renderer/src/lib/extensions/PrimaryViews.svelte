@@ -5,6 +5,8 @@
 
 	const app = getAppState();
 	const active = $derived(app.activeView);
+	/** Beside the one sidebar, a view is a sheet like the notes' panes. */
+	const sheet = $derived(app.shellSidebar && app.layout !== 'phone');
 	// A view mounts the first time it shows, then stays mounted (hidden) so it
 	// keeps its state while another view or the notes UI is in front.
 	// Not reactive on purpose: it only remembers, `active` drives the update.
@@ -15,7 +17,7 @@
 	});
 </script>
 
-<div class="primary-views" hidden={!active} inert={!active}>
+<div class={['primary-views', { sheet }]} hidden={!active} inert={!active}>
 	{#each mounted as view (view.id)}
 		<section
 			class="primary-view"
@@ -59,6 +61,14 @@
 		display: flex;
 		flex-direction: column;
 		overflow: auto;
+	}
+	.sheet {
+		padding: 0 10px 10px 4px;
+	}
+	.sheet .primary-view {
+		border-radius: 12px;
+		background: var(--bg-editor);
+		box-shadow: var(--shadow-pane);
 	}
 	.primary-views[hidden],
 	.primary-view[hidden] {

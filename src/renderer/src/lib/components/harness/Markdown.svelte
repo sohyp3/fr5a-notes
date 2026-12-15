@@ -1,7 +1,19 @@
 <script lang="ts">
 	import { renderReplyBlocks, type RenderedReply } from '../../harness/render';
 
-	let { text }: { text: string } = $props();
+	import { getAppState } from '../../stores/app.svelte';
+
+	/** `onnote`: a link to a note was followed (left out: it opens). */
+	let { text, onnote }: { text: string; onnote?(note: string): void } = $props();
+
+	const follow = (note: string) => (onnote ? onnote(note) : void getAppState().openNamedNote(note));
+
+	function onkeydown(e: KeyboardEvent): void {
+		const note = (e.target as HTMLElement).dataset?.note;
+		if (e.key !== 'Enter' || note === undefined) return;
+		e.preventDefault();
+		follow(note);
+	}
 
 	// render.ts escapes every character of the source and emits only its own
 	// tags, so the reply's own HTML can never reach the DOM. Block by block:
@@ -18,6 +30,8 @@
 
 	/** Copy buttons on code blocks (event delegation over the rendered HTML). */
 	async function onclick(e: MouseEvent): Promise<void> {
+		const note = (e.target as HTMLElement).closest<HTMLElement>('[data-note]')?.dataset.note;
+		if (note !== undefined) return follow(note);
 		const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('.md-copy');
 		if (!btn) return;
 		const code = btn.closest('.md-code')?.querySelector('pre')?.textContent ?? '';
@@ -31,9 +45,9 @@
 	}
 </script>
 
-<!-- Clicks only reach the code blocks' own <button>s; this is just delegation. -->
-<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div class="md" dir="auto" {onclick}>
+<!-- Only the code blocks' <button>s and the note links take them; this is just delegation. -->
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class="md" dir="auto" {onclick} {onkeydown}>
 	<!-- eslint-disable-next-line svelte/no-at-html-tags -- escaped + tag-whitelisted by render.ts -->
 	{#each blocks as html, i (i)}{@html html}{/each}
 </div>
@@ -92,8 +106,22 @@
 	.md :global(a) {
 		color: var(--accent-ink);
 		text-decoration: underline;
-		text-decoration-color: var(--accent-soft);
+		text-decoration-color: var(--rule);
 		text-underline-offset: 2px;
+	}
+	.md :global(.md-note) {
+		cursor: pointer;
+		font-weight: 500;
+	}
+	.md :global(a:focus-visible) {
+		outline: 2px solid var(--focus-ring);
+		outline-offset: 2px;
+		border-radius: 3px;
+	}
+	@media (hover: hover) {
+		.md :global(a:hover) {
+			text-decoration-color: currentColor;
+		}
 	}
 	.md :global(code) {
 		font-family: var(--font-mono);
@@ -115,7 +143,7 @@
 		margin: 0.15em 0 0;
 	}
 	.md :global(li::marker) {
-		color: var(--accent-ink);
+		color: var(--text-faint);
 	}
 	.md :global(li.task) {
 		list-style: none;
@@ -149,7 +177,7 @@
 		justify-content: space-between;
 		padding: 3px 4px 3px 10px;
 		font-family: var(--font-mono);
-		font-size: 10.5px;
+		font-size: 11.5px;
 		color: var(--text-faint);
 		box-shadow: inset 0 -1px 0 var(--bg-hover);
 	}
@@ -157,7 +185,7 @@
 		padding: 2px 8px;
 		border-radius: 5px;
 		font-family: var(--font-ui);
-		font-size: 11px;
+		font-size: 12px;
 		color: var(--text-muted);
 	}
 	:global(html[data-touch]) .md :global(.md-copy) {
@@ -172,7 +200,7 @@
 		padding: 9px 11px;
 		overflow-x: auto;
 		font-family: var(--font-mono);
-		font-size: 12px;
+		font-size: 13px;
 		line-height: 1.5;
 	}
 	.md :global(pre code) {

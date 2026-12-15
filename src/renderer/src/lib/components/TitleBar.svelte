@@ -8,8 +8,14 @@
 	const app = getAppState();
 	let {
 		sidebarVisible,
+		unified = false,
 		onSidebarToggle
-	}: { sidebarVisible: boolean; onSidebarToggle: () => void } = $props();
+	}: {
+		sidebarVisible: boolean;
+		/** The shell's navigation is the only sidebar, beside every screen. */
+		unified?: boolean;
+		onSidebarToggle: () => void;
+	} = $props();
 	// macOS draws native traffic lights (top-left); don't duplicate them.
 	const isMac = platform.platform === 'darwin';
 	const phone = $derived(app.layout === 'phone');
@@ -35,6 +41,8 @@
 
 	let moreBtn = $state<HTMLButtonElement | null>(null);
 	let moreAt = $state<{ x: number; y: number } | null>(null);
+	let syncBtn = $state<HTMLButtonElement | null>(null);
+	let syncAt = $state<{ x: number; y: number } | null>(null);
 
 	function folderName(path: string | null): string {
 		if (!path) return 'No folder';
@@ -51,17 +59,17 @@
 			if (app.activeMindMap === 'all') return 'Graph';
 			return app.activeMindMap || 'Mind maps';
 		}
-		if (app.pane === 'harness') return 'AI';
+		if (app.pane === 'harness') return app.assistant ? 'Chat' : 'AI';
 		if (app.pane === 'editor')
 			return app.notes.find((n) => n.id === app.activeId)?.title ?? (app.draft ? 'New note' : '');
 		if (app.pane === 'list') {
 			if (app.trashOpen) return 'Trash';
-			if (app.chatsOpen) return 'AI chats';
+			if (app.chatsOpen) return app.assistant ? 'Saved chats' : 'AI chats';
 			if (app.selectedFolder) return app.selectedFolder.split('/').pop() ?? 'Folder';
 			if (app.selectedTag) return `#${app.selectedTag.split('/').pop()}`;
 			return 'All Notes';
 		}
-		return folderName(app.workspace);
+		return app.shellSidebar ? 'Notes' : folderName(app.workspace);
 	});
 
 	function openMore(): void {
@@ -71,6 +79,11 @@
 		}
 		const r = moreBtn!.getBoundingClientRect();
 		moreAt = { x: r.right - 200, y: r.bottom + 4 };
+	}
+
+	function openSync(): void {
+		const r = syncBtn!.getBoundingClientRect();
+		syncAt = syncAt ? null : { x: r.right - 200, y: r.bottom + 4 };
 	}
 
 	const syncItems = $derived<MenuItem[]>([
@@ -110,7 +123,10 @@
 			divider: showSync || !!app.vault?.hasKey,
 			action: () => app.toggleTheme()
 		},
-		{ label: 'Settings', icon: 'settings', action: () => app.openSettings() }
+		// The one sidebar's bar has Settings itself.
+		...(app.shellSidebar
+			? []
+			: [{ label: 'Settings', icon: 'settings', action: () => app.openSettings() } as MenuItem])
 	]);
 </script>
 
@@ -137,7 +153,17 @@
 	{/snippet}
 
 	<div class="left no-drag">
-		{#if app.viewFront && !phone}
+		{#if unified && app.layout === 'desktop'}
+			<button
+				class="icon-btn"
+				title={sidebarVisible ? 'Hide sidebar' : 'Show sidebar'}
+				aria-label="Toggle sidebar"
+				aria-pressed={sidebarVisible}
+				onclick={onSidebarToggle}
+			>
+				<Icon name="sidebar" size={17} />
+			</button>
+		{:else if app.viewFront && !phone}
 			<!-- An extension view is in front: the notes pane toggles don't apply. -->
 		{:else if app.layout === 'tablet'}
 			<button
@@ -171,7 +197,7 @@
 				<Icon name="sidebar" size={17} />
 			</button>
 		{/if}
-		{#if !phone && !app.viewFront}
+		{#if !phone && !app.viewFront && !(unified && app.view !== 'editor')}
 			<!-- The note list can be hidden on any wide layout, landscape tablets included. -->
 			<button
 				class={['icon-btn', { on: app.listOpen && !app.zen }]}
@@ -189,6 +215,8 @@
 	<div class="center">
 		{#if phone}
 			<span class="screen-title" dir="auto">{screenTitle}</span>
+		{:else if unified}
+			<!-- The sidebar marks the screen that shows. -->
 		{:else if hasNav && app.viewFront}
 			<span class="workspace" dir="auto">{app.activeView?.label ?? ''}</span>
 		{:else}
@@ -237,7 +265,24 @@
 				{#if changeCount && showSync}<span class="count-dot" aria-hidden="true"></span>{/if}
 			</button>
 		{:else}
-			{#if app.workspace && showSync}
+			{#if unified}
+				{#if app.workspace && showSync}
+					<button
+						bind:this={syncBtn}
+						class={['icon-btn changes', { on: !!syncAt, busy: app.syncing !== null }]}
+						title="Sync"
+						aria-label={changeCount ? `Sync, ${changeCount} changed` : 'Sync'}
+						aria-haspopup="menu"
+						aria-expanded={!!syncAt}
+						aria-busy={app.syncing !== null}
+						onclick={openSync}
+					>
+						<Icon name="sync" size={16} />
+						{#if changeCount}<span class="count">{changeCount > 99 ? '99+' : changeCount}</span
+							>{/if}
+					</button>
+				{/if}
+			{:else if app.workspace && showSync}
 				<button
 					class={['icon-btn', { busy: app.syncing === 'pull' }]}
 					title="Pull (git)"
@@ -305,14 +350,16 @@
 					<Icon name="settings" size={16} />
 				</button>
 			{/if}
-			<button
-				class="icon-btn"
-				title="Toggle theme"
-				aria-label="Toggle theme"
-				onclick={() => app.toggleTheme()}
-			>
-				<Icon name={app.theme === 'light' ? 'moon' : 'sun'} size={16} />
-			</button>
+			{#if !unified}
+				<button
+					class="icon-btn"
+					title="Toggle theme"
+					aria-label="Toggle theme"
+					onclick={() => app.toggleTheme()}
+				>
+					<Icon name={app.theme === 'light' ? 'moon' : 'sun'} size={16} />
+				</button>
+			{/if}
 		{/if}
 
 		{#if !isMac && platform.close}
@@ -328,6 +375,15 @@
 	</div>
 </header>
 
+{#if syncAt}
+	<ActionMenu
+		items={syncItems}
+		at={syncAt}
+		label="Sync"
+		trigger={syncBtn}
+		onclose={() => (syncAt = null)}
+	/>
+{/if}
 {#if moreAt}
 	<ActionMenu
 		items={moreItems}

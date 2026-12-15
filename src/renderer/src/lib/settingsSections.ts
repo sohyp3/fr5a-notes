@@ -12,5 +12,8 @@ export const BUILTIN_SETTINGS_IDS = [
 	'advanced',
 	'shortcuts'
 ] as const;
+/** The headings the sections are listed under, in order; `Extensions` takes what names none. */
+export const SETTINGS_GROUPS = ['You', 'Assistant', 'Notes', 'App', 'Extensions'] as const;
+export type SettingsGroup = (typeof SETTINGS_GROUPS)[number];
 export type BuiltinSettingsSection = (typeof BUILTIN_SETTINGS_IDS)[number];
 export type SettingsSection = BuiltinSettingsSection | `ext:${string}`;

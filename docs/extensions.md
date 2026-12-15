@@ -85,6 +85,12 @@ settings: [
 ];
 ```
 
+Sections are listed under headings (`SETTINGS_GROUPS` in `lib/settingsSections.ts`: You, Assistant, Notes, App, Extensions). An optional `group` names one; without it the section goes under Extensions. `lib/settingsNav.ts` builds the list, and `SettingsNav.svelte` draws it.
+
+## The AI pane
+
+`assistant()` (read reactively) returns a component that replaces the AI pane beside the notes, or undefined for the app's own pane. The first extension that returns one wins. While it does, the pane's buttons show whatever Settings → AI says, and `<section class="harness">` is the layout hook the component has to render (width, tablet sheet, phone page).
+
 ## Primary views and the shell (Labs)
 
 `views` contributes primary views: `{ id, label, icon, component, badge? }`, full-screen areas beside the notes UI (an Agent screen, say). `badge` is a small count on the view's button (make it a getter over `$state` to keep it live): above 99 it shows `99+`, 0 or undefined shows nothing, and the button is then named e.g. `Inbox, 3 waiting`. The component takes no props and reads the store through `getAppState()`. With at least one view, the title bar shows a switcher (icon buttons, `--tap` sized on phones) with each view and Notes; it hides when there's only one option. `app.setPrimaryView(id)` switches (`'notes'` = the notes UI); `app.primaryView` is the current one, `app.activeView` the view on screen. A view mounts the first time it shows and then stays mounted, hidden, so it keeps its state; the notes panes likewise stay mounted under a view, so the editor keeps its text and undo. Settings and Changes open over whatever shows. Opening or creating a note switches back to Notes. Back (the phone's top-bar Back, Android's back button) goes to the previous primary view, then lets the host exit. View ids must be unique and may not be `notes`.
@@ -104,6 +110,8 @@ shell: {
 `nav` (optional, a component) is the extension's own navigation bar, in place of the title bar's view switcher. It gets the prop `placement`: `'side'` (desktop and tablet: a column left of the body, full height below the title bar, as wide as the component makes itself) or `'bottom'` (phones: a full-width bar under the body; the host adds the safe-area padding below it). Rotation changes the prop, not the instance. Make `nav` a getter to switch it on and off; undefined = the switcher. The bar lists its own entries through the store: `app.primaryViews` / `app.activeView` / `app.setPrimaryView(id)` (`'notes'` while `app.labs`), and it must offer Settings (`app.toggleSettings()`). It sits outside `.body`, so pane widths are fitted to what it leaves, and it stays visible beside Settings, Changes and maps. The host hides it (still mounted) in zen mode and, on phones, while the note editor is in front or the on-screen keyboard is up.
 
 With a `nav` the title bar has no switcher and no Settings button (a phone's More menu keeps Settings); Pull, Push and Changes show only while the notes UI is in front, also in More; and the centre names the extension view in front, else the folder (phones name the screen, as always).
+
+With `shell.sidebar: true`, `nav` is the app's only sidebar, and `placement` may also be `'rail'` (its narrow form, icons only): the notes' folders and the settings' sections are handed to it as the snippet `panel` rather than shown in a sidebar of their own, the sidebar button folds it into the rail, and views show as a sheet beside it.
 
 ## Extension state
 

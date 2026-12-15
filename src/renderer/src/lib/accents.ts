@@ -11,7 +11,7 @@ export interface Accent {
 }
 
 export const ACCENTS: Accent[] = [
-	{ id: 'yellow', label: 'Yellow', light: '#c99700', dark: '#f0b429' },
+	{ id: 'yellow', label: 'Yellow', light: '#f0b400', dark: '#f0b429' },
 	{ id: 'red', label: 'Red', light: '#ee5d50', dark: '#ff6a5c' },
 	{ id: 'orange', label: 'Orange', light: '#e8720c', dark: '#ff8c42' },
 	{ id: 'green', label: 'Green', light: '#2aa66a', dark: '#3ecf8e' },
@@ -29,13 +29,13 @@ export function accentById(id: string): Accent {
 
 /** Untinted surface colors per theme — must mirror the bases in app.css. */
 const SURFACES = {
-	light: { primary: '#eceae6', secondary: '#ffffff', text: '#33312d' },
-	dark: { primary: '#171719', secondary: '#242427', text: '#d7d4cf' }
+	light: { primary: '#f2f1ef', secondary: '#ffffff', text: '#33312d' },
+	dark: { primary: '#161617', secondary: '#202022', text: '#d7d4cf' }
 } as const;
 
 /**
- * Full theming: picking an accent restyles the whole window, not just the
- * controls. Sets --accent plus accent-tinted --bg-primary (window backdrop),
+ * Full theming: the accent colours the controls and leaves only a trace in the
+ * surfaces (a stronger tint turns them muddy). Sets --accent plus accent-tinted --bg-primary (window backdrop),
  * --bg-secondary (panes) and --text-main as inline root variables, which
  * app.css feeds into every surface. Re-run on every theme flip (the tint bases
  * and accent hex differ per theme).
@@ -45,12 +45,12 @@ export function applyPalette(accent: Accent, theme: 'light' | 'dark'): void {
 	const base = SURFACES[theme];
 	const root = document.documentElement.style;
 	root.setProperty('--accent', hex);
-	const primary = mix(hex, base.primary, 0.06);
-	const secondary = mix(hex, base.secondary, 0.03);
+	const primary = mix(hex, base.primary, 0.02);
+	const secondary = mix(hex, base.secondary, theme === 'dark' ? 0.01 : 0);
 	root.setProperty('--bg-primary', primary);
 	root.setProperty('--bg-secondary', secondary);
 	root.setProperty('--bg-list', mix(primary, secondary, 0.4));
-	root.setProperty('--text-main', mix(hex, base.text, 0.08));
+	root.setProperty('--text-main', mix(hex, base.text, 0.04));
 	root.setProperty('--accent-soft', rgba(hex, theme === 'dark' ? 0.17 : 0.13));
 	root.setProperty('--on-accent', onColor(hex));
 	// Accent as *text* / icons: light accents (yellow on cream is 2.4:1) darken
@@ -60,7 +60,7 @@ export function applyPalette(accent: Accent, theme: 'light' | 'dark'): void {
 	root.setProperty('--focus-ring', theme === 'dark' ? hex : inkFor(hex, primary, 3));
 	root.setProperty('--selection', rgba(hex, theme === 'dark' ? 0.32 : 0.26));
 	// Menus / popovers: dark UIs show depth with a lighter surface, not shadow.
-	root.setProperty('--bg-elevated', theme === 'dark' ? mix(hex, '#303034', 0.04) : secondary);
+	root.setProperty('--bg-elevated', theme === 'dark' ? mix(hex, '#2c2c2f', 0.02) : secondary);
 }
 
 /** `hex` mixed toward ink just enough to reach `min` contrast on `bg`. */

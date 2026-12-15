@@ -665,11 +665,9 @@
 	.side-head h2 {
 		flex: 1;
 		margin: 0;
-		font-size: 11px;
-		font-weight: 700;
-		text-transform: uppercase;
-		letter-spacing: 0.06em;
-		color: var(--text-faint);
+		font-size: 13px;
+		font-weight: 600;
+		color: var(--text-muted);
 	}
 	.mini {
 		min-height: 26px;

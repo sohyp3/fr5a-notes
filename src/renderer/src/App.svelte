@@ -10,6 +10,7 @@
 	import { getAppState, PANE_WIDTHS, type Pane, type PaneName } from './lib/stores/app.svelte';
 	import TitleBar from './lib/components/TitleBar.svelte';
 	import Sidebar from './lib/components/Sidebar.svelte';
+	import SettingsNav from './lib/components/SettingsNav.svelte';
 	import NoteList from './lib/components/NoteList.svelte';
 	import Editor from './lib/components/Editor.svelte';
 	import Settings from './lib/components/Settings.svelte';
@@ -39,8 +40,9 @@
 
 	const app = getAppState();
 	// The harness pane's code is loaded on first open, then stays mounted.
+	const Assistant = $derived(app.harnessLoaded ? app.assistant : undefined);
 	const harnessModule = $derived(
-		app.harnessLoaded && app.settings.ai
+		app.harnessLoaded && !app.assistant && app.settings.ai
 			? import('./lib/components/harness/HarnessPane.svelte')
 			: null
 	);
@@ -74,6 +76,8 @@
 	const touch = $derived(isMobile || coarse.current);
 	const winW = $derived(innerWidth.current ?? window.innerWidth);
 	$effect(() => app.setLayout(layoutFor(winW, touch), touch));
+
+	const overlay = $derived(app.view !== 'editor');
 
 	// --- an extension's navigation bar (`shell.nav`) --------------------------
 	const ShellNav = $derived(app.shellNav);
@@ -120,8 +124,20 @@
 		seen.observe(node);
 		return () => seen.disconnect();
 	}
+	/**
+	 * The shell's navigation is the only sidebar (`ExtensionShell.sidebar`): its column is the
+	 * rail plus `fit.side`, so folding the sidebar leaves the rail, icons in the same places.
+	 */
+	const RAIL = 64;
+	const unified = $derived(!!ShellNav && app.shellSidebar && !phone);
+	const SIDE_MIN = $derived(PANE_WIDTHS.sidebar.min - (unified ? RAIL : 0));
+	/** The sidebar's width beyond the rail (or all of it, with no rail). */
+	const sideW = $derived(app.widths.sidebar - (unified ? RAIL : 0));
+	/** Least width a screen beside the sidebar keeps before the sidebar folds. */
+	const VIEW_MIN = 560;
+
 	/** The width the panes share: the window's, less a navigation bar at the side. */
-	const bodyW = $derived(winW - (navShown && !phone ? navW : 0));
+	const bodyW = $derived(winW - (navShown && !phone ? (unified ? RAIL : navW) : 0));
 
 	/**
 	 * Desktop widths actually used. On a narrow window (a landscape tablet, a
@@ -131,14 +147,22 @@
 	 * brings them back.
 	 */
 	const fit = $derived.by(() => {
-		let side = showSidebar ? app.widths.sidebar : 0;
+		let side = showSidebar ? sideW : 0;
 		let list = showList ? app.widths.list : 0;
 		let ai = app.harnessOpen ? app.widths.harness : 0;
-		if (!desktop) return { side, list, ai: app.widths.harness };
+		// Tablets: the one sidebar stays a rail; the folders open in their drawer.
+		if (!desktop) return { side: unified ? 0 : side, list, ai: app.widths.harness };
+		// Another screen, or Settings, has no list and no AI pane to make room for.
+		if (unified && (app.viewFront || overlay)) {
+			const room = bodyW - VIEW_MIN;
+			const fits = side && room >= SIDE_MIN ? Math.min(side, room) : 0;
+			// Settings has the page to itself: the pane is about the note, not about them.
+			return { side: fits, list, ai: app.view === 'settings' ? 0 : ai };
+		}
 		const fitted = fitDesktopPanes(
 			bodyW,
 			{ side, list, ai },
-			{ side: PANE_WIDTHS.sidebar.min, list: PANE_WIDTHS.list.min, ai: PANE_WIDTHS.harness.min },
+			{ side: SIDE_MIN, list: PANE_WIDTHS.list.min, ai: PANE_WIDTHS.harness.min },
 			!!app.selectedTag && showList && app.view === 'editor'
 		);
 		return { ...fitted, ai: app.harnessOpen ? fitted.ai : app.widths.harness };
@@ -146,12 +170,11 @@
 	// No invisible "open" AI pane: closing it also makes Mod+J's next press
 	// reopen it normally once the window has room.
 	$effect(() => {
-		if (desktop && app.harnessOpen && app.selectedTag && fit.ai === 0) {
+		if (desktop && app.harnessOpen && app.selectedTag && fit.ai === 0 && !overlay) {
 			app.closeHarness();
 			app.notify('error', 'Widen the window to show AI alongside tagged notes.');
 		}
 	});
-	const overlay = $derived(app.view !== 'editor');
 	// Tablets: the AI sheet sits above the content, so it steps aside while a
 	// view (Settings, Changes, the map) is over the editor and comes back after.
 	const sheetShown = $derived(tablet && app.harnessOpen && !overlay);
@@ -166,6 +189,10 @@
 	const harnessShown = $derived(
 		phone ? app.pane === 'harness' : tablet ? sheetShown : app.harnessOpen && fit.ai > 0
 	);
+	/** The one sidebar shows whole: also while it folds, until only the rail is left. */
+	const sideOpen = $derived(desktop && (fit.side > 0 || sidebarWidth.current > 1));
+	const hasPanel = $derived(app.view === 'settings' || !app.viewFront);
+
 	function toggleNavigation(): void {
 		if (sidebarShown) {
 			app.toggleSidebar();
@@ -177,11 +204,11 @@
 		// Hide it to reveal navigation; the selected tag remains intact.
 		const withNav = fitDesktopPanes(
 			bodyW,
-			{ side: app.widths.sidebar, list: showList ? app.widths.list : 0, ai: fit.ai },
-			{ side: PANE_WIDTHS.sidebar.min, list: PANE_WIDTHS.list.min, ai: PANE_WIDTHS.harness.min },
+			{ side: sideW, list: showList ? app.widths.list : 0, ai: fit.ai },
+			{ side: SIDE_MIN, list: PANE_WIDTHS.list.min, ai: PANE_WIDTHS.harness.min },
 			!!app.selectedTag && showList
 		);
-		if (withNav.side === 0 && withNav.list > 0) app.toggleList();
+		if (withNav.side === 0 && withNav.list > 0 && !app.viewFront && !overlay) app.toggleList();
 	}
 
 	// Phones: panes sit side by side in this order and slide; the one on
@@ -259,11 +286,13 @@
 	/** Resize one pane, keeping at least EDITOR_MIN for the editor. */
 	function resize(pane: PaneName, px: number): void {
 		const others =
-			(pane !== 'sidebar' && showSidebar ? app.widths.sidebar : 0) +
+			(pane !== 'sidebar' && showSidebar ? sideW : 0) +
 			(pane !== 'list' && showList ? app.widths.list : 0) +
 			(pane !== 'harness' && app.harnessOpen && desktop ? app.widths.harness : 0);
 		const room = bodyW - others - EDITOR_MIN - 40;
-		app.setWidth(pane, Math.min(px, Math.max(PANE_WIDTHS[pane].min, room)));
+		// The sidebar's own width counts its rail; `room` starts after it.
+		const most = pane === 'sidebar' && unified ? room + RAIL : room;
+		app.setWidth(pane, Math.min(px, Math.max(PANE_WIDTHS[pane].min, most)));
 	}
 
 	// --- tablet AI sheet: drag the handle between closed, half and full --------
@@ -560,9 +589,15 @@
 			return;
 		}
 		// Mod+J toggles the AI harness pane.
-		if (mod && !e.shiftKey && (e.key === 'j' || e.key === 'J') && app.settings.ai) {
+		if (mod && !e.shiftKey && (e.key === 'j' || e.key === 'J') && app.aiPane) {
 			e.preventDefault();
-			app.toggleHarness();
+			// From another screen or Settings: to the note, with the AI beside it.
+			if (app.viewFront || overlay) {
+				if (!app.labs) return;
+				app.setPrimaryView('notes');
+				app.view = 'editor';
+				app.openHarness();
+			} else app.toggleHarness();
 			return;
 		}
 		// Mod+G opens the last mind map / the graph when either feature is on.
@@ -623,6 +658,15 @@
 
 <svelte:window onkeydown={onKeydown} onmouseupcapture={onMouseUp} />
 
+<!-- What the one sidebar shows for the screen in front (`unified`). -->
+{#snippet navPanel()}
+	{#if app.view === 'settings'}
+		<SettingsNav />
+	{:else if !app.viewFront}
+		<Sidebar />
+	{/if}
+{/snippet}
+
 <!-- Settings / Changes / the graph, over the notes UI or the extension views. -->
 {#snippet viewOverlay()}
 	{#if overlay}
@@ -636,7 +680,7 @@
 				: { y: 0, opacity: 0, duration: ms.out }}
 		>
 			{#if app.view === 'settings'}
-				<Settings />
+				<Settings nav={!(unified && fit.side > 0)} />
 			{:else if app.view === 'changes'}
 				<Changes />
 			{:else if graphModule}
@@ -649,18 +693,33 @@
 {/snippet}
 
 <div class={['app', { zen: app.zen, resizing: app.resizing }]}>
-	<TitleBar sidebarVisible={sidebarShown} onSidebarToggle={toggleNavigation} />
+	<TitleBar sidebarVisible={sidebarShown} {unified} onSidebarToggle={toggleNavigation} />
 	<div class={['stage', { 'nav-bottom': phone }]}>
 		{#if app.booted && ShellNav}
 			<!-- One instance first in the DOM for both placements, so rotation keeps its state. -->
 			<div
-				class="shell-nav"
+				class={['shell-nav', { unified }]}
 				hidden={!navShown}
 				{@attach navWidth}
+				style:width={unified ? `${RAIL + (desktop ? sidebarWidth.current : 0)}px` : null}
+				style:--nav-w={unified ? `${RAIL + (fit.side || sideW)}px` : null}
 				in:fade={{ duration: ms.pane, easing: easeOut }}
 			>
-				<ShellNav placement={phone ? 'bottom' : 'side'} />
+				<ShellNav
+					placement={phone ? 'bottom' : unified && !sideOpen ? 'rail' : 'side'}
+					panel={unified && sideOpen && hasPanel ? navPanel : undefined}
+				/>
 			</div>
+			{#if unified && desktop && navShown && fit.side > 0}
+				<Resizer
+					value={app.widths.sidebar}
+					min={PANE_WIDTHS.sidebar.min}
+					max={PANE_WIDTHS.sidebar.max}
+					label="Resize sidebar"
+					onresize={(px) => resize('sidebar', px)}
+					onreset={() => app.resetWidth('sidebar')}
+				/>
+			{/if}
 		{/if}
 		<!-- The body renders only once init() has restored the workspace, settings
 		     and last-open note, then fades in — no flash from empty to full. -->
@@ -682,6 +741,7 @@
 					`body layout-${app.layout}`,
 					{
 						'views-front': app.viewFront,
+						'beside-nav': unified && navShown,
 						'drawer-open': app.drawerOpen,
 						'harness-open': tablet ? sheetShown : app.harnessOpen,
 						'sheet-expanded': app.sheetExpanded,
@@ -693,20 +753,20 @@
 				onpointerdowncapture={edgeDown}
 				style:--sidebar-w="{fit.side || app.widths.sidebar}px"
 				style:--list-w="{fit.list || app.widths.list}px"
-				style:--harness-w="{fit.ai}px"
+				style:--harness-w="{fit.ai || app.widths.harness}px"
 				in:fade={{ duration: ms.pane, easing: easeOut }}
 			>
 				<div
 					class="sidebar-wrap"
 					{@attach pane('nav')}
 					data-pos={pos('nav')}
-					style:width={desktop ? `${sidebarWidth.current}px` : null}
-					aria-hidden={!sidebarShown}
-					inert={!sidebarShown || (phone && overlay)}
+					style:width={desktop ? (unified ? '0px' : `${sidebarWidth.current}px`) : null}
+					aria-hidden={!sidebarShown || (unified && desktop)}
+					inert={!sidebarShown || (phone && overlay) || (unified && desktop)}
 				>
-					<Sidebar />
+					{#if !(unified && desktop)}<Sidebar />{/if}
 				</div>
-				{#if desktop && fit.side > 0}
+				{#if desktop && !unified && fit.side > 0}
 					<Resizer
 						value={app.widths.sidebar}
 						min={PANE_WIDTHS.sidebar.min}
@@ -807,7 +867,9 @@
 							<span></span>
 						</div>
 					{/if}
-					{#if harnessModule}
+					{#if Assistant}
+						<Assistant />
+					{:else if harnessModule}
 						{#await harnessModule then m}
 							<m.default />
 						{/await}
@@ -883,6 +945,12 @@
 		grid-template: auto / minmax(0, 1fr);
 		padding-bottom: env(safe-area-inset-bottom, 0px);
 	}
+	.shell-nav.unified {
+		--sidebar-w: 100%;
+		grid-template-columns: minmax(0, 1fr);
+		overflow: hidden;
+		overflow: clip;
+	}
 	.shell-nav[hidden] {
 		display: none;
 	}
@@ -920,6 +988,19 @@
 		display: flex;
 		gap: 10px;
 		padding: 0 10px 10px;
+	}
+	/* Beside the one sidebar, whose own inset makes most of the gap. */
+	.beside-nav .content {
+		padding-left: 4px;
+	}
+	.beside-nav .view-overlay {
+		left: 4px;
+	}
+	.app.zen .beside-nav .content {
+		padding: 0;
+	}
+	.app.zen .beside-nav .view-overlay {
+		left: 0;
 	}
 	/* A zero-width resizer between two flex items would double the gap. */
 	.content > :global(.resizer) {
@@ -1009,8 +1090,9 @@
 		min-width: 0;
 		overflow: hidden;
 	}
+	/* The right gap is the pane's narrower content, so a closed pane leaves none behind. */
 	.layout-desktop .harness-wrap {
-		padding: 0 10px 10px 0;
+		padding-bottom: 10px;
 	}
 	.layout-desktop .harness-wrap > :global(.harness) {
 		width: calc(var(--harness-w) - 10px);

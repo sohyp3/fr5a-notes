@@ -47,6 +47,7 @@ import ListTodo from '@lucide/svelte/icons/list-todo';
 import Lock from '@lucide/svelte/icons/lock';
 import LockOpen from '@lucide/svelte/icons/lock-open';
 import Maximize from '@lucide/svelte/icons/maximize';
+import Maximize2 from '@lucide/svelte/icons/maximize-2';
 import Menu from '@lucide/svelte/icons/menu';
 import Minimize from '@lucide/svelte/icons/minimize';
 import Minus from '@lucide/svelte/icons/minus';
@@ -94,6 +95,10 @@ import Inbox from '@lucide/svelte/icons/inbox';
 import Mic from '@lucide/svelte/icons/mic';
 import UserRound from '@lucide/svelte/icons/user-round';
 import Bot from '@lucide/svelte/icons/bot';
+import Building from '@lucide/svelte/icons/building';
+import Briefcase from '@lucide/svelte/icons/briefcase';
+import UsersRound from '@lucide/svelte/icons/users-round';
+import FilePlus from '@lucide/svelte/icons/file-plus';
 import Blocks from '@lucide/svelte/icons/blocks';
 import LogOut from '@lucide/svelte/icons/log-out';
 import Volume2 from '@lucide/svelte/icons/volume-2';
@@ -200,6 +205,12 @@ export const ICONS = {
 	inbox: Inbox,
 	mic: Mic,
 	user: UserRound,
+	team: UsersRound,
+	company: Building,
+	job: Briefcase,
+	/** A panel to a page of its own. */
+	expand: Maximize2,
+	saveNote: FilePlus,
 	bot: Bot,
 	apps: Blocks,
 	signOut: LogOut,

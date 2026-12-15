@@ -239,11 +239,9 @@
 		min-width: 0;
 	}
 	.k {
-		font-size: 11.5px;
+		font-size: 13px;
 		font-weight: 600;
-		color: var(--text-faint);
-		text-transform: uppercase;
-		letter-spacing: 0.05em;
+		color: var(--text-muted);
 	}
 	.v {
 		font-size: 20px;
@@ -264,11 +262,9 @@
 	}
 	h3 {
 		margin: 22px 0 6px;
-		font-size: 11.5px;
+		font-size: 13px;
 		font-weight: 600;
-		text-transform: uppercase;
-		letter-spacing: 0.06em;
-		color: var(--text-faint);
+		color: var(--text-muted);
 	}
 	.table {
 		display: flex;

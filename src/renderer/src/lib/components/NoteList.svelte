@@ -34,7 +34,7 @@
 
 	const crumbs = $derived.by((): Crumb[] => {
 		if (app.trashOpen) return [{ path: '', label: 'Trash' }];
-		if (app.chatsOpen) return [{ path: '', label: 'AI chats' }];
+		if (app.chatsOpen) return [{ path: '', label: app.assistant ? 'Saved chats' : 'AI chats' }];
 		if (app.selectedFolder) {
 			const segs = app.selectedFolder.split('/');
 			return [

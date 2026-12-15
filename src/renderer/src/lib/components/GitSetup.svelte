@@ -123,11 +123,9 @@
 		margin-bottom: 30px;
 	}
 	.group h2 {
-		font-size: 12px;
+		font-size: 13px;
 		font-weight: 600;
-		text-transform: uppercase;
-		letter-spacing: 0.06em;
-		color: var(--text-faint);
+		color: var(--text-muted);
 		margin: 0 0 6px;
 	}
 	.row {

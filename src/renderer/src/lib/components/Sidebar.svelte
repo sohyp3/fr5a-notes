@@ -10,6 +10,8 @@
 	import logo from '$lib/assets/logo.png';
 
 	const app = getAppState();
+	/** The shell's navigation holds this panel, with the brand, Settings and Changes in its own places. */
+	const inNav = $derived(app.shellSidebar);
 	// Hidden folders (Settings → General) stay out of the tree and the All Notes count.
 	const noteCount = $derived(app.listedNotes.length);
 	const folders = $derived(buildFolderTree(app.listedNotes, app.listedFolders));
@@ -44,8 +46,8 @@
 	}
 </script>
 
-<nav class="sidebar">
-	<div class="brand"><img src={logo} alt="fr5a" /></div>
+<nav class={['sidebar', { 'in-nav': inNav }]} aria-label="Notes">
+	{#if !inNav}<div class="brand"><img src={logo} alt="fr5a" /></div>{/if}
 
 	<button
 		class={['all-notes', { selected: allSelected, over: rootOver }]}
@@ -182,7 +184,7 @@
 				onclick={() => app.openChats()}
 			>
 				<Icon name="chats" size={16} />
-				<span>AI chats</span>
+				<span>{app.assistant ? 'Saved chats' : 'AI chats'}</span>
 				<span class="count">{app.chatNotes.length}</span>
 			</button>
 		{/if}
@@ -196,7 +198,7 @@
 			<span>Trash</span>
 			{#if app.trashNotes.length}<span class="count">{app.trashNotes.length}</span>{/if}
 		</button>
-		{#if app.changes !== null}
+		{#if app.changes !== null && !inNav}
 			<button
 				class={['settings-btn', { selected: app.view === 'changes' }]}
 				aria-current={app.view === 'changes' ? 'true' : undefined}
@@ -208,15 +210,17 @@
 				{#if app.changes.length}<span class="count">{app.changes.length}</span>{/if}
 			</button>
 		{/if}
-		<button
-			class={['settings-btn', { selected: app.view === 'settings' }]}
-			aria-current={app.view === 'settings' ? 'true' : undefined}
-			title="Settings"
-			onclick={() => app.openSettings()}
-		>
-			<Icon name="settings" size={16} />
-			<span>Settings</span>
-		</button>
+		{#if !inNav}
+			<button
+				class={['settings-btn', { selected: app.view === 'settings' }]}
+				aria-current={app.view === 'settings' ? 'true' : undefined}
+				title="Settings"
+				onclick={() => app.openSettings()}
+			>
+				<Icon name="settings" size={16} />
+				<span>Settings</span>
+			</button>
+		{/if}
 	</footer>
 </nav>
 
@@ -228,6 +232,18 @@
 		flex-direction: column;
 		padding: 4px 6px 12px;
 		overflow: hidden;
+	}
+	.sidebar {
+		--row-inset: 6px;
+		--row-pad: 10px;
+		--row-gap: 9px;
+	}
+	/* Under the app's own rows: same edges, icons on the same centre line. */
+	.sidebar.in-nav {
+		--row-inset: 10px;
+		--row-pad: 14px;
+		--row-gap: 12px;
+		padding: 0 0 4px;
 	}
 	.brand {
 		padding: 6px 12px 12px;
@@ -241,12 +257,12 @@
 	.all-notes {
 		display: flex;
 		align-items: center;
-		gap: 9px;
+		gap: var(--row-gap);
 		height: 34px;
-		margin: 0 6px 4px;
-		padding: 0 10px;
-		border-radius: 8px;
-		font-size: 13.5px;
+		margin: 0 var(--row-inset) 4px;
+		padding: 0 12px 0 var(--row-pad);
+		border-radius: var(--row-radius);
+		font-size: 14px;
 		font-weight: 500;
 		color: var(--text);
 		transition: background var(--dur-fast) ease;
@@ -257,8 +273,8 @@
 		}
 	}
 	.all-notes.selected {
-		background: var(--accent-soft);
-		color: var(--accent-ink);
+		background: var(--bg-selected);
+		color: var(--text-strong);
 	}
 	.all-notes.over {
 		background: var(--accent-soft);
@@ -266,17 +282,15 @@
 	}
 	.all-notes .count {
 		margin-left: auto;
-		font-size: 11px;
+		font-size: 12px;
 		color: var(--text-muted);
 		font-variant-numeric: tabular-nums;
 	}
 	.section-label {
-		font-size: 11px;
+		font-size: 12px;
 		font-weight: 600;
-		text-transform: uppercase;
-		letter-spacing: 0.06em;
 		color: var(--text-muted);
-		padding: 14px 16px 6px;
+		padding: 16px calc(var(--row-inset) + 10px) 5px calc(var(--row-inset) + 10px);
 	}
 	.section-label.with-action {
 		display: flex;
@@ -288,8 +302,6 @@
 		align-items: center;
 		gap: 5px;
 		font: inherit;
-		text-transform: inherit;
-		letter-spacing: inherit;
 		color: inherit;
 		padding: 0;
 		transition: color var(--dur-fast) ease;
@@ -331,9 +343,9 @@
 		align-items: center;
 		gap: 7px;
 		height: 30px;
-		margin: 1px 6px;
+		margin: 1px var(--row-inset);
 		padding: 0 10px;
-		border-radius: 8px;
+		border-radius: var(--row-radius);
 		background: var(--bg-hover);
 		color: var(--text-muted);
 		transition: box-shadow var(--dur-fast) ease;
@@ -348,7 +360,7 @@
 		background: none;
 		outline: none;
 		font-family: inherit;
-		font-size: 13.5px;
+		font-size: 14px;
 		color: var(--text);
 	}
 	.scroll-area {
@@ -365,7 +377,7 @@
 		font-size: 12.5px;
 		color: var(--text-muted);
 		line-height: 1.5;
-		padding: 4px 16px;
+		padding: 4px calc(var(--row-inset) + 10px);
 	}
 	.empty code {
 		font-family: var(--font-mono);
@@ -375,17 +387,17 @@
 		flex: 0 0 auto;
 		padding: 6px 0 0;
 	}
-	/* Rows share one inset (6 + 10px), so icons and counts form columns. */
+	/* Rows share one inset, so icons and counts form columns. */
 	.settings-btn {
 		display: flex;
 		align-items: center;
-		gap: 9px;
-		width: calc(100% - 12px);
+		gap: var(--row-gap);
+		width: calc(100% - 2 * var(--row-inset));
 		height: 36px;
-		margin: 0 6px;
-		padding: 0 10px;
-		border-radius: 8px;
-		font-size: 13.5px;
+		margin: 0 var(--row-inset);
+		padding: 0 12px 0 var(--row-pad);
+		border-radius: var(--row-radius);
+		font-size: 14px;
 		font-weight: 500;
 		color: var(--text-muted);
 		transition:
@@ -403,12 +415,12 @@
 		background: var(--bg-active);
 	}
 	.settings-btn.selected {
-		background: var(--accent-soft);
-		color: var(--accent-ink);
+		background: var(--bg-selected);
+		color: var(--text-strong);
 	}
 	.settings-btn .count {
 		margin-left: auto;
-		font-size: 11px;
+		font-size: 12px;
 		color: var(--text-muted);
 		font-variant-numeric: tabular-nums;
 	}

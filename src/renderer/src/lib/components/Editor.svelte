@@ -44,7 +44,7 @@
 	import Icon from './Icon.svelte';
 	import { isMobile, platform } from '../platform';
 	import { ms } from '../motion';
-	import { isCsvPath } from '../../../../shared/paths';
+	import { isAppNotePath, isCsvPath } from '../../../../shared/paths';
 	import type { IconName } from '../icons';
 	import {
 		BAR_LABELS,
@@ -152,6 +152,9 @@
 		const id = app.activeId;
 		if (!id) return { dir: '', name: 'New note' };
 		const i = id.lastIndexOf('/');
+		// The folder is the app's own: what the sidebar calls it.
+		if (isAppNotePath(id))
+			return { dir: app.assistant ? 'Saved chats' : 'AI chats', name: id.slice(i + 1) };
 		return i === -1 ? { dir: '', name: id } : { dir: id.slice(0, i), name: id.slice(i + 1) };
 	});
 
@@ -484,7 +487,11 @@
 						};
 			case 'ai':
 				return {
-					label: app.harnessOpen ? 'Close AI assistant' : 'AI assistant',
+					label: app.harnessOpen
+						? 'Close AI assistant'
+						: app.assistant
+							? 'Ask about this note'
+							: 'AI assistant',
 					icon: 'ai',
 					hint: keys('⌘J', 'Ctrl+J'),
 					action: () => app.toggleHarness()
@@ -696,7 +703,7 @@
 		id === 'edit'
 			? !locked
 			: id === 'ai'
-				? app.settings.ai
+				? app.aiPane
 				: id === 'trash'
 					? !!activeMeta
 					: // A CSV note has no metadata lines to write.
@@ -725,6 +732,7 @@
 		const t = app.touch;
 		if (id === 'edit') return editable ? (t ? 88 : 32) : t ? 84 : 72;
 		if (id === 'dir') return t ? 44 : 40;
+		if (id === 'ai' && app.assistant) return t ? 72 : 64;
 		return t ? 44 : 30;
 	}
 
@@ -734,7 +742,9 @@
 	/** How many of `wanted` fit; beside the crumb, which keeps room for the file name. */
 	const fit = $derived.by(() => {
 		if (!headW) return wanted.length;
-		const budget = compact ? headW - 16 : headW - 34 - 12 - (app.touch ? 160 : 120);
+		const budget = compact
+			? headW - 16
+			: headW - 34 - 12 - (app.touch && !app.assistant ? 160 : 120);
 		const menu =
 			(compact && fileItems.length > 0) || insertInMore || noteMenu.length > 0 || exportInMore;
 		return fitBar(wanted.map(barWidth), budget, app.touch ? 44 : 30, 4, menu);
@@ -912,11 +922,12 @@
 		<button
 			data-bar="ai"
 			class={['act ai', { on: app.harnessOpen }]}
-			title="AI harness (Mod+J)"
-			aria-label="Toggle AI harness"
+			title={app.assistant ? 'Ask about this note (Mod+J)' : 'AI harness (Mod+J)'}
+			aria-label={app.assistant ? 'Ask about this note' : 'Toggle AI harness'}
+			aria-pressed={app.harnessOpen}
 			onclick={() => app.toggleHarness()}
 		>
-			AI
+			{#if app.assistant}<Icon name="ai" size={15} /><span>Ask</span>{:else}AI{/if}
 		</button>
 	{:else if id === 'pin'}
 		<button
@@ -976,7 +987,15 @@
 {/snippet}
 
 <section
-	class={['editor-pane', { 'is-rtl': dir === 'rtl', compact, viewing: !editable }]}
+	class={[
+		'editor-pane',
+		{
+			'is-rtl': dir === 'rtl',
+			compact,
+			viewing: !editable,
+			'chat-note': !!app.activeId && isAppNotePath(app.activeId)
+		}
+	]}
 	data-mode={editable ? 'edit' : 'view'}
 >
 	{#if app.settings.tabs && app.workspace && app.tabs.length}
@@ -1488,10 +1507,9 @@
 		color: var(--text-faint);
 	}
 	.act.ai {
-		padding: 0 8px;
-		font-size: 11px;
-		font-weight: 700;
-		letter-spacing: 0.04em;
+		padding: 0 9px;
+		font-size: 13px;
+		font-weight: 600;
 	}
 	.act.ai.on,
 	.act.icon.on {

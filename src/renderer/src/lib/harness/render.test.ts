@@ -27,6 +27,18 @@ describe('renderInline', () => {
 		expect(renderInline('"\'')).toBe('&quot;&#39;');
 	});
 
+	it('names of notes open them, escaped', () => {
+		expect(renderInline('see [[Work/plan]]')).toBe(
+			'see <a class="md-note" role="link" tabindex="0" data-note="Work/plan">plan</a>'
+		);
+		expect(renderInline('[[a|b]] [c](x/y.md)')).toBe(
+			'<a class="md-note" role="link" tabindex="0" data-note="a">b</a> ' +
+				'<a class="md-note" role="link" tabindex="0" data-note="x/y.md">c</a>'
+		);
+		expect(renderInline('[["><img src=x>]]')).not.toContain('<img');
+		expect(renderInline('`[[code]]`')).not.toContain('md-note');
+	});
+
 	it('leaves snake_case and lone stars alone', () => {
 		expect(renderInline('a_b_c and 2 * 3 * 4')).toBe('a_b_c and 2 * 3 * 4');
 	});

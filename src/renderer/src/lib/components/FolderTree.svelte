@@ -194,9 +194,9 @@
 		align-items: center;
 		gap: 2px;
 		height: 30px;
-		border-radius: 8px;
+		border-radius: var(--row-radius);
 		padding-right: 8px;
-		margin: 1px 6px;
+		margin: 1px var(--row-inset, 6px);
 		color: var(--text);
 		transition: background var(--dur-fast) ease;
 	}
@@ -209,7 +209,7 @@
 		background: var(--bg-active);
 	}
 	.folder-row.selected {
-		background: var(--accent-soft);
+		background: var(--bg-selected);
 	}
 	.folder-row.over {
 		background: var(--accent-soft);
@@ -218,7 +218,7 @@
 	/* Colour alone marks selection (as on All Notes): no width jump. */
 	.folder-row.selected .name,
 	.folder-row.selected .ico {
-		color: var(--accent-ink);
+		color: var(--text-strong);
 	}
 	.twist {
 		width: 16px;
@@ -244,7 +244,7 @@
 		display: flex;
 		align-items: center;
 		gap: 7px;
-		font-size: 13.5px;
+		font-size: 14px;
 		min-width: 0;
 		/* Touch: long-press opens our menu, not the browser's text selection. */
 		-webkit-touch-callout: none;
@@ -271,7 +271,7 @@
 	}
 	.count {
 		margin-left: auto;
-		font-size: 11px;
+		font-size: 12px;
 		color: var(--text-muted);
 		font-variant-numeric: tabular-nums;
 	}

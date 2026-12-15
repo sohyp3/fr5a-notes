@@ -42,6 +42,7 @@
 	--btn-h-sheet: 50px;
 	--tap: 44px;
 	--btn-radius: 9px;
+	--row-radius: 8px; /* a row of the sidebar or of a menu */
 	--sheet-radius: 18px; /* a bottom sheet's top corners */
 	--dialog-radius: 14px; /* a centred dialog / popover card */
 }
@@ -93,13 +94,13 @@
    backdrop, panes, body text — follows the chosen accent color. */
 :root,
 :root[data-theme='light'] {
-	--bg-primary: #eceae6; /* the window backdrop */
+	--bg-primary: #f2f1ef; /* the window backdrop */
 	--bg-secondary: #ffffff; /* the panes (editor / list) */
 	--text-main: #33312d;
 
 	--bg-app: var(--bg-primary);
 	--bg-sidebar: transparent;
-	--bg-list: #f7f7f5; /* primary 40% over secondary; re-mixed in applyPalette */
+	--bg-list: #fafaf9; /* primary 40% over secondary; re-mixed in applyPalette */
 	--bg-editor: var(--bg-secondary);
 	--bg-hover: rgba(0, 0, 0, 0.045);
 	--bg-active: rgba(0, 0, 0, 0.07);
@@ -114,15 +115,15 @@
 
 	/* Accent is set at runtime from Settings (see accents.ts); the value here is
 	   the default (yellow) used before the store applies the stored choice. */
-	--accent: #c99700;
-	--accent-soft: rgba(201, 151, 0, 0.13); /* re-derived from --accent in applyPalette */
+	--accent: #f0b400;
+	--accent-soft: rgba(240, 180, 0, 0.13); /* re-derived from --accent in applyPalette */
 	/* Re-derived in applyPalette: the accent as text (4.5:1), the focus ring
 	   (3:1), text selection, menus' surface. */
 	--accent-ink: #775c0d;
 	--focus-ring: #a37c06;
-	--selection: rgba(201, 151, 0, 0.26);
+	--selection: rgba(240, 180, 0, 0.26);
 	--bg-elevated: #ffffff;
-	--bg-selected: rgba(0, 0, 0, 0.085);
+	--bg-selected: rgba(0, 0, 0, 0.075);
 	/* Ink on filled accent / danger / ok surfaces. applyPalette re-derives the
 	   accent one per theme; these defaults match the default palette. */
 	--on-accent: #1e1d1b;
@@ -155,13 +156,13 @@
 
 /* ---- dark ---- */
 :root[data-theme='dark'] {
-	--bg-primary: #171719;
-	--bg-secondary: #242427;
+	--bg-primary: #161617;
+	--bg-secondary: #202022;
 	--text-main: #d7d4cf;
 
 	--bg-app: var(--bg-primary);
 	--bg-sidebar: transparent;
-	--bg-list: #1f1f21;
+	--bg-list: #1c1c1e;
 	--bg-editor: var(--bg-secondary);
 	--bg-hover: rgba(255, 255, 255, 0.05);
 	--bg-active: rgba(255, 255, 255, 0.08);
@@ -177,7 +178,7 @@
 	--accent-ink: #f0b429;
 	--focus-ring: #f0b429;
 	--selection: rgba(240, 180, 41, 0.32);
-	--bg-elevated: #303034;
+	--bg-elevated: #2c2c2f;
 	--bg-selected: rgba(255, 255, 255, 0.1);
 	--on-accent: #1e1d1b;
 	--on-danger: #1e1d1b;
@@ -631,7 +632,7 @@ button.scrim {
 /* Bullet markers: NEVER hidden. Styled to look designed — a coloured, weighted
    glyph with consistent spacing after it. */
 .md-bullet-mark {
-	color: var(--accent);
+	color: var(--accent-ink);
 	font-weight: 700;
 	padding-right: 2px;
 }
@@ -1063,6 +1064,39 @@ html.md-image-dragging * {
 	padding-left: 0;
 	padding-right: 14px;
 	box-shadow: inset -3px 0 0 var(--rule);
+}
+
+/* A saved chat reads like the chat: what you asked is a bubble at the end side, the replies run
+   as text, and no rule stands between the turns. Same Markdown underneath. */
+.editor-pane.chat-note .ProseMirror p.md-quote {
+	width: fit-content;
+	max-width: 85%;
+	margin-block: 0;
+	margin-inline-start: auto;
+	padding: 0 16px;
+	border-radius: 0;
+	background: var(--bg-hover);
+	box-shadow: none;
+	color: var(--text-strong);
+	font-style: normal;
+}
+.editor-pane.chat-note .ProseMirror p.md-quote + p.md-quote,
+.editor-pane.chat-note .ProseMirror p.md-quote:has(+ p.md-quote) {
+	width: 85%;
+}
+.editor-pane.chat-note .ProseMirror p:not(.md-quote) + p.md-quote {
+	padding-top: 10px;
+	border-start-start-radius: 18px;
+	border-start-end-radius: 18px;
+}
+.editor-pane.chat-note .ProseMirror p.md-quote:has(+ p:not(.md-quote)),
+.editor-pane.chat-note .ProseMirror p.md-quote:last-child {
+	padding-bottom: 10px;
+	border-end-start-radius: 18px;
+	border-end-end-radius: 18px;
+}
+.editor-pane.chat-note .ProseMirror p.md-hr::after {
+	opacity: 0;
 }
 .editor-pane.is-rtl .ProseMirror p.md-bullet,
 .editor-pane.is-rtl .ProseMirror p.md-ordered,

@@ -360,11 +360,9 @@
 		margin-bottom: 28px;
 	}
 	.group h3 {
-		font-size: 11.5px;
+		font-size: 13px;
 		font-weight: 600;
-		text-transform: uppercase;
-		letter-spacing: 0.06em;
-		color: var(--text-faint);
+		color: var(--text-muted);
 		margin: 0 0 4px;
 	}
 	.lead {

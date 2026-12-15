@@ -4,7 +4,7 @@
     <color name="home_widget_surface">#ECEAE6</color>
     <color name="home_widget_text">#1F1E1C</color>
     <color name="home_widget_muted">#6B6862</color>
-    <color name="home_widget_accent">#C99700</color>
+    <color name="home_widget_accent">#F0B400</color>
     <color name="home_widget_on_accent">#FFFFFF</color>
     <string name="home_widget_description">Quick actions from your extensions</string>
 

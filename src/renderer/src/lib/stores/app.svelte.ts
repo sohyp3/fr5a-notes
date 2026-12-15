@@ -38,6 +38,7 @@ import {
 } from '../../../../shared/paths';
 import type { Layout } from '../layout';
 import { spotOf, type BarItem, type BarPlacement, type BarSpot } from '../noteBar';
+import { settingsEntries, type SettingsEntry } from '../settingsNav';
 import { resolveNoteHref } from '../linkedNotes';
 import type { Editor } from '@tiptap/core';
 import type { Vault } from '../vault/vault.svelte';
@@ -359,6 +360,30 @@ class AppState {
 	get shellNav(): ExtensionShell['nav'] {
 		this.extTrack();
 		return extensions.shell()?.nav;
+	}
+
+	/** The shell's navigation is the only sidebar (see `ExtensionShell.sidebar`). */
+	get shellSidebar(): boolean {
+		this.extTrack();
+		const shell = extensions.shell();
+		return !!shell?.nav && !!shell.sidebar;
+	}
+
+	/** Settings' sections, built-in and added, by group. */
+	get settingsEntries(): SettingsEntry[] {
+		this.extTrack();
+		return settingsEntries(extensions.settingsSections());
+	}
+
+	/** An extension's assistant, in place of the AI pane. */
+	get assistant(): ReturnType<typeof extensions.assistant> {
+		this.extTrack();
+		return extensions.assistant();
+	}
+
+	/** There is an AI pane to open: an extension's, or the app's own while AI is on. */
+	get aiPane(): boolean {
+		return !!this.assistant || this.settings.ai;
 	}
 
 	get primaryViews(): ExtensionView[] {
@@ -1239,6 +1264,25 @@ class AppState {
 		else this.notify('error', `No note at “${target.trim()}”`);
 	}
 
+	/** The note a chat names: a path, with or without its extension, or a title. */
+	namedNote(name: string): NoteMeta | undefined {
+		const notes = [...this.listedNotes, ...this.chatNotes];
+		const path = name.trim().replace(/^\/+/, '');
+		const title = path.toLowerCase();
+		return (
+			notes.find((n) => n.id === path || n.id.replace(/\.[^./]+$/, '') === path) ??
+			resolveNoteHref(notes, path, '') ??
+			notes.find((n) => n.title.toLowerCase() === title)
+		);
+	}
+
+	async openNamedNote(name: string): Promise<boolean> {
+		const note = this.namedNote(name);
+		if (note) await this.openNote(note.id);
+		else this.notify('error', `No note called “${name.trim()}” here`);
+		return !!note;
+	}
+
 	// --- stacked (compact) navigation ---------------------------------------
 
 	setLayout(layout: Layout, touch: boolean): void {
@@ -1259,7 +1303,7 @@ class AppState {
 	// --- AI harness ----------------------------------------------------------
 
 	openHarness(): void {
-		if (!this.settings.ai) return;
+		if (!this.aiPane) return;
 		this.harnessLoaded = true;
 		this.harnessOpen = true;
 		this.drawerOpen = false;
@@ -2267,7 +2311,12 @@ class AppState {
 		else this.openSettings();
 	}
 
-	/** Open Settings, optionally on one section (e.g. the AI tab inside Advanced). */
+	/** A section picked in Settings' own list, or in the sidebar's. */
+	showSettingsSection(id: SettingsSection): void {
+		this.settingsSection = id;
+		this.settingsDrill = true;
+	}
+
 	/** Where a note toolbar button sits on this device (Settings → Toolbar). */
 	barSpot(id: BarItem): BarSpot {
 		return spotOf(this.settings.bar, id, this.layout === 'phone', this.touch);
@@ -2596,6 +2645,7 @@ class AppState {
 		if (this.pending) return;
 		const content = await platform.readNote(id).catch(() => null);
 		if (content === null || id !== this.activeId || content === this.activeContent) return;
+		if (this.pending) return; // typed during the read
 		this.activeContent = content;
 		this.editorReloadToken++;
 	}

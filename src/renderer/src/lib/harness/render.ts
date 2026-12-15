@@ -2,7 +2,8 @@
  * Safe Markdown → HTML for AI output in the harness transcript. Every piece of
  * source text is HTML-escaped before any tag is emitted, and only the tags
  * produced here ever reach the DOM — raw HTML in the model's reply shows up as
- * text. Links are limited to http(s) / mailto.
+ * text. Links are limited to http(s) / mailto, and to notes: `[[Folder/Note]]` and
+ * `[text](Folder/Note.md)` carry the note's name in `data-note` (`Markdown.svelte` opens it).
  *
  * Covers what chat replies actually use: headings, paragraphs, emphasis,
  * inline + fenced code, quotes, nested / task lists, tables, rules, links.
@@ -62,6 +63,19 @@ function link(href: string, label: string): string {
 	return `<a href="${href}" target="_blank" rel="noreferrer noopener">${label}</a>`;
 }
 
+/** A link with no scheme that ends like a note's file: a note. */
+const NOTE_URL = /^(?![a-z][a-z\d+.-]*:)[^?#]+\.(?:md|markdown|txt|csv)$/i;
+
+const noteLink = (note: string, label: string): string =>
+	`<a class="md-note" role="link" tabindex="0" data-note="${escapeHtml(note)}">${label}</a>`;
+
+/** The name shown for a note's path: its last part, without the extension. */
+export const noteLabel = (path: string): string =>
+	(path.split('/').filter(Boolean).pop() ?? path).replace(/\.(?:md|markdown)$/i, '');
+
+/** `[[Folder/Note]]` or `[[Folder/Note|shown]]`: the note and the text to show. */
+export const WIKI_LINK = /\[\[([^[\]|\n]+)(?:\|([^[\]\n]+))?\]\]/g;
+
 /** Emphasis, links and code on one line of (unescaped) text. */
 export function renderInline(src: string): string {
 	// Code spans and links wait behind placeholders, so emphasis never reaches
@@ -82,8 +96,17 @@ export function renderInline(src: string): string {
 	s = s.replace(/(`+)([\s\S]*?[^`])\1(?!`)/g, (_m, _ticks, code: string) =>
 		hold(`<code>${escapeHtml(code.trim() || code)}</code>`)
 	);
+	s = s.replace(WIKI_LINK, (_m, note: string, shown?: string) =>
+		hold(noteLink(note.trim(), emphasis((shown ?? noteLabel(note)).trim())))
+	);
 	s = s.replace(/!?\[([^\]\n]+)\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g, (_m, label, url) =>
-		hold(SAFE_URL.test(url) ? link(escapeHtml(url), emphasis(label)) : emphasis(label))
+		hold(
+			SAFE_URL.test(url)
+				? link(escapeHtml(url), emphasis(label))
+				: NOTE_URL.test(url)
+					? noteLink(url, emphasis(label))
+					: emphasis(label)
+		)
 	);
 	s = s.replace(/\bhttps?:\/\/[^\s<>()\ue000]+[^\s<>().,;:!?'"\]\ue000\ue001]/g, (url) =>
 		hold(link(escapeHtml(url), escapeHtml(url)))

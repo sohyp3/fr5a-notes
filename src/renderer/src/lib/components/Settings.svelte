@@ -1,22 +1,16 @@
 <script lang="ts">
-	import { onMount, untrack, type Component } from 'svelte';
+	import { untrack } from 'svelte';
 	import { fade, fly } from 'svelte/transition';
-	import {
-		getAppState,
-		type AdvancedSettingsSection,
-		type OpenIn,
-		type SettingsSection
-	} from '../stores/app.svelte';
+	import { getAppState, type AdvancedSettingsSection, type OpenIn } from '../stores/app.svelte';
 	import { isMobile, platform } from '../platform';
 	import GitSetup from './GitSetup.svelte';
 	import SyncRepos from './SyncRepos.svelte';
 	import Icon from './Icon.svelte';
-	import type { IconName } from '../icons';
+	import SettingsNav from './SettingsNav.svelte';
 	import { UI_FONTS, EN_FONTS, AR_FONTS } from '../fonts';
 	import { ACCENTS } from '../accents';
 	import { SHORTCUTS, VIM_SHORTCUTS as vimShortcuts, shortcutOn } from '../shortcuts';
 	import { ms } from '../motion';
-	import { extensions, type MountFn } from '../extensions/registry';
 	import Mounted from '../extensions/Mounted.svelte';
 	import { runStorageMigration, scanStorage, type StorageScan } from '../storage';
 	import {
@@ -29,57 +23,13 @@
 		type BarItem
 	} from '../noteBar';
 
+	/** Its own list of sections; false when the app's sidebar lists them. */
+	let { nav = true }: { nav?: boolean } = $props();
+
 	const app = getAppState();
 	const s = $derived(app.settings);
 	const phone = $derived(app.layout === 'phone');
 
-	type Section = {
-		id: SettingsSection;
-		label: string;
-		icon: IconName;
-		desc: string;
-		component?: Component;
-		mount?: MountFn;
-	};
-	const BUILTIN_SECTIONS: Section[] = [
-		{ id: 'general', label: 'General', icon: 'note', desc: 'Notes folder, opening notes' },
-		{ id: 'appearance', label: 'Appearance', icon: 'sun', desc: 'Theme, accent, fonts' },
-		{ id: 'editor', label: 'Editor', icon: 'edit', desc: 'Ghost syntax, highlights, tabs, Vim' },
-		{
-			id: 'linkedNotes',
-			label: 'Links & maps',
-			icon: 'graph',
-			desc: 'Note links & graph, mind maps'
-		},
-		{ id: 'toolbar', label: 'Toolbar', icon: 'toolbar', desc: 'Buttons in the bar or in its menu' },
-		...(platform.installExtension
-			? [
-					{
-						id: 'extensions' as const,
-						label: 'Extensions',
-						icon: 'puzzle' as const,
-						desc: 'Install from a file'
-					}
-				]
-			: []),
-		{
-			id: 'advanced',
-			label: 'Advanced',
-			icon: 'settings',
-			desc: 'AI & BYOK, Git sync, encryption'
-		},
-		{ id: 'shortcuts', label: 'Shortcuts', icon: 'keyboard', desc: 'Keyboard shortcuts' }
-	];
-	// Extension sections come after the built-in ones.
-	let revision = $state(0);
-	onMount(() => extensions.subscribe(() => revision++));
-	const SECTIONS = $derived.by<Section[]>(() => {
-		void revision;
-		return [
-			...BUILTIN_SECTIONS,
-			...extensions.settingsSections().map((x) => ({ ...x, id: `ext:${x.id}` as const }))
-		];
-	});
 	const ADVANCED_SECTIONS: { id: AdvancedSettingsSection; label: string }[] = [
 		{ id: 'ai', label: 'AI & BYOK' },
 		{ id: 'sync', label: 'Git sync' },
@@ -89,14 +39,12 @@
 	const shortcuts = $derived(SHORTCUTS.filter((sc) => shortcutOn(sc, s)));
 	const visibleHiddenFolders = $derived(s.hiddenFolders.filter((f) => !app.ownedParent(f)));
 
-	const section = $derived(SECTIONS.find((x) => x.id === app.settingsSection) ?? SECTIONS[0]);
+	const section = $derived(
+		app.settingsEntries.find((x) => x.id === app.settingsSection) ??
+			app.settingsEntries.find((x) => x.id === 'general')!
+	);
 	// Phones: a list of sections first, then one section at a time.
 	const showIndex = $derived(phone && !app.settingsDrill);
-
-	function go(id: SettingsSection): void {
-		app.settingsSection = id;
-		app.settingsDrill = true;
-	}
 
 	const OPEN_IN: { id: OpenIn; label: string }[] = [
 		{ id: 'auto', label: 'Auto' },
@@ -108,7 +56,7 @@
 	const MAX_TABS = [2, 3, 4, 5, 6, 8, 10, 15, 0];
 
 	/** Note actions offered: the AI button only while AI is on. */
-	const noteBarItems = $derived(NOTE_ITEMS.filter((id) => id !== 'ai' || s.ai));
+	const noteBarItems = $derived(NOTE_ITEMS.filter((id) => id !== 'ai' || app.aiPane));
 	/**
 	 * While editing. Touch: the formatting toolbar's buttons, then insert actions
 	 * (Insert itself is that toolbar's, so not movable). Mouse: insert actions.
@@ -206,7 +154,7 @@
 				<Icon name="back" size={18} />
 			</button>
 		{/if}
-		<h1>{phone && app.settingsDrill ? section.label : 'Settings'}</h1>
+		<h1>{(phone && app.settingsDrill) || !nav ? section.label : 'Settings'}</h1>
 		<button
 			class="icon-btn close"
 			aria-label="Close settings"
@@ -217,36 +165,15 @@
 	</header>
 
 	<div class="frame">
-		{#if !phone || showIndex}
+		{#if (nav && !phone) || showIndex}
 			<!-- Phones: Back to the index slides it in from the left (a section
 			     arrives from the right). Not on first open: the overlay moves then. -->
-			<nav
-				class={['nav', { index: showIndex }]}
-				aria-label="Settings sections"
+			<div
+				class={['sections', { index: showIndex }]}
 				in:fly={{ x: phone ? -24 : 0, opacity: 0, duration: phone ? ms.pane : 0 }}
 			>
-				{#each SECTIONS as sec (sec.id)}
-					<button
-						class={['nav-item', { on: !phone && sec.id === app.settingsSection }]}
-						aria-current={!phone && sec.id === app.settingsSection ? 'page' : undefined}
-						onclick={() => go(sec.id)}
-					>
-						<span class="nav-ico"><Icon name={sec.icon} size={phone ? 18 : 15} /></span>
-						<span class="nav-text">
-							<span class="nav-label">{sec.label}</span>
-							{#if phone}<span class="nav-desc">{sec.desc}</span>{/if}
-						</span>
-						{#if phone}<Icon name="chevron" size={16} />{/if}
-					</button>
-				{/each}
-				<p
-					class="version"
-					title="Version{__APP_COMMIT__ ? ` · built from commit ${__APP_COMMIT__}` : ''}"
-				>
-					fr5a {__APP_VERSION__}{#if __APP_COMMIT__}<span class="commit">· {__APP_COMMIT__}</span
-						>{/if}
-				</p>
-			</nav>
+				<SettingsNav index={showIndex} />
+			</div>
 		{/if}
 
 		{#if !showIndex}
@@ -256,7 +183,7 @@
 					in:fly={{ x: phone ? 24 : 0, y: phone ? 0 : 6, duration: phone ? ms.pane : ms.pop }}
 					out:fade={{ duration: 0 }}
 				>
-					{#if !phone}<h2 class="section-title">{section.label}</h2>{/if}
+					{#if !phone && nav}<h2 class="section-title">{section.label}</h2>{/if}
 
 					{#if section.id === 'general'}
 						<section class="group">
@@ -753,9 +680,8 @@
 		display: flex;
 		align-items: center;
 		gap: 6px;
-		padding: 16px 16px 12px 24px;
+		padding: 16px 16px 8px 32px;
 		background: var(--bg-editor);
-		box-shadow: inset 0 -1px 0 var(--bg-hover);
 	}
 	.phone .head {
 		padding: 6px 6px 6px 10px;
@@ -764,7 +690,8 @@
 		flex: 1;
 		margin: 0;
 		font-size: 20px;
-		font-weight: 700;
+		font-weight: 650;
+		letter-spacing: -0.012em;
 		color: var(--text-strong);
 	}
 	.phone .head h1 {
@@ -795,96 +722,16 @@
 		display: flex;
 	}
 
-	/* --- section nav ------------------------------------------------------- */
-	.nav {
-		flex: 0 0 196px;
-		display: flex;
-		flex-direction: column;
-		gap: 2px;
-		padding: 14px 10px;
-		overflow-y: auto;
+	/* --- sections, beside the one that shows -------------------------------- */
+	.sections {
+		flex: 0 0 216px;
+		min-height: 0;
 		box-shadow: inset -1px 0 0 var(--bg-hover);
 	}
-	.nav.index {
-		flex: 1;
-		padding: 10px 10px calc(16px + env(safe-area-inset-bottom, 0px));
-		box-shadow: none;
-	}
-	.nav-item {
-		display: flex;
-		align-items: center;
-		gap: 10px;
-		min-height: 34px;
-		padding: 0 10px;
-		border-radius: 8px;
-		font-size: 13.5px;
-		font-weight: 500;
-		color: var(--text-muted);
-		text-align: start;
-		transition:
-			background var(--dur-fast) ease,
-			color var(--dur-fast) ease;
-	}
-	:global(html[data-touch]) .nav-item {
-		min-height: 44px;
-	}
-	.nav-item:hover {
-		background: var(--bg-hover);
-		color: var(--text);
-	}
-	.nav-item:active {
-		background: var(--bg-active);
-	}
-	.nav-item.on {
-		background: var(--accent-soft);
-		color: var(--accent-ink);
-	}
-	.index .nav-item {
-		min-height: 62px;
-		gap: 14px;
-		padding: 0 8px 0 12px;
-		color: var(--text-muted);
-	}
-	.nav-ico {
-		display: grid;
-		place-items: center;
-	}
-	.index .nav-ico {
-		width: 36px;
-		height: 36px;
-		border-radius: 10px;
-		background: var(--accent-soft);
-		color: var(--accent-ink);
-	}
-	.nav-text {
+	.sections.index {
 		flex: 1;
 		min-width: 0;
-		display: flex;
-		flex-direction: column;
-		gap: 1px;
-	}
-	.index .nav-label {
-		font-size: 16px;
-		font-weight: 600;
-		color: var(--text-strong);
-	}
-	.nav-desc {
-		font-size: 12.5px;
-		color: var(--text-muted);
-	}
-	/* Pinned under the sections; selectable, so it can be copied into a bug report. */
-	.version {
-		margin: auto 0 0;
-		padding: 12px 10px 0;
-		font-size: 11px;
-		color: var(--text-faint);
-		font-variant-numeric: tabular-nums;
-		user-select: text;
-	}
-	.version .commit {
-		margin-inline-start: 0.35em;
-		font-family: var(--font-mono);
-		font-size: 10.5px;
+		box-shadow: none;
 	}
 
 	/* --- section body ------------------------------------------------------ */
@@ -950,11 +797,9 @@
 	}
 	.group h3,
 	.pane-body :global(.group h2) {
-		font-size: 11.5px;
+		font-size: 13px;
 		font-weight: 600;
-		text-transform: uppercase;
-		letter-spacing: 0.06em;
-		color: var(--text-faint);
+		color: var(--text-muted);
 		margin: 0 0 4px;
 	}
 	.row {

@@ -1350,11 +1350,9 @@
 	.links h3 {
 		margin: 0;
 		padding: 14px 4px 4px 6px;
-		font-size: 11px;
-		font-weight: 700;
-		text-transform: uppercase;
-		letter-spacing: 0.06em;
-		color: var(--text-faint);
+		font-size: 13px;
+		font-weight: 600;
+		color: var(--text-muted);
 	}
 	.links ul {
 		margin: 0;
