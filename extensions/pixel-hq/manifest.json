@@ -1,0 +1,17 @@
+{
+	"id": "pixel-hq",
+	"name": "Pixel HQ",
+	"version": "1.0.0",
+	"api": 1,
+	"main": "main.js",
+	"description": "Living pixel-art AI company office that reacts live as your agents think, code, spawn teammates, and ship work",
+	"entries": {
+		"main.js": "src/main.ts",
+		"app.js": "src/app.ts"
+	},
+	"agent": {
+		"folders": ["PixelHQ"],
+		"marker": "<!-- fr5a-pixel-hq: 1 -->",
+		"doc": "# Pixel HQ\nStores the user's virtual pixel-art company configuration and milestone log under `PixelHQ/company.md`."
+	}
+}
