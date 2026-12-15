@@ -150,6 +150,35 @@ describe('trusted extension registry', () => {
 		expect(registry.views()).toEqual([]);
 		expect(registry.settingsSections()).toEqual([]);
 	});
+	it('registers sidePanels with mount or component, rejects duplicates or invalid ones, and cleans up', () => {
+		const registry = new ExtensionRegistry();
+		const mount: MountFn = () => () => {};
+		const svelteComponent = component as unknown as Component;
+
+		const unregister = registry.register({
+			id: 'side-demo',
+			sidePanels: [{ id: 'office', label: 'Office', icon: 'building', width: 380, mount }]
+		});
+		expect(registry.sidePanels().map((p) => p.id)).toEqual(['office']);
+
+		expect(() =>
+			registry.register({
+				id: 'side-dup',
+				sidePanels: [{ id: 'office', label: 'Other', icon: 'building', mount }]
+			})
+		).toThrow('Duplicate sidePanels');
+		expect(() =>
+			registry.register({
+				id: 'side-bad',
+				sidePanels: [
+					{ id: 'bad', label: 'Bad', icon: 'building', component: svelteComponent, mount }
+				]
+			})
+		).toThrow('component or mount');
+
+		unregister();
+		expect(registry.sidePanels()).toEqual([]);
+	});
 	it('collects ownedFolders across extensions and empties on unregister', () => {
 		const registry = new ExtensionRegistry();
 		expect(registry.ownedFolders()).toEqual([]);

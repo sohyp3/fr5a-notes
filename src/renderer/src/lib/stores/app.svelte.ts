@@ -44,7 +44,12 @@ import type { Vault } from '../vault/vault.svelte';
 import type { SettingsSection } from '../settingsSections';
 import { createSubscriber } from 'svelte/reactivity';
 import { buildTagTree } from '../../../../main/tags';
-import { extensions, type ExtensionShell, type ExtensionView } from '../extensions/registry';
+import {
+	extensions,
+	type ExtensionShell,
+	type ExtensionSidePanel,
+	type ExtensionView
+} from '../extensions/registry';
 
 /**
  * Auto-save after this long without typing. Mobile: 5 s, since each save
@@ -91,7 +96,8 @@ export type OpenIn = 'auto' | 'view' | 'edit';
 export const PANE_WIDTHS = {
 	sidebar: { def: 250, min: 180, max: 420 },
 	list: { def: 300, min: 220, max: 560 },
-	harness: { def: 400, min: 300, max: 760 }
+	harness: { def: 400, min: 300, max: 760 },
+	sidePanel: { def: 360, min: 260, max: 620 }
 } as const;
 export type PaneName = keyof typeof PANE_WIDTHS;
 
@@ -272,7 +278,8 @@ class AppState {
 	widths = $state<Record<PaneName, number>>({
 		sidebar: PANE_WIDTHS.sidebar.def,
 		list: PANE_WIDTHS.list.def,
-		harness: PANE_WIDTHS.harness.def
+		harness: PANE_WIDTHS.harness.def,
+		sidePanel: PANE_WIDTHS.sidePanel.def
 	});
 	/** A pane edge is being dragged: widths track the pointer without springing. */
 	resizing = $state(false);
@@ -346,6 +353,8 @@ class AppState {
 	private viewTrail = $state.raw<string[]>([]);
 	/** Becomes true once a primary view shows; the views then stay mounted. */
 	viewsLoaded = $state(false);
+	/** Active right-side extension panel id (`extensions.sidePanels()`), or null when collapsed. */
+	sidePanelId = $state<string | null>(null);
 	// Re-reads the registry's views / shell when extensions register or go.
 	private extTrack = createSubscriber((update) => extensions.subscribe(update));
 
@@ -364,6 +373,18 @@ class AppState {
 	get primaryViews(): ExtensionView[] {
 		this.extTrack();
 		return extensions.views();
+	}
+
+	/** Dockable right-side extension tab panels. */
+	get sidePanels(): ExtensionSidePanel[] {
+		this.extTrack();
+		return extensions.sidePanels();
+	}
+
+	/** The open extension side panel, if any. */
+	get activeSidePanel(): ExtensionSidePanel | undefined {
+		if (!this.sidePanelId) return undefined;
+		return this.sidePanels.find((p) => p.id === this.sidePanelId);
 	}
 
 	/** Workspace folders claimed by extensions (kept out of notes UI, still synced & visible to AI). */
@@ -387,6 +408,8 @@ class AppState {
 	setPrimaryView(id: string, remember = true): void {
 		if (id === 'notes' ? !this.labs : !this.primaryViews.some((v) => v.id === id)) return;
 		if (remember && this.view !== 'editor') this.view = 'editor';
+		// Avoid showing the exact same extension in both full-screen and side dock simultaneously.
+		if (this.activeSidePanel?.viewId === id) this.sidePanelId = null;
 		if (id === this.primaryView) return;
 		if (remember) this.viewTrail = [...this.viewTrail, this.primaryView].slice(-20);
 		this.primaryView = id;
@@ -394,6 +417,38 @@ class AppState {
 			this.viewsLoaded = true;
 			this.drawerOpen = false;
 		}
+	}
+
+	/** Open a registered extension side panel beside the current workspace. */
+	openSidePanel(id: string): void {
+		const panel = this.sidePanels.find((p) => p.id === id);
+		if (!panel) return;
+		// If this extension is currently open full-screen, step back to Notes / prior view so it docks cleanly.
+		if (panel.viewId && this.primaryView === panel.viewId) {
+			const prev = [...this.viewTrail]
+				.reverse()
+				.find(
+					(v) =>
+						v !== panel.viewId &&
+						(v === 'notes' ? this.labs : this.primaryViews.some((pv) => pv.id === v))
+				);
+			const fallback =
+				prev ?? (this.labs ? 'notes' : this.primaryViews.find((v) => v.id !== panel.viewId)?.id);
+			if (fallback) this.setPrimaryView(fallback, false);
+		}
+		if (this.zen) this.zen = false;
+		this.sidePanelId = id;
+	}
+
+	/** Collapse the open extension side panel back to the tab strip. */
+	closeSidePanel(): void {
+		this.sidePanelId = null;
+	}
+
+	/** Toggle a side panel open or closed. */
+	toggleSidePanel(id: string): void {
+		if (this.sidePanelId === id) this.closeSidePanel();
+		else this.openSidePanel(id);
 	}
 
 	/** Which top-level view is showing in the main window. */
@@ -1330,6 +1385,10 @@ class AppState {
 		}
 		if (this.view !== 'editor') {
 			this.view = 'editor';
+			return true;
+		}
+		if (this.layout === 'phone' && this.activeSidePanel) {
+			this.closeSidePanel();
 			return true;
 		}
 		// A primary view: back to the one before it, else the host may exit.

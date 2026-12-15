@@ -20,12 +20,15 @@ import type { Tool } from '../harness/tools';
 import { ICONS, type IconName } from '../icons';
 import { platform } from '../platform';
 import { getAppState } from '../stores/app.svelte';
+import { agentFeed } from './agentFeed';
 import {
 	extensions,
 	loadExtState,
 	saveExtState,
 	type AppExtension,
-	type ExtensionToolRuntime
+	type ExtensionSidePanel,
+	type ExtensionToolRuntime,
+	type ExtensionView
 } from './registry';
 
 const REFRESH_DEBOUNCE_MS = 300;
@@ -376,9 +379,29 @@ function validateDefinition(raw: unknown): ExtDefinition {
 				typeof v.id !== 'string' ||
 				!v.id.trim() ||
 				typeof v.label !== 'string' ||
-				typeof v.mount !== 'function'
+				typeof v.mount !== 'function' ||
+				(v.side !== undefined && typeof v.side !== 'boolean') ||
+				(v.sideMount !== undefined && typeof v.sideMount !== 'function') ||
+				(v.sideWidth !== undefined &&
+					(typeof v.sideWidth !== 'number' || !Number.isFinite(v.sideWidth)))
 			) {
 				throw new Error('Invalid extension view definition.');
+			}
+		}
+	}
+	if (def.sidePanels !== undefined) {
+		if (!Array.isArray(def.sidePanels)) throw new Error('Extension sidePanels must be an array.');
+		for (const p of def.sidePanels) {
+			if (
+				!isPlainObject(p) ||
+				typeof p.id !== 'string' ||
+				!p.id.trim() ||
+				typeof p.label !== 'string' ||
+				typeof p.mount !== 'function' ||
+				(p.width !== undefined && (typeof p.width !== 'number' || !Number.isFinite(p.width))) ||
+				(p.viewId !== undefined && (typeof p.viewId !== 'string' || !p.viewId.trim()))
+			) {
+				throw new Error('Invalid extension side panel definition.');
 			}
 		}
 	}
@@ -463,14 +486,51 @@ export function toAppExtension(
 		if (seenTools.includes(t.name)) throw new Error(`Duplicate extension tool "${t.name}".`);
 		seenTools.push(t.name);
 	}
-	return {
-		id: prefix,
-		views: (def.views ?? []).map((v) => ({
-			id: `${prefix}.${v.id}`,
+	const views: ExtensionView[] = [];
+	const sidePanels: ExtensionSidePanel[] = [];
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- local lookup set
+	const explicitSideIds = new Set((def.sidePanels ?? []).map((p) => p.id));
+
+	for (const v of def.views ?? []) {
+		const viewId = `${prefix}.${v.id}`;
+		const autoSideId = v.side && !explicitSideIds.has(v.id) ? `${prefix}.${v.id}` : undefined;
+		const matchedPanel = (def.sidePanels ?? []).find((p) => p.viewId === v.id || p.id === v.id);
+		const sidePanelId = autoSideId ?? (matchedPanel ? `${prefix}.${matchedPanel.id}` : undefined);
+		views.push({
+			id: viewId,
 			label: v.label,
 			icon: resolveExtIcon(v.icon),
+			...(sidePanelId ? { sidePanelId } : {}),
 			mount: (el) => v.mount(el, host)
-		})),
+		});
+		if (autoSideId) {
+			const sideFn = v.sideMount ?? v.mount;
+			sidePanels.push({
+				id: autoSideId,
+				label: v.label,
+				icon: resolveExtIcon(v.icon),
+				...(v.sideWidth ? { width: v.sideWidth } : {}),
+				viewId,
+				mount: (el) => sideFn(el, host)
+			});
+		}
+	}
+
+	for (const p of def.sidePanels ?? []) {
+		sidePanels.push({
+			id: `${prefix}.${p.id}`,
+			label: p.label,
+			icon: resolveExtIcon(p.icon),
+			...(p.width ? { width: p.width } : {}),
+			...(p.viewId ? { viewId: `${prefix}.${p.viewId}` } : {}),
+			mount: (el) => p.mount(el, host)
+		});
+	}
+
+	return {
+		id: prefix,
+		views,
+		...(sidePanels.length ? { sidePanels } : {}),
 		settings: (def.settings ?? []).map((s) => ({
 			id: `${prefix}.${s.id}`,
 			label: s.label,
@@ -675,6 +735,22 @@ export function createHost(manifest: ExtManifest, hooks?: HostHooks): ExtensionH
 		return stop;
 	};
 
+	const ensureFolder = async (folderPath: string): Promise<boolean> => {
+		const cleaned = cleanFolder(folderPath);
+		if (!cleaned) return false;
+		let prefix = '';
+		let created = false;
+		for (const seg of cleaned.split('/')) {
+			const next = prefix ? `${prefix}/${seg}` : seg;
+			if (!app.folderExists(next)) {
+				await platform.createFolder(seg, prefix);
+				created = true;
+			}
+			prefix = next;
+		}
+		return created;
+	};
+
 	const host: ExtensionHost = {
 		api: EXT_API,
 		extId: manifest.id,
@@ -712,6 +788,7 @@ export function createHost(manifest: ExtManifest, hooks?: HostHooks): ExtensionH
 						throw new Error('Encryption key is required to create a note in an encrypted folder.');
 					body = await app.vault.encrypt(withMarker);
 				}
+				if (dir && !app.folderExists(dir)) await ensureFolder(dir);
 				const stem = noteStem(fileName) || 'Untitled';
 				const meta = await platform.createNote(stem, dir, body);
 				for (const p of [...pendingEncrypted]) {
@@ -721,19 +798,7 @@ export function createHost(manifest: ExtManifest, hooks?: HostHooks): ExtensionH
 				return meta.id;
 			},
 			async createFolder(folderPath: string): Promise<void> {
-				const cleaned = cleanFolder(folderPath);
-				if (!cleaned) return;
-				let prefix = '';
-				let created = false;
-				for (const seg of cleaned.split('/')) {
-					const next = prefix ? `${prefix}/${seg}` : seg;
-					if (!app.folderExists(next)) {
-						await platform.createFolder(seg, prefix);
-						created = true;
-					}
-					prefix = next;
-				}
-				if (created) await app.refresh();
+				if (await ensureFolder(folderPath)) await app.refresh();
 			},
 			onChanged(cb: () => void): () => void {
 				return trackCleanup(app.onRefreshed(cb));
@@ -833,16 +898,41 @@ export function createHost(manifest: ExtManifest, hooks?: HostHooks): ExtensionH
 			onBack(cb: () => boolean): () => void {
 				return trackCleanup(
 					app.onDismiss(() => {
-						// Ignore Back while another view or host overlay (Settings, Changes, Graph) is on top.
-						if (app.view !== 'editor' || !app.activeView?.id.startsWith(`${stateId}.`))
-							return false;
+						// Ignore Back while a host overlay (Settings, Changes, Graph) is on top,
+						// unless this extension's primary view or side panel is the active surface.
+						if (app.view !== 'editor') return false;
+						const inView = app.activeView?.id.startsWith(`${stateId}.`) ?? false;
+						const inSide = app.activeSidePanel?.id.startsWith(`${stateId}.`) ?? false;
+						if (!inView && !inSide) return false;
 						return cb();
 					})
 				);
 			},
 			showView(id: string): void {
 				app.setPrimaryView(`ext.${manifest.id}.${id}`);
+			},
+			openSidePanel(id?: string): void {
+				if (id) {
+					app.openSidePanel(`ext.${manifest.id}.${id}`);
+					return;
+				}
+				const first = app.sidePanels.find((p) => p.id.startsWith(`${stateId}.`));
+				if (first) app.openSidePanel(first.id);
+			},
+			closeSidePanel(): void {
+				if (app.activeSidePanel?.id.startsWith(`${stateId}.`)) app.closeSidePanel();
+			},
+			isSidePanelOpen(id?: string): boolean {
+				const cur = app.activeSidePanel;
+				if (!cur) return false;
+				return id ? cur.id === `ext.${manifest.id}.${id}` : cur.id.startsWith(`${stateId}.`);
 			}
+		},
+		agents: {
+			list: () => agentFeed.list(),
+			recentEvents: () => agentFeed.recentEvents(),
+			onRoster: (cb) => trackCleanup(agentFeed.onRoster(cb)),
+			onEvent: (cb) => trackCleanup(agentFeed.onEvent(cb))
 		},
 		widget: createWidgetApi(manifest, trackCleanup),
 		files: {
@@ -886,9 +976,12 @@ function unload(id: string): void {
 	if (off) off();
 }
 
+let loadSeq = 0;
+
 async function loadOne(ext: InstalledExt): Promise<void> {
 	const id = ext.manifest.id;
 	unload(id);
+	const stamp = Math.max(ext.installedAt || 0, Date.now()) * 1000 + (++loadSeq % 1000);
 	const disposers: (() => void)[] = [];
 	let registered = false;
 	const disposeHost = () => {
@@ -906,7 +999,7 @@ async function loadOne(ext: InstalledExt): Promise<void> {
 		if (!platform.extensionFileUrl)
 			throw new Error('This host does not support loading extension files.');
 		const url = await platform.extensionFileUrl(id, ext.manifest.main);
-		const def = validateDefinition(await runScript(cacheBust(url, ext.installedAt)));
+		const def = validateDefinition(await runScript(cacheBust(url, stamp)));
 
 		let owned = $state.raw<string[]>([]);
 		const host = createHost(ext.manifest, {
@@ -922,7 +1015,7 @@ async function loadOne(ext: InstalledExt): Promise<void> {
 				}
 			},
 			onDispose: (fn) => disposers.push(fn),
-			stamp: ext.installedAt
+			stamp
 		});
 		const appExt = toAppExtension(ext.manifest, def, host, () => owned, disposeHost);
 		const unregister = extensions.register(appExt);
@@ -962,10 +1055,17 @@ export async function installNow(pkg: ExtPackageFile): Promise<InstalledExt> {
 	return installed;
 }
 
-/** Unregister an installed extension, leave its view if active, and remove its files. */
+/** Unregister an installed extension, leave its view/side panel if active, and remove its files. */
 export async function uninstall(id: string): Promise<void> {
 	const app = getAppState();
-	if (app.primaryView.startsWith(`ext.${id}.`)) app.setPrimaryView('notes', false);
+	if (app.activeSidePanel?.id.startsWith(`ext.${id}.`)) app.closeSidePanel();
+	if (app.primaryView.startsWith(`ext.${id}.`)) {
+		if (app.labs) app.setPrimaryView('notes', false);
+		else {
+			const fallback = app.primaryViews.find((v) => !v.id.startsWith(`ext.${id}.`));
+			if (fallback) app.setPrimaryView(fallback.id, false);
+		}
+	}
 	unload(id);
 	knownIds.delete(id);
 	widgetQueue.delete(id);

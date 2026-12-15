@@ -104,10 +104,18 @@
 					} as MenuItem
 				]
 			: []),
+		...(phone && app.sidePanels.length
+			? app.sidePanels.map((p, i): MenuItem => ({
+					label: `${p.label} (side)`,
+					icon: p.icon,
+					divider: i === 0 && (showSync || !!app.vault?.hasKey),
+					action: () => app.toggleSidePanel(p.id)
+				}))
+			: []),
 		{
 			label: app.theme === 'light' ? 'Dark theme' : 'Light theme',
 			icon: app.theme === 'light' ? 'moon' : 'sun',
-			divider: showSync || !!app.vault?.hasKey,
+			divider: showSync || !!app.vault?.hasKey || (phone && app.sidePanels.length > 0),
 			action: () => app.toggleTheme()
 		},
 		{ label: 'Settings', icon: 'settings', action: () => app.openSettings() }

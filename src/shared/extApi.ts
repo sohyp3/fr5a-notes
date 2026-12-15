@@ -72,6 +72,31 @@ export interface ExtViewDef {
 	icon: string;
 	/** Mounts the view's UI into the provided container element. */
 	mount: ExtMount;
+	/**
+	 * When true, this view may also be opened in the host's right-side tab dock alongside
+	 * Notes / Chat (using `sideMount`, or `mount` if omitted).
+	 */
+	side?: boolean;
+	/** Optional compact UI mount when opened in the side tab dock; defaults to `mount`. */
+	sideMount?: ExtMount;
+	/** Preferred side panel width in pixels when `side` is true (clamped by host). */
+	sideWidth?: number;
+}
+
+/** Dedicated side-tab panel contributed by an installed extension. */
+export interface ExtSidePanelDef {
+	/** Unique side-panel identifier within this extension. */
+	id: string;
+	/** Label shown on the side tab and panel header. */
+	label: string;
+	/** Host icon name from `lib/icons.ts`. */
+	icon: string;
+	/** Optional preferred width in pixels (clamped by host). */
+	width?: number;
+	/** Optional view id in the same extension that "Expand" switches to. */
+	viewId?: string;
+	/** Mounts the side panel's UI into the provided container element. */
+	mount: ExtMount;
 }
 
 /** Settings section contributed by an installed extension. */
@@ -140,8 +165,10 @@ export interface ExtModeDef {
 
 /** Value that `main.js` passes to `globalThis.__fr5a.define(...)`. */
 export interface ExtDefinition {
-	/** Optional primary views added to the title bar switcher. */
+	/** Optional primary views added to the title bar switcher / side nav. */
 	views?: ExtViewDef[];
+	/** Optional right-side dockable tab panels that stay open alongside Notes / Chat. */
+	sidePanels?: ExtSidePanelDef[];
 	/** Optional Settings sections listed after built-in sections. */
 	settings?: ExtSettingsDef[];
 	/** Optional AI tools registered into the harness (prefixed `<extId>_`). */
@@ -150,6 +177,80 @@ export interface ExtDefinition {
 	modes?: ExtModeDef[];
 	/** Optional startup hook; may return a cleanup function run on uninstall/unload. */
 	activate?(host: ExtensionHost): void | (() => void);
+}
+
+/** Live metadata describing an AI agent known to the host. */
+export interface ExtAgentInfo {
+	/** Stable identifier (e.g. `'main'`, `'coder'`, or local tab/provider id). */
+	id: string;
+	/** Human-readable display name. */
+	name: string;
+	/** Optional short role or description. */
+	role?: string;
+	/** Optional model name. */
+	model?: string;
+	/** Optional list of enabled tool names. */
+	tools?: string[];
+	/** Optional connected app names. */
+	apps?: string[];
+	/** Optional company/group label. */
+	company?: string;
+	/** Where this agent runs: `'cloud'` (server teammate) or `'local'` (on-device harness). */
+	source: 'cloud' | 'local';
+}
+
+/** Activity event types emitted by running agents. */
+export type ExtAgentEventKind =
+	| 'run.started'
+	| 'text.delta'
+	| 'tool.started'
+	| 'tool.finished'
+	| 'tool.error'
+	| 'spawn.started'
+	| 'spawn.finished'
+	| 'approval.requested'
+	| 'approval.decided'
+	| 'question.asked'
+	| 'question.answered'
+	| 'task.log'
+	| 'task.output'
+	| 'run.finished';
+
+/** A single live agent activity event observed by the host. */
+export interface ExtAgentEvent {
+	kind: ExtAgentEventKind;
+	/** Run id this event belongs to. */
+	runId: string;
+	/** Parent run id when this run was spawned by another agent. */
+	parentRunId?: string;
+	/** Agent id performing the action. */
+	agentId: string;
+	/** Optional display name of the agent. */
+	agentName?: string;
+	/** Child agent id when `kind` is `spawn.started` or `spawn.finished`. */
+	childAgentId?: string;
+	/** Child run id when `kind` is `spawn.started` or `spawn.finished`. */
+	childRunId?: string;
+	/** Tool name for tool/approval events. */
+	tool?: string;
+	/** Short preview text (task summary, question, log line, or error). */
+	text?: string;
+	/** Terminal status for `run.finished` / `spawn.finished`. */
+	status?: string;
+	/** Event timestamp in ms since Unix epoch. */
+	at: number;
+}
+
+/** Read-only live feed of host agents and their activity events. */
+export interface ExtensionHostAgents {
+	/** Snapshot of all known agents across active runtimes. */
+	list(): ExtAgentInfo[];
+	/** Snapshot of recent agent activity events (oldest first). */
+	recentEvents(): ExtAgentEvent[];
+	/** Subscribe to agent roster changes; returns unsubscribe. */
+	onRoster(cb: (agents: ExtAgentInfo[]) => void): () => void;
+	/** Subscribe to live agent activity events; returns unsubscribe. */
+	onEvent(cb: (event: ExtAgentEvent) => void): () => void;
 }
 
 /** Summary metadata of a workspace note exposed to extensions. */
@@ -267,7 +368,15 @@ export interface ExtensionHost {
 		onBack(cb: () => boolean): () => void;
 		/** Switch the host to one of this extension's primary views by its view id. */
 		showView(id: string): void;
+		/** Open one of this extension's side panels (omit `id` to open its first side panel). */
+		openSidePanel?(id?: string): void;
+		/** Close this extension's side panel if currently open. */
+		closeSidePanel?(): void;
+		/** True when the given side panel (or any of this extension's side panels) is open. */
+		isSidePanelOpen?(id?: string): boolean;
 	};
+	/** Live read-only feed of the user's AI agents and their activity events. */
+	agents?: ExtensionHostAgents;
 	/** User-initiated file export and import helpers. */
 	files: {
 		/** Save or download a text file; see `SaveFileResult` for where it went. */

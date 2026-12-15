@@ -7,11 +7,17 @@
 	const active = $derived(app.activeView);
 	// A view mounts the first time it shows, then stays mounted (hidden) so it
 	// keeps its state while another view or the notes UI is in front.
-	// Not reactive on purpose: it only remembers, `active` drives the update.
+	// Pruned when views unregister so reload / uninstall starts fresh.
+	// Not reactive on purpose: it only remembers, `active` and `app.primaryViews` drive updates.
 	const seen: Record<string, true> = {};
 	const mounted = $derived.by((): ExtensionView[] => {
+		const live = app.primaryViews;
+		const liveIds = new Set(live.map((v) => v.id));
+		for (const id of Object.keys(seen)) {
+			if (!liveIds.has(id)) delete seen[id];
+		}
 		if (active) seen[active.id] = true;
-		return app.primaryViews.filter((v) => seen[v.id]);
+		return live.filter((v) => seen[v.id]);
 	});
 </script>
 
@@ -21,14 +27,16 @@
 			class="primary-view"
 			aria-label={view.label}
 			data-view={view.id}
-			hidden={view !== active}
-			inert={view !== active}
+			hidden={view.id !== active?.id}
+			inert={view.id !== active?.id}
 		>
 			<svelte:boundary>
 				{#if view.component}
 					<view.component />
 				{:else if view.mount}
-					<Mounted mount={view.mount} />
+					{#key view.mount}
+						<Mounted mount={view.mount} />
+					{/key}
 				{/if}
 				{#snippet failed(error, reset)}
 					<div class="failed">
@@ -59,6 +67,8 @@
 		display: flex;
 		flex-direction: column;
 		overflow: auto;
+		/* Keep extension fixed bars/sheets inside the view so they never cover host nav. */
+		contain: layout;
 	}
 	.primary-views[hidden],
 	.primary-view[hidden] {

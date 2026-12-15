@@ -3,7 +3,7 @@
 fr5a has two kinds of extensions, both going through the one registry below:
 
 - **Bundled** `AppExtension`s: trusted TypeScript/Svelte code compiled into the app and registered before it mounts in `src/renderer/src/lib/extensions/setup.ts` (the Labs office formats in `lib/office/`: Marp slides, the CSV grid). Everything from "Document views and flags" to "Storage and publication invariants" describes them.
-- **Installed** extensions: a `.fr5ax` package file installed per device from Settings → Extensions, loaded at startup and turned into an `AppExtension` by the host (see "Installable extensions"). The first one is Money (`extensions/money/`, user guide in its `README.md`).
+- **Installed** extensions: a `.fr5ax` package file installed per device from Settings → Extensions, loaded at startup and turned into an `AppExtension` by the host (see "Installable extensions"). First-party examples include Money (`extensions/money/`, user guide in its `README.md`), Pixel HQ (`extensions/pixel-hq/`), and Focus Forge (`extensions/focus-forge/`).
 
 Neither is a marketplace, executable Markdown loader or sandbox.
 
@@ -167,11 +167,15 @@ Files: at most 32 (`MAX_EXT_FILES`), 8 MiB of UTF-8 in all (`MAX_EXT_BYTES`), fl
 | `ui.layout()`, `touch()`, `onLayout(cb)`             | `app.layout`, `app.touch` and their changes                                                                                                       |
 | `ui.onBack(cb)`                                      | `app.onDismiss`: return `true` to take the Back press (close a sheet) before the host goes back                                                   |
 | `ui.showView(id)`                                    | `app.setPrimaryView('ext.<id>.<view>')`                                                                                                           |
+| `ui.openSidePanel(id?)`                              | `app.openSidePanel('ext.<id>.<panel>')` (omitting `id` opens the extension's first side panel)                                                    |
+| `ui.closeSidePanel()`                                | `app.closeSidePanel()` when one of this extension's side panels is currently open                                                                 |
+| `ui.isSidePanelOpen(id?)`                            | true when the named side panel (or any of this extension's side panels) is currently docked open                                                  |
+| `agents`                                             | read-only live feed (`list()`, `recentEvents()`, `onRoster(cb)`, `onEvent(cb)`) backed by `lib/extensions/agentFeed.ts`                           |
 | `files.save(name, text, mime)`, `files.pick(accept)` | `platform.saveFile` / a download, a hidden file input (details below)                                                                             |
 | `widget?`                                            | `platform.setWidget` / `onWidgetAction` (Android, manifest `'widget'`; below)                                                                     |
 | `load(file)`                                         | `platform.extensionFileUrl` + a classic `<script>`                                                                                                |
 
-Listeners and timers a host hands out are released when the extension unloads (uninstall, reinstall). `ExtViewDef` / `ExtSettingsDef` are the `views` / `settings` sockets with `mount(el, host) → destroy` instead of a Svelte `component` (the registry takes exactly one of the two; `Mounted.svelte` renders them); their ids become `ext.<id>.<view id>`, and `icon` is a `lib/icons.ts` name (unknown names fall back to a default).
+Listeners and timers a host hands out are released when the extension unloads (uninstall, reinstall). `ExtViewDef`, `ExtSidePanelDef`, and `ExtSettingsDef` are the `views`, `sidePanels`, and `settings` sockets with `mount(el, host) → destroy` instead of a Svelte `component` (the registry takes exactly one of the two; `Mounted.svelte` renders them); their ids become `ext.<id>.<contribution id>`, and `icon` is a `lib/icons.ts` name (unknown names fall back to a default). Setting `side: true` on an `ExtViewDef` (optionally with `sideMount` and `sideWidth`) automatically registers a paired right-side dockable tab (`SidePanel.svelte`) alongside Notes or Chat; clicking Expand switches to the full view and vice versa without mounting both simultaneously.
 
 **Storage.** Installs are per device, never in the workspace or git: desktop `userData/extensions/<id>/` (`main/extensions.ts`, tmp-then-swap) served as `fr5a://ext/<id>/<file>`; Android / iOS `Directory.Data` `extensions/<id>/` loaded through `Capacitor.convertFileSrc` (same origin); web the same Capacitor Filesystem paths in IndexedDB, loaded as cached `blob:` URLs; `e2e/fakeApi.ts` an in-memory map (`window.__extensions`). The CSP allows `script-src 'self' fr5a: blob:`.
 

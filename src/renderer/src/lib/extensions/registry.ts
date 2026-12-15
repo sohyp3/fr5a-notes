@@ -53,6 +53,22 @@ export interface ExtensionView {
 	icon: IconName;
 	/** A small count on the view's button; read reactively; 0 or undefined shows nothing. */
 	badge?: number;
+	/** Optional companion side panel id when this view can also dock on the side. */
+	sidePanelId?: string;
+	component?: Component;
+	mount?: MountFn;
+}
+/** A dockable side-tab panel that opens beside Notes / Chat / any screen. */
+export interface ExtensionSidePanel {
+	id: string;
+	label: string;
+	icon: IconName;
+	/** Preferred width in pixels (clamped by host). */
+	width?: number;
+	/** Optional count badge shown on the side tab; read reactively. */
+	badge?: number;
+	/** Optional primary view id to expand into full-screen mode. */
+	viewId?: string;
 	component?: Component;
 	mount?: MountFn;
 }
@@ -92,6 +108,8 @@ export interface AppExtension {
 	settings?: readonly ExtensionSettingsSection[];
 	/** Primary views, listed in the title bar's switcher. Ids may not be `notes`. */
 	views?: readonly ExtensionView[];
+	/** Right-side dockable tab panels that stay open alongside Notes / Chat. */
+	sidePanels?: readonly ExtensionSidePanel[];
 	/** Labs switch + start view; only one extension may provide it. */
 	shell?: ExtensionShell;
 	/** Workspace folder paths (no leading/trailing `/`) owned by this extension; read reactively. */
@@ -134,6 +152,10 @@ export class ExtensionRegistry {
 			if (Boolean(view.component) === Boolean(view.mount))
 				throw new Error(`View must provide component or mount: ${view.id}`);
 		}
+		for (const panel of extension.sidePanels ?? []) {
+			if (Boolean(panel.component) === Boolean(panel.mount))
+				throw new Error(`Side panel must provide component or mount: ${panel.id}`);
+		}
 		if (extension.shell && this.shell())
 			throw new Error(`A second extension provides the shell: ${extension.id}`);
 		for (const key of [
@@ -142,7 +164,8 @@ export class ExtensionRegistry {
 			'modes',
 			'harnesses',
 			'settings',
-			'views'
+			'views',
+			'sidePanels'
 		] as const) {
 			const ids = new Set(
 				this.all().flatMap((x) =>
@@ -189,6 +212,9 @@ export class ExtensionRegistry {
 	}
 	views(): ExtensionView[] {
 		return this.all().flatMap((e) => e.views ?? []);
+	}
+	sidePanels(): ExtensionSidePanel[] {
+		return this.all().flatMap((e) => e.sidePanels ?? []);
 	}
 	shell(): ExtensionShell | undefined {
 		return this.all().find((e) => e.shell)?.shell;
