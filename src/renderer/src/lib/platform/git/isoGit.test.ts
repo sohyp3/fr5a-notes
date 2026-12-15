@@ -82,12 +82,19 @@ let remoteUrl: string;
 let requests: GitHttpRequest[];
 let token: string | null;
 
-function client(name: string): { sync: IsoGitSync; dir: string } {
+/** `onRequest` runs before each of its requests: what happens on the device during a sync. */
+function client(name: string, onRequest?: () => void): { sync: IsoGitSync; dir: string } {
 	const dir = path.join(tmp, name);
 	fs.mkdirSync(dir, { recursive: true });
+	const http = cgiHttp(tmp, requests);
 	const sync = createIsoGitSync({
 		fs,
-		http: cgiHttp(tmp, requests),
+		http: {
+			request(req) {
+				onRequest?.();
+				return http.request(req);
+			}
+		},
 		dir,
 		getToken: async () => token
 	});
@@ -252,6 +259,37 @@ describe('isomorphic-git sync', () => {
 		expect(read(b.dir, 'from-a.md')).toBe('# From A\n');
 		expect(read(b.dir, 'a-only.md')).toBe('# A\n\nedited on B, not committed\n');
 		expect(read(b.dir, 'draft.md')).toBe('# Draft on B\n');
+	});
+
+	it('keeps what is saved while a sync runs', async () => {
+		const { a } = await twoClones();
+		let during: (() => void) | undefined;
+		const c = client('c', () => during?.());
+		await c.sync.connect(remoteUrl);
+
+		// Nothing new on the remote, then a change to another note, then to the same one.
+		during = () => write(c.dir, 'a-only.md', '# A\n\ntyped during the sync\n');
+		expect(await c.sync.pull()).toEqual({ status: 'ok' });
+		expect(read(c.dir, 'a-only.md')).toBe('# A\n\ntyped during the sync\n');
+
+		write(a.dir, 'shared.md', '# Shared\n\nONE (a)\ntwo\nthree\n');
+		await a.sync.push();
+		during = () => {
+			write(c.dir, 'a-only.md', '# A\n\ntyped again\n');
+			write(c.dir, 'new.md', '# New\n');
+			write(c.dir, 'shared.md', '# Shared\n\none\ntwo\nTHREE (c)\n');
+		};
+		expect(await c.sync.pull()).toEqual({ status: 'ok' });
+		expect(read(c.dir, 'a-only.md')).toBe('# A\n\ntyped again\n');
+		expect(read(c.dir, 'new.md')).toBe('# New\n');
+		expect(read(c.dir, 'shared.md')).toBe('# Shared\n\nONE (a)\ntwo\nTHREE (c)\n');
+
+		// And the next push sends it all.
+		during = undefined;
+		expect(await c.sync.push()).toEqual({ status: 'ok' });
+		expect(await a.sync.pull()).toEqual({ status: 'ok' });
+		expect(read(a.dir, 'a-only.md')).toBe('# A\n\ntyped again\n');
+		expect(read(a.dir, 'new.md')).toBe('# New\n');
 	});
 
 	it('deletes on pull what the remote deleted, with the folders it empties', async () => {

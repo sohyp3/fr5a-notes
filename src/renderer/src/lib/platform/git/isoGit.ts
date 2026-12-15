@@ -448,6 +448,11 @@ export function createIsoGitSync({ fs, http, dir, getToken }: IsoGitDeps) {
 		}
 		const theirs = await resolveRef(`refs/remotes/${REMOTE}/${branch}`);
 		if (!theirs) return { status: 'ok' };
+		const before = await resolveRef('HEAD');
+		// Nothing new: leave the tree alone, notes may have been saved during the fetch.
+		if (before && (await contains(before, theirs))) return { status: 'ok' };
+		// Commit those too, so the merge has them.
+		if (before) await commitAll();
 		const ours = await resolveRef('HEAD');
 		const times = await timesBefore(ours, theirs);
 		if (!ours) {
@@ -485,16 +490,39 @@ export function createIsoGitSync({ fs, http, dir, getToken }: IsoGitDeps) {
 			}
 			throw classify(err);
 		}
-		// Local edits were committed above, so the tree matches the old HEAD and a
-		// forced checkout only moves it to the merge result (merge may have
+		const head = await resolveRef('HEAD');
+		if (!head || head === ours) return { status: 'ok' };
+		// Local edits were committed above, so the files the merge changed match the
+		// old HEAD and a forced checkout only moves them to the result (merge may have
 		// updated the index already, which a plain checkout would take as current).
-		await git.checkout({ ...base, ref: branch, force: true });
+		// Only those files: the rest may have been saved again since. One of them saved
+		// in that moment keeps the device's text too; the remote's stays in the history.
+		const changed: string[] = [];
+		for (const p of await changedFiles(ours, head))
+			if (!(await editedSince(ours, p))) changed.push(p);
+		if (changed.length)
+			await git.checkout({ ...base, ref: branch, force: true, filepaths: changed });
 		// Checkout deletes what the remote deleted but leaves its folders (and
 		// a delete the fs failed silently): finish the job.
-		const head = await resolveRef('HEAD');
-		if (head && head !== ours) await removeFiles(await removedFiles(ours, head));
-		await restoreTimes(times, theirs);
+		const rewritten = new Set(changed);
+		await removeFiles((await removedFiles(ours, head)).filter((p) => rewritten.has(p)));
+		await restoreTimes(times, theirs, changed);
 		return { status: 'ok' };
+	}
+
+	/** `oid` is `other` or has it in its history. */
+	async function contains(oid: string, other: string): Promise<boolean> {
+		return oid === other || (await git.isDescendent({ ...base, oid, ancestor: other, depth: -1 }));
+	}
+
+	/** The file on disk isn't what commit `ref` has (a file gone from disk doesn't count). */
+	async function editedSince(ref: string, filepath: string): Promise<boolean> {
+		const disk = await fs.promises.readFile(`${dir}/${filepath}`).catch(() => null);
+		if (disk === null) return false;
+		const object = typeof disk === 'string' ? new TextEncoder().encode(disk) : disk;
+		const { oid } = await git.hashBlob({ object });
+		const had = await git.readBlob({ ...base, oid: ref, filepath }).catch(() => null);
+		return had?.oid !== oid;
 	}
 
 	/**
