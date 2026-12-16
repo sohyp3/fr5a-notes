@@ -167,6 +167,17 @@ for (const kind of ['phone', 'desktop'] as const) {
 		await menu.getByRole('menuitem', { name: 'Reload' }).click();
 		await expect(page.locator('.notice')).toContainText('Reloaded Hello');
 
+		// Off: it stays listed but is gone from the app; on brings it back.
+		const power = settings.getByRole('switch', { name: 'Hello', exact: true });
+		await expect(power).toBeChecked();
+		await power.click();
+		await expect(power).not.toBeChecked();
+		await expect(page.locator('.primary-view[data-view="ext.hello.hello"]')).toHaveCount(0);
+		await expect(settings.getByRole('button', { name: 'Open Hello', exact: true })).toHaveCount(0);
+		await power.click();
+		await expect(power).toBeChecked();
+		await expect(settings.getByRole('button', { name: 'Open Hello', exact: true })).toBeVisible();
+
 		// Remove from the ⋯ menu: confirm dialog, then empty state; closing returns to Notes with Work back.
 		await settings.getByRole('button', { name: 'Actions for Hello' }).click();
 		await page

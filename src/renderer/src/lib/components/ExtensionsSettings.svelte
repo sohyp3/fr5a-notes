@@ -2,7 +2,14 @@
 	import { onMount } from 'svelte';
 	import type { InstalledExt } from '../../../../shared/extApi';
 	import { compareVersions, parseExtPackage } from '../../../../shared/extPackage';
-	import { installNow, loadErrors, reload, uninstall } from '../extensions/installed.svelte';
+	import {
+		installNow,
+		loadErrors,
+		reload,
+		setEnabled,
+		turnedOff,
+		uninstall
+	} from '../extensions/installed.svelte';
 	import { platform } from '../platform';
 	import { getAppState } from '../stores/app.svelte';
 	import ActionMenu, { type MenuItem } from './ActionMenu.svelte';
@@ -95,6 +102,19 @@
 		}
 	}
 
+	async function toggle(ext: InstalledExt): Promise<void> {
+		const { id, name } = ext.manifest;
+		busy = true;
+		try {
+			await setEnabled(id, !!turnedOff[id]);
+			if (loadErrors[id]) app.notify('error', loadErrors[id]);
+		} catch (err) {
+			app.notify('error', `${name}: ${err instanceof Error ? err.message : String(err)}`);
+		} finally {
+			busy = false;
+		}
+	}
+
 	async function handleReload(ext: InstalledExt): Promise<void> {
 		busy = true;
 		try {
@@ -164,18 +184,23 @@
 	}
 
 	function menuItems(ext: InstalledExt): MenuItem[] {
+		const on = !turnedOff[ext.manifest.id];
 		return [
-			{
-				label: 'Reload',
-				icon: 'retry',
-				disabled: busy,
-				action: () => void handleReload(ext)
-			},
+			...(on
+				? [
+						{
+							label: 'Reload',
+							icon: 'retry',
+							disabled: busy,
+							action: () => void handleReload(ext)
+						} as const
+					]
+				: []),
 			{
 				label: 'Remove',
 				icon: 'trash',
 				danger: true,
-				divider: true,
+				divider: on,
 				disabled: busy,
 				action: () => void handleRemove(ext)
 			}
@@ -190,7 +215,8 @@
 				{@const err = loadErrors[ext.manifest.id]}
 				{@const viewId = primaryViewOf(ext.manifest.id)}
 				{@const panelId = sidePanelOf(ext.manifest.id)}
-				<div class="row">
+				{@const on = !turnedOff[ext.manifest.id]}
+				<div class={['row', { off: !on }]}>
 					<div class="label">
 						<span class="head">
 							<span class="name">{ext.manifest.name}</span>
@@ -231,6 +257,18 @@
 								Open
 							</button>
 						{/if}
+						<button
+							type="button"
+							class={['toggle', { on }]}
+							role="switch"
+							aria-checked={on}
+							aria-label={ext.manifest.name}
+							title={on ? 'Turn off' : 'Turn on'}
+							disabled={busy}
+							onclick={() => void toggle(ext)}
+						>
+							<span class="knob"></span>
+						</button>
 						<button
 							type="button"
 							class="more"
@@ -293,6 +331,23 @@
 		gap: 12px;
 		padding: 12px 0;
 		box-shadow: inset 0 -1px 0 var(--bg-hover);
+	}
+	/* Narrow screens: the buttons go under the name instead of squeezing it. */
+	.phone .row {
+		flex-wrap: wrap;
+		gap: 10px;
+	}
+	.phone .row-actions {
+		flex: 1;
+	}
+	.phone .label {
+		flex: 1 1 100%;
+	}
+	.phone .more {
+		margin-inline-start: auto;
+	}
+	.off .label {
+		opacity: 0.6;
 	}
 	.row:last-child {
 		box-shadow: none;
@@ -396,6 +451,43 @@
 	.btn:disabled {
 		opacity: 0.5;
 	}
+	.toggle {
+		flex: 0 0 auto;
+		width: 42px;
+		height: 24px;
+		border-radius: 999px;
+		background: var(--bg-active);
+		position: relative;
+		transition: background var(--dur-pane) ease;
+	}
+	:global(html[data-touch]) .toggle {
+		width: 50px;
+		height: 30px;
+	}
+	.toggle.on {
+		background: var(--accent);
+	}
+	.knob {
+		position: absolute;
+		top: 3px;
+		left: 3px;
+		width: 18px;
+		height: 18px;
+		border-radius: 50%;
+		background: #fff;
+		box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+		transition: transform var(--dur-pop) var(--ease-out);
+	}
+	:global(html[data-touch]) .knob {
+		width: 24px;
+		height: 24px;
+	}
+	.toggle.on .knob {
+		transform: translateX(18px);
+	}
+	:global(html[data-touch]) .toggle.on .knob {
+		transform: translateX(20px);
+	}
 	.more {
 		flex: 0 0 auto;
 		display: grid;
@@ -429,6 +521,7 @@
 		}
 	}
 	.btn:focus-visible,
+	.toggle:focus-visible,
 	.more:focus-visible {
 		outline: 2px solid var(--focus-ring);
 		outline-offset: 1px;

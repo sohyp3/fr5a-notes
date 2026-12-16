@@ -50,6 +50,31 @@ export interface InstalledAgentDoc {
 /** Per-extension startup/load errors (`manifest.id` -> message), reactive for Settings. */
 export const loadErrors = $state<Record<string, string>>({});
 
+/** Installed extensions the user turned off (`manifest.id` -> true), reactive for Settings. */
+export const turnedOff = $state<Record<string, true>>({});
+/** Host-owned entry under the `ext` state key; the dot keeps it apart from extension ids. */
+const OFF_STATE = '.off';
+let offRead: Promise<void> | null = null;
+
+function readTurnedOff(): Promise<void> {
+	offRead ??= loadExtState<unknown>(OFF_STATE).then(
+		(saved) => {
+			if (Array.isArray(saved)) for (const id of saved) turnedOff[String(id)] = true;
+		},
+		() => {}
+	);
+	return offRead;
+}
+
+async function setTurnedOff(id: string, off: boolean): Promise<void> {
+	await readTurnedOff();
+	if (off === !!turnedOff[id]) return;
+	if (off) turnedOff[id] = true;
+	else delete turnedOff[id];
+	const ids = Object.keys(turnedOff).sort();
+	await saveExtState(OFF_STATE, ids.length ? ids : null);
+}
+
 // eslint-disable-next-line svelte/prefer-svelte-reactivity -- internal registry handle map, not reactive
 const active = new Map<string, () => void>();
 // eslint-disable-next-line svelte/prefer-svelte-reactivity -- snapshot registry for sync and AI, not reactive
@@ -981,6 +1006,8 @@ let loadSeq = 0;
 async function loadOne(ext: InstalledExt): Promise<void> {
 	const id = ext.manifest.id;
 	unload(id);
+	await readTurnedOff();
+	if (turnedOff[id]) return;
 	const stamp = Math.max(ext.installedAt || 0, Date.now()) * 1000 + (++loadSeq % 1000);
 	const disposers: (() => void)[] = [];
 	let registered = false;
@@ -1055,8 +1082,8 @@ export async function installNow(pkg: ExtPackageFile): Promise<InstalledExt> {
 	return installed;
 }
 
-/** Unregister an installed extension, leave its view/side panel if active, and remove its files. */
-export async function uninstall(id: string): Promise<void> {
+/** Leave the extension's screens, unregister it and give up the widget if it's its own. */
+async function stop(id: string): Promise<void> {
 	const app = getAppState();
 	if (app.activeSidePanel?.id.startsWith(`ext.${id}.`)) app.closeSidePanel();
 	if (app.primaryView.startsWith(`ext.${id}.`)) {
@@ -1067,13 +1094,32 @@ export async function uninstall(id: string): Promise<void> {
 		}
 	}
 	unload(id);
-	knownIds.delete(id);
 	widgetQueue.delete(id);
-	// Uninstalling the widget's owner empties the widget.
+	// Without its owner the widget is empty.
 	if (platform.setWidget && (await readWidgetOwner()) === id) {
 		await setWidgetOwner(null);
 		await platform.setWidget(null).catch(() => {});
 	}
+}
+
+/**
+ * Turn an installed extension off (it stays installed, with its state, and isn't loaded at the
+ * next starts either) or on again. Updating one that's off leaves it off.
+ */
+export async function setEnabled(id: string, on: boolean): Promise<void> {
+	await setTurnedOff(id, !on);
+	if (on) {
+		await reload(id);
+		const widget = loadedInstalled.get(id)?.ext.manifest.permissions?.includes('widget');
+		if (widget) startWidgetActions();
+	} else await stop(id);
+}
+
+/** Unregister an installed extension, leave its view/side panel if active, and remove its files. */
+export async function uninstall(id: string): Promise<void> {
+	await stop(id);
+	knownIds.delete(id);
+	await setTurnedOff(id, false);
 	// Keep `.fr5a/extensions/<id>.md` in the vault so synced data notes remain understandable.
 	await platform.removeExtension?.(id);
 	notifyInstalledChanged({ kind: 'removed', id });
