@@ -11,7 +11,9 @@ export default defineConfig({
 	webServer: {
 		command: 'npx vite -c vite.android.config.ts --port 5199 --strictPort',
 		url: 'http://localhost:5199',
-		reuseExistingServer: false
+		reuseExistingServer: false,
+		// Answered by the fake API (`window.__official`).
+		env: { FR5A_EXTENSIONS_URL: 'https://ext.example' }
 	},
 	projects: [
 		{

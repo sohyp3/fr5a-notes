@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { desktopPage, layoutOf, openExtensionsSettings } from './extHelpers';
@@ -227,5 +228,71 @@ for (const kind of ['phone', 'desktop'] as const) {
 		await expect(page.locator('.primary-views')).toHaveCount(0);
 		await expect(sidebar.getByRole('button', { name: /^All Notes 2$/ })).toBeVisible();
 		await expect(sidebar).toContainText('Work');
+	});
+}
+
+/** The official extensions' web folder with one version of Hello in it. */
+function officialFolder(version: string): Record<string, string> {
+	const pkg = JSON.stringify({ ...helloPkg, manifest: { ...helloPkg.manifest, version } });
+	const url = `hello-${version}.fr5ax`;
+	const sha256 = createHash('sha256').update(pkg).digest('hex');
+	const entry = { id: 'hello', name: 'Hello', version, api: 1, description: 'Says hello', url };
+	return {
+		'index.json': JSON.stringify({ schema: 1, extensions: [{ ...entry, sha256 }] }),
+		[url]: pkg
+	};
+}
+
+for (const kind of ['phone', 'desktop'] as const) {
+	test(`${kind}: official extensions install and update with one press`, async ({
+		page: phonePage,
+		browser
+	}, info) => {
+		test.skip(info.project.name !== 'phone 390x844', 'one run per layout is enough');
+		const page = kind === 'phone' ? phonePage : await desktopPage(browser);
+		const serve = (files: Record<string, string>) =>
+			page.evaluate((f) => void Object.assign(window, { __official: f }), files);
+		await page.addInitScript(installFakeApi);
+		await page.goto('/');
+		// Nothing is asked for before the page is opened.
+		const asked = () =>
+			page.evaluate(() =>
+				(window as unknown as { __http: string[] }).__http.filter((u) => u.includes('ext.example'))
+			);
+		await expect(page.locator('.sidebar-wrap')).toBeVisible();
+		expect(await asked()).toEqual([]);
+
+		// Out of reach: it says so, and installing from a file still works.
+		await openExtensionsSettings(page, kind);
+		const settings = page.locator('.view-overlay .settings');
+		await expect(settings).toContainText('The extensions aren’t available now.');
+		await expect(settings.getByRole('button', { name: 'Install from file…' })).toBeEnabled();
+
+		await serve(officialFolder('1.0.0'));
+		await settings.getByRole('button', { name: 'Try again' }).click();
+		const list = settings.getByRole('list', { name: 'Official extensions' });
+		await expect(list.getByRole('listitem')).toHaveCount(1);
+		await expect(list).toContainText('Says hello');
+
+		// A damaged download installs nothing.
+		await serve({ ...officialFolder('1.0.0'), 'hello-1.0.0.fr5ax': '{}' });
+		await list.getByRole('button', { name: 'Install Hello' }).click();
+		await expect(page.locator('.notice.error')).toContainText('The download of Hello is damaged.');
+		await expect(settings).toContainText('No extensions installed.');
+
+		await serve(officialFolder('1.0.0'));
+		await list.getByRole('button', { name: 'Install Hello' }).click();
+		await expect(page.locator('.notice')).toContainText('Installed Hello');
+		await expect(settings.getByRole('switch', { name: 'Hello' })).toBeChecked();
+		await expect(settings).toContainText('You have them all, up to date.');
+
+		// A newer version is offered the next time the page opens.
+		await serve(officialFolder('1.1.0'));
+		await settings.getByRole('button', { name: 'Close settings' }).click();
+		await expect(settings).toHaveCount(0);
+		await openExtensionsSettings(page, kind);
+		await list.getByRole('button', { name: 'Update Hello' }).click();
+		await expect(settings).toContainText('You have them all, up to date.');
+		await expect(settings).toContainText('1.1.0');
 	});
 }

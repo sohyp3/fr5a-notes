@@ -583,6 +583,12 @@ function fakeApi(): void {
 		},
 		httpFetch: async (req: { url: string; body?: string }) => {
 			http.push(req.url);
+			// The official extensions' folder: `window.__official` maps a file name to its text.
+			if (req.url.startsWith('https://ext.example/')) {
+				const files = (window as unknown as { __official?: Record<string, string> }).__official;
+				const body = files?.[req.url.slice('https://ext.example/'.length)];
+				return { status: body === undefined ? 404 : 200, headers: {}, body: body ?? '' };
+			}
 			return {
 				status: 200,
 				headers: {},

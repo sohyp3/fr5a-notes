@@ -10,6 +10,7 @@ This repo lives in `~/Documents/projects/fr5a/` beside its sibling repos. Refer 
 
 - `../fr5a-foss`: the AGPL open app (GitHub `sohyp3/fr5a-notes`).
 - `../fr5a-pro`: the private paid fork of it (`upstream` = fr5a-notes).
+- `../fr5a-extensions`: the official installable extensions (Money, Focus Forge, Pixel HQ) and their list.
 - `../fr5a-server`: the Python agent server, package `fawr` (GitHub `sohyp3/fr5a-server`).
 
 ## Commands
@@ -27,6 +28,7 @@ This repo lives in `~/Documents/projects/fr5a/` beside its sibling repos. Refer 
 - `bun run test:e2e` — Playwright mobile-layout tests (`e2e/`, phone 390×844 + tablet 800×1280, fake `window.api`).
 - `bun run test:e2e:web` — Playwright on the real web build (`playwright.web.config.ts`, `e2e-web/`, port 5298) against a real git remote on port 5398.
 - `FR5A_CONNECT_SRC` (build variable, space-separated `https://` origins, or `http://localhost:<port>` / `http://127.0.0.1:<port>`): extra origins the renderer may `fetch` directly, e.g. a paid cloud streaming SSE. `build-info.ts` `connectSrc()` validates it (the build fails on anything else); the `cspConnect()` Vite plugin fills `%FR5A_CONNECT_SRC%` in `index.html`'s `connect-src` (unset: `connect-src 'self';`) and `import.meta.env.VITE_FR5A_CONNECT_SRC` carries it to `lib/platform/connect.ts` (`connectOrigins`, `canFetchDirect`). Capacitor's `fetch` stays the WebView's own: `capacitor.config.ts` doesn't enable the CapacitorHttp plugin (its patching is off by default), so keep it off or these origins lose streaming. Never put a real fr5a domain in code.
+- `FR5A_EXTENSIONS_URL` (build variable): the web folder with the official extensions (`index.json` + packages, built by `../fr5a-extensions`), shown in Settings → Extensions; `build-info.ts` `extensionsUrl()` validates it. Unset: no list. Never a real domain in code.
 - Version: bump `version` in `package.json` only. `build-info.ts` injects `__APP_VERSION__` + `__APP_COMMIT__` (short sha, `+` if dirty) into the renderer (shown under Settings' section list); Android's `versionName`/`versionCode` (`android/app/build.gradle`) read it too.
 - `bun run apk` — Android: web bundle (`vite.android.config.ts` → `out/android`), `cap sync android`, `gradlew assembleDebug` → `android/app/build/outputs/apk/debug/app-debug.apk`. Gradle needs JDK 21 (`android/gradle/gradle-daemon-jvm.properties` picks it).
 - `bun run build:web` / `bun run dev:web` (port 5198) — the browser build (`vite.web.config.ts` → `out/web`, es2022, no legacy plugin, defines `VITE_FR5A_WEB=1`): the Capacitor host on Capacitor's **web** platform (see Platform layer). Static files, no server.

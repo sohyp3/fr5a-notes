@@ -27,7 +27,9 @@ export function buildInfo(): Record<string, string> {
 		__APP_VERSION__: JSON.stringify(pkg.version),
 		__APP_COMMIT__: JSON.stringify(commit),
 		// Origins the renderer may fetch directly (lib/platform/connect.ts).
-		'import.meta.env.VITE_FR5A_CONNECT_SRC': JSON.stringify(connectSrc())
+		'import.meta.env.VITE_FR5A_CONNECT_SRC': JSON.stringify(connectSrc()),
+		// The official extensions' folder (lib/extensions/official.ts).
+		'import.meta.env.VITE_FR5A_EXTENSIONS_URL': JSON.stringify(extensionsUrl())
 	};
 }
 
@@ -56,12 +58,35 @@ export function connectSrc(value: string | undefined = process.env.FR5A_CONNECT_
 	return entries.join(' ');
 }
 
+/**
+ * The web folder with the official extensions' `index.json` and packages, from the
+ * `FR5A_EXTENSIONS_URL` build variable: `https://`, or local `http://` for dev. Without a
+ * trailing slash; '' when unset (Settings then offers installing from a file only).
+ */
+export function extensionsUrl(value: string | undefined = process.env.FR5A_EXTENSIONS_URL): string {
+	const text = (value ?? '').trim().replace(/\/+$/, '');
+	if (!text) return '';
+	let url: URL | null = null;
+	try {
+		url = new URL(text);
+	} catch {
+		// Reported below.
+	}
+	const ok =
+		url && (url.protocol === 'https:' || LOCAL_ORIGIN.test(url.origin)) && !url.search && !url.hash;
+	if (!ok) throw new Error(`FR5A_EXTENSIONS_URL: not an https:// (or local http) address: ${text}`);
+	return text;
+}
+
 /** The CSP placeholder in index.html (`connect-src 'self' %FR5A_CONNECT_SRC%;`). */
 const PLACEHOLDER = / ?%FR5A_CONNECT_SRC%/g;
 
-/** Fills `connect-src` with `connectSrc()`; unset leaves `connect-src 'self';`. */
+/** Fills `connect-src` with `connectSrc()` and the extensions' origin; unset leaves `connect-src 'self';`. */
 export function cspConnect(): Plugin {
-	const src = connectSrc();
+	// The web build fetches the extensions itself; the other hosts' HTTP isn't the page's.
+	const ext = extensionsUrl();
+	const all = [...connectSrc().split(' '), ext && new URL(ext).origin].filter(Boolean);
+	const src = [...new Set(all)].join(' ');
 	return {
 		name: 'fr5a-csp-connect',
 		transformIndexHtml: {
