@@ -140,39 +140,40 @@ test('desktop: side tab dock runs Pixel HQ (live agent reactions) and Focus Forg
 		dock.locator('canvas[aria-label="Focus Forge pixel camp and boss battle"]')
 	).toBeVisible();
 
-	// Real Markdown note task appears and checking it off crits the boss.
+	// Real Markdown note task appears and checking it off hits the boss.
 	const noteQuestRow = dock.locator('.ff-quest', { hasText: 'Ship pixel side tabs' });
 	await expect(noteQuestRow).toBeVisible();
 	await noteQuestRow.locator('input[type="checkbox"]').check();
-	await expect(dock).toContainText('Quest done: "Ship pixel side tabs"');
+	await expect(dock).toContainText('Task done: "Ship pixel side tabs"');
 
-	// Add a custom micro-quest and check it off to crit the boss and gain Sparks.
-	await dock.getByPlaceholder('Add a micro-quest to crit the boss…').fill('Verify side dock E2E');
+	// Add a quick task and check it off to hit the boss and gain Sparks.
+	await dock.getByPlaceholder('Add a quick task…').fill('Verify side dock E2E');
 	await dock.getByRole('button', { name: 'Add', exact: true }).click();
 	const questRow = dock.locator('.ff-quest', { hasText: 'Verify side dock E2E' });
 	await expect(questRow).toBeVisible();
 	await questRow.locator('input[type="checkbox"]').check();
-	await expect(dock).toContainText('Quest done:');
+	await expect(dock).toContainText('Task done:');
 
-	// Start & complete a Focus Raid to earn Sparks & Ore.
-	await dock.getByRole('button', { name: 'Start Raid' }).click();
-	await expect(dock.getByRole('button', { name: 'Complete' })).toBeVisible();
-	await dock.getByRole('button', { name: 'Complete' }).click();
-	await expect(dock).toContainText('Sprints: 1');
+	// Start & finish a Focus session to earn Sparks & Ore.
+	await dock.getByRole('button', { name: 'Start Focus' }).click();
+	await expect(dock.getByRole('button', { name: 'Finish' })).toBeVisible();
+	await dock.getByRole('button', { name: 'Finish' }).click();
+	await expect(dock).toContainText('Session finished');
 
-	// Play the Anvil Tempering mini-game using Space directly after Heat Ore!
-	await dock.getByRole('tab', { name: /Anvil/ }).click();
-	await dock.getByRole('button', { name: /Heat Ore/ }).click();
-	await expect(dock.getByRole('button', { name: /STRIKE! \(3 left\)/ })).toBeVisible();
-	await page.keyboard.press('Space');
-	await expect(dock.getByRole('button', { name: /STRIKE! \(2 left\)/ })).toBeVisible();
-	await dock.getByRole('button', { name: /STRIKE!/ }).click();
-	await dock.getByRole('button', { name: /STRIKE!/ }).click();
-	await expect(dock).toContainText('Relic Codex');
-
-	// Unlock a visual camp upgrade in the Camp tab.
+	// Unlock a visual camp upgrade in the Camp tab and check session summary.
 	await dock.getByRole('tab', { name: /Camp/ }).click();
+	await expect(dock).toContainText('1 sessions');
 	const campfireRow = dock.locator('.ff-up-row', { hasText: 'Everflame Pit' });
 	await campfireRow.getByRole('button').click();
 	await expect(campfireRow).toContainText('Built');
+
+	// Play the Forge mini-game using Space directly after starting!
+	await dock.getByRole('tab', { name: /Forge/ }).click();
+	await dock.getByRole('button', { name: /Forge Relic/ }).click();
+	await expect(dock.getByRole('button', { name: /Strike \(3 left\)/ })).toBeVisible();
+	await page.keyboard.press('Space');
+	await expect(dock.getByRole('button', { name: /Strike \(2 left\)/ })).toBeVisible();
+	await dock.getByRole('button', { name: /Strike/ }).click();
+	await dock.getByRole('button', { name: /Strike/ }).click();
+	await expect(dock).toContainText('Your Relics');
 });

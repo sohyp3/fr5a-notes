@@ -5,6 +5,7 @@ import {
 	levelFromXp,
 	parseForgeMarkdown,
 	parseNoteCheckboxes,
+	rarityForAnvilScore,
 	serializeForgeMarkdown,
 	toggleMarkdownCheckbox
 } from './engine';
@@ -119,9 +120,13 @@ describe('Focus Forge engine', () => {
 		expect(engine.buyUpgrade('cat')).toBe(false);
 	});
 
-	it('computes hero levels and round-trips chronicle Markdown including bossHp cleanly', () => {
+	it('computes hero levels, anvil rarity tiers, and round-trips chronicle Markdown including bossHp cleanly', () => {
 		expect(levelFromXp(0)).toEqual({ level: 1, into: 0, needed: 80 });
 		expect(levelFromXp(95)).toEqual({ level: 2, into: 15, needed: 125 });
+		expect(rarityForAnvilScore(0)).toBe('common');
+		expect(rarityForAnvilScore(150)).toBe('rare');
+		expect(rarityForAnvilScore(220)).toBe('epic');
+		expect(rarityForAnvilScore(285)).toBe('legendary');
 
 		const save = defaultSave();
 		save.xp = 240;

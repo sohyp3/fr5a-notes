@@ -36,6 +36,7 @@ export class FocusForgeStore {
 	selectedPresetSec = $state(25 * 60);
 	selectedPresetLabel = $state('25m Focus');
 	showAllNoteQuests = $state(false);
+	showHelp = $state(false);
 	offerBreak = $state(false);
 	sfxEnabled = $state(false);
 	locked = $state(false);
@@ -180,13 +181,13 @@ export class FocusForgeStore {
 		if (res.completed) {
 			this.offerBreak = true;
 			if (this.sfxEnabled) playForgeSfx('sprint');
-			this.host.ui.notify('ok', `Full Raid complete! +${res.completed.sparks} Sparks & +1 Ore`);
+			this.host.ui.notify('ok', `Focus complete! +${res.completed.sparks} Sparks & +1 Ore`);
 			this.scheduleSave();
 			this.persistDeviceState();
 		} else if (res.breakDone) {
 			this.offerBreak = false;
 			if (this.sfxEnabled) playForgeSfx('sprint');
-			this.host.ui.notify('ok', 'Break complete! Ready for the next Focus Raid.');
+			this.host.ui.notify('ok', 'Break finished — ready for another focus session.');
 			this.persistDeviceState();
 		} else {
 			if (res.bossDefeated) {
@@ -354,8 +355,8 @@ export class FocusForgeStore {
 			this.host.ui.notify(
 				'ok',
 				newlyCompletedCount === 1
-					? `Crit hit from "${lastCompletedTitle.slice(0, 28)}"!`
-					: `${newlyCompletedCount} note tasks landed Crit hits!`
+					? `Task done: "${lastCompletedTitle.slice(0, 28)}"!`
+					: `${newlyCompletedCount} note tasks completed!`
 			);
 			this.scheduleSave();
 			this.bump();
@@ -431,7 +432,7 @@ export class FocusForgeStore {
 		if (!wasBreak) {
 			this.offerBreak = true;
 			if (this.sfxEnabled) playForgeSfx(reward.bossDefeated ? 'boss' : 'sprint');
-			this.host.ui.notify('ok', `Sprint forged! +${reward.sparks} Sparks & +1 Ore`);
+			this.host.ui.notify('ok', `Focus done! +${reward.sparks} Sparks & +1 Ore`);
 			this.scheduleSave();
 		} else {
 			this.offerBreak = false;
@@ -500,7 +501,7 @@ export class FocusForgeStore {
 
 	startAnvil(): void {
 		if (!this.engine.startAnvil()) {
-			this.host.ui.notify('error', 'Need 1 Ore — finish a sprint or smelt Ore');
+			this.host.ui.notify('error', 'Need 1 Ore — finish a focus session or craft Ore below');
 			return;
 		}
 		this.anvilCursor = this.engine.anvil.cursor;
