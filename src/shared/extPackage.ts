@@ -21,7 +21,7 @@ const MAX_AGENT_FOLDERS = 16;
 const MAX_AGENT_MARKER_CHARS = 200;
 const CONTROL_CHAR_RE = /\p{Cc}/u;
 const SEMVER_RE = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
-const KNOWN_PERMISSIONS: ReadonlySet<string> = new Set<ExtPermission>(['widget']);
+const KNOWN_PERMISSIONS: ReadonlySet<string> = new Set<ExtPermission>(['widget', 'network']);
 const encoder = new TextEncoder();
 
 export type ParseExtResult = { ok: true; pkg: ExtPackageFile } | { ok: false; error: string };

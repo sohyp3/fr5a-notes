@@ -134,6 +134,11 @@ export interface AppExtension {
 	 * says. Read reactively; undefined = the app's own pane. The first extension's wins.
 	 */
 	assistant?(): Component | undefined;
+	/**
+	 * Sends a message to this extension's own assistant and shows its chat; resolves to false when
+	 * it couldn't. Undefined (also as an answer) = not now, the app's own AI pane takes it.
+	 */
+	ask?(text: string, agentId?: string): Promise<boolean> | undefined;
 	/** Workspace folder paths (no leading/trailing `/`) owned by this extension; read reactively. */
 	ownedFolders?(): readonly string[];
 	/** Optional AI agent guide describing this extension's files and safe rules. */
@@ -245,6 +250,13 @@ export class ExtensionRegistry {
 		for (const e of this.all()) {
 			const pane = e.assistant?.();
 			if (pane) return pane;
+		}
+		return undefined;
+	}
+	ask(text: string, agentId?: string): Promise<boolean> | undefined {
+		for (const e of this.all()) {
+			const sent = e.ask?.(text, agentId);
+			if (sent) return sent;
 		}
 		return undefined;
 	}

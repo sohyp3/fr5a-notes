@@ -213,7 +213,7 @@ describe('parseExtPackage', () => {
 	});
 
 	it('refuses unknown permissions and invalid optional fields', () => {
-		const unknownPerm = parseExtPackage(validPackage({ manifest: { permissions: ['network'] } }));
+		const unknownPerm = parseExtPackage(validPackage({ manifest: { permissions: ['camera'] } }));
 		expect(unknownPerm.ok).toBe(false);
 		if (!unknownPerm.ok) expect(unknownPerm.error).toMatch(/permission/i);
 

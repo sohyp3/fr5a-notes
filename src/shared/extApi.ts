@@ -7,7 +7,7 @@
 export const EXT_API = 1;
 
 /** Optional host capabilities an extension manifest may request. */
-export type ExtPermission = 'widget';
+export type ExtPermission = 'widget' | 'network';
 
 /** Optional AI agent guide and file-matching hints shipped in a `.fr5ax` manifest. */
 export interface ExtAgentMeta {
@@ -247,7 +247,7 @@ export interface ExtAgentEvent {
 	at: number;
 }
 
-/** Read-only live feed of host agents and their activity events. */
+/** Live feed of host agents and their activity events, and a way to message them. */
 export interface ExtensionHostAgents {
 	/** Snapshot of all known agents across active runtimes. */
 	list(): ExtAgentInfo[];
@@ -257,6 +257,31 @@ export interface ExtensionHostAgents {
 	onRoster(cb: (agents: ExtAgentInfo[]) => void): () => void;
 	/** Subscribe to live agent activity events; returns unsubscribe. */
 	onEvent(cb: (event: ExtAgentEvent) => void): () => void;
+	/**
+	 * Open the user's AI chat and send `text` in it, as if they typed it there. `agentId` (from
+	 * `list()`) starts a chat with that agent when the open one is with another. Resolves to
+	 * false when nothing was sent: no AI set up, it is still answering, or the user cancelled.
+	 */
+	ask?(text: string, agentId?: string): Promise<boolean>;
+}
+
+/** A request made through `host.http`. */
+export interface ExtHttpRequest {
+	/** `https://`, or `http://` on this computer (localhost). */
+	url: string;
+	method?: 'GET' | 'POST';
+	headers?: Record<string, string>;
+	body?: string;
+	/** Give up after this many ms (default 20 s). */
+	timeoutMs?: number;
+}
+
+/** Non-2xx answers come back as data too; only a failed connection rejects. */
+export interface ExtHttpResponse {
+	status: number;
+	/** Lowercase names. */
+	headers: Record<string, string>;
+	body: string;
 }
 
 /** Summary metadata of a workspace note exposed to extensions. */
@@ -381,7 +406,7 @@ export interface ExtensionHost {
 		/** True when the given side panel (or any of this extension's side panels) is open. */
 		isSidePanelOpen?(id?: string): boolean;
 	};
-	/** Live read-only feed of the user's AI agents and their activity events. */
+	/** Live feed of the user's AI agents and their activity events. */
 	agents?: ExtensionHostAgents;
 	/** User-initiated file export and import helpers. */
 	files: {
@@ -389,6 +414,16 @@ export interface ExtensionHost {
 		save(name: string, text: string, mime: string): Promise<SaveFileResult>;
 		/** Open a file picker matching `accept`; returns file name and text, or `null` if cancelled. */
 		pick(accept: string): Promise<{ name: string; text: string } | null>;
+	};
+	/** Requests to the extension's own service; only when the manifest requests `'network'`. */
+	http?: {
+		request(req: ExtHttpRequest): Promise<ExtHttpResponse>;
+	};
+	/** Tokens and keys, kept in the device's secure storage (never in `state` or a note). */
+	secrets?: {
+		get(name: string): Promise<string | null>;
+		/** `null` removes it. */
+		set(name: string, value: string | null): Promise<void>;
 	};
 	/** Present only on hosts with a home-screen widget and when the manifest requests `'widget'`. */
 	widget?: {

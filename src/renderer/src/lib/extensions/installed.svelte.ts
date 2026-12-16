@@ -1,6 +1,8 @@
 import {
 	EXT_API,
 	type ExtDefinition,
+	type ExtHttpRequest,
+	type ExtHttpResponse,
 	type ExtManifest,
 	type ExtNote,
 	type ExtPackageFile,
@@ -19,6 +21,7 @@ import { folderPrivacy } from '../harness/privacy';
 import type { Tool } from '../harness/tools';
 import { ICONS, type IconName } from '../icons';
 import { platform } from '../platform';
+import { canFetchDirect } from '../platform/connect';
 import { getAppState } from '../stores/app.svelte';
 import { agentFeed } from './agentFeed';
 import {
@@ -681,6 +684,61 @@ function downloadTextFile(name: string, text: string, mime: string): 'downloaded
 	return 'downloaded';
 }
 
+// --- network, secrets and the AI chat ----------------------------------------
+
+const LOCAL_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
+const HTTP_TIMEOUT = 20_000;
+
+async function extRequest(req: ExtHttpRequest): Promise<ExtHttpResponse> {
+	let url: URL;
+	try {
+		url = new URL(req.url);
+	} catch {
+		throw new Error('Invalid address.');
+	}
+	if (
+		url.protocol !== 'https:' &&
+		!(url.protocol === 'http:' && LOCAL_HOSTS.includes(url.hostname))
+	)
+		throw new Error('The address must start with https://.');
+	// The browser build's CSP blocks every origin it wasn't built with.
+	if (platform.platform === 'web' && !canFetchDirect(url.href))
+		throw new Error(
+			`The browser version can’t connect to ${url.host}. Use fr5a on your computer or phone.`
+		);
+	return platform.httpFetch({
+		url: url.href,
+		method: req.method === 'POST' ? 'POST' : 'GET',
+		headers: req.headers,
+		body: req.body,
+		timeoutMs: req.timeoutMs ?? HTTP_TIMEOUT
+	});
+}
+
+const SECRET_NAME_RE = /^[a-z][a-z0-9_-]{0,39}$/;
+
+function secretKey(extId: string, name: string): string {
+	if (!SECRET_NAME_RE.test(name)) throw new Error(`Invalid secret name "${name}".`);
+	return `ext.${extId}.${name}`;
+}
+
+/** The assistant an extension provides, else the app's own AI pane. */
+async function askAssistant(text: string, agentId?: string): Promise<boolean> {
+	const message = text.trim();
+	if (!message) return false;
+	const sent = extensions.ask(message, agentId);
+	if (sent) return sent;
+	const app = getAppState();
+	if (!app.aiPane) return false;
+	const { getHarness } = await import('../harness/harness.svelte');
+	const harness = getHarness();
+	await harness.init();
+	if (!harness.tab || harness.tab.running || !harness.providerFor(harness.tab)) return false;
+	app.openHarness();
+	void harness.send(message);
+	return true;
+}
+
 // --- host API factory --------------------------------------------------------
 
 export interface HostHooks {
@@ -957,7 +1015,13 @@ export function createHost(manifest: ExtManifest, hooks?: HostHooks): ExtensionH
 			list: () => agentFeed.list(),
 			recentEvents: () => agentFeed.recentEvents(),
 			onRoster: (cb) => trackCleanup(agentFeed.onRoster(cb)),
-			onEvent: (cb) => trackCleanup(agentFeed.onEvent(cb))
+			onEvent: (cb) => trackCleanup(agentFeed.onEvent(cb)),
+			ask: askAssistant
+		},
+		http: manifest.permissions?.includes('network') ? { request: extRequest } : undefined,
+		secrets: {
+			get: async (name) => platform.getSecret(secretKey(manifest.id, name)),
+			set: async (name, value) => platform.setSecret(secretKey(manifest.id, name), value)
 		},
 		widget: createWidgetApi(manifest, trackCleanup),
 		files: {

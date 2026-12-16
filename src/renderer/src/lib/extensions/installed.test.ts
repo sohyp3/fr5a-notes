@@ -32,6 +32,9 @@ const mocks = vi.hoisted(() => {
 			encrypted: false
 		})),
 		createFolder: vi.fn(async () => ''),
+		httpFetch: vi.fn(async () => ({ status: 200, headers: {}, body: '' })),
+		getSecret: vi.fn(async () => null),
+		setSecret: vi.fn(async () => {}),
 		getState: vi.fn(async () => null),
 		setState: vi.fn(async () => {}),
 		readMeta: vi.fn<(rel: string) => Promise<string | null>>(async () => null),
@@ -687,6 +690,56 @@ describe('createHost & ownedFolders reactivity', () => {
 		const host = createHost(manifest, { stamp: 42 });
 		await host.load('grid.js');
 		expect(srcs).toEqual(['fr5a://ext/money/grid.js?v=42']);
+	});
+});
+
+describe('host.http, host.secrets and host.agents.ask', () => {
+	const networked = { ...manifest, permissions: ['network' as const] };
+
+	it('needs the network permission, and only reaches https or this computer', async () => {
+		expect(createHost(manifest).http).toBeUndefined();
+		const { request } = createHost(networked).http!;
+		const res = await request({ url: 'https://a.example/mcp', method: 'POST', body: '{}' });
+		expect(res.status).toBe(200);
+		expect(mocks.platform.httpFetch).toHaveBeenCalledWith(
+			expect.objectContaining({ url: 'https://a.example/mcp', method: 'POST', timeoutMs: 20_000 })
+		);
+		await request({ url: 'http://localhost:3000/mcp' });
+		for (const url of ['http://a.example/', 'file:///etc/passwd', 'nope'])
+			await expect(request({ url })).rejects.toThrow();
+		expect(mocks.platform.httpFetch).toHaveBeenCalledTimes(2);
+	});
+
+	it('says so when the browser build cannot reach the address', async () => {
+		mocks.platform.platform = 'web';
+		try {
+			await expect(
+				createHost(networked).http!.request({ url: 'https://a.example/' })
+			).rejects.toThrow('browser version');
+		} finally {
+			mocks.platform.platform = 'linux';
+		}
+	});
+
+	it('keeps secrets under the extension’s own name', async () => {
+		const { secrets } = createHost(manifest);
+		await secrets!.set('key', 'abc');
+		expect(mocks.platform.setSecret).toHaveBeenCalledWith('ext.money.key', 'abc');
+		await secrets!.get('key');
+		expect(mocks.platform.getSecret).toHaveBeenCalledWith('ext.money.key');
+		await expect(secrets!.get('../x')).rejects.toThrow('Invalid secret name');
+	});
+
+	it('hands a message to the extension that has an assistant', async () => {
+		const ask = vi.fn(async () => true);
+		const off = extensions.register({ id: 'test.assistant', ask });
+		try {
+			expect(await createHost(manifest).agents!.ask!('  Plan my day ', 'main')).toBe(true);
+			expect(ask).toHaveBeenCalledWith('Plan my day', 'main');
+			expect(await createHost(manifest).agents!.ask!('   ')).toBe(false);
+		} finally {
+			off();
+		}
 	});
 });
 
