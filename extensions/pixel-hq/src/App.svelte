@@ -1,8 +1,9 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import type { ExtensionHost } from './host';
-	import { SCENE_H, SCENE_W, SHIRT_PALETTE, SKIN_PALETTE } from './office/engine';
-	import { hitTestAgent, renderOffice } from './office/renderer';
-	import type { AgentMood, AgentRole, OfficeTheme } from './office/types';
+	import { MAX_DESKS, SCENE_H, SCENE_W, SHIRT_PALETTE, SKIN_PALETTE } from './office/engine';
+	import { RENDER_SCALE, hitTestScene, renderOffice } from './office/renderer';
+	import type { AgentMood, AgentRole, OfficeTheme, SkyMode } from './office/types';
 	import type { PixelHqStore } from './store.svelte';
 
 	interface Props {
@@ -16,18 +17,27 @@
 	let rootEl: HTMLDivElement | undefined = $state();
 	let canvasEl: HTMLCanvasElement | undefined = $state();
 	let wide = $state(false);
+	let hoverCursor = $state<'default' | 'pointer'>('default');
 
-	// Studio form fields.
+	// Studio & inspector form fields.
 	let companyName = $state('');
 	let companyTagline = $state('');
 	let newEmpName = $state('');
 	let newEmpRole = $state<AgentRole>('coder');
+	let editAgentName = $state('');
+	let editAgentId = $state<string | null>(null);
 
 	const THEMES: { id: OfficeTheme; label: string }[] = [
 		{ id: 'loft', label: 'Loft' },
 		{ id: 'studio', label: 'Studio' },
 		{ id: 'cyber', label: 'Cyber' },
 		{ id: 'bunker', label: 'Bunker' }
+	];
+
+	const SKY_MODES: { id: SkyMode; label: string }[] = [
+		{ id: 'auto', label: 'Auto' },
+		{ id: 'day', label: 'Day' },
+		{ id: 'night', label: 'Night' }
 	];
 
 	const ROLES: { id: AgentRole; label: string }[] = [
@@ -55,22 +65,42 @@
 	const snapshot = $derived.by(() => {
 		void store.version;
 		const engine = store.engine;
+		const selected = store.selectedAgent();
+		const filterId = store.activityFilter === 'selected' && selected ? selected.id : null;
+		const rawActivity = filterId
+			? engine.activity.filter((a) => a.agentId === filterId)
+			: engine.activity;
 		return {
 			name: engine.config.name,
 			tagline: engine.config.tagline,
 			theme: engine.config.theme,
+			skyMode: engine.config.skyMode,
 			shipped: engine.config.shipped,
+			canHire: engine.canHire(),
 			summary: engine.summary(),
 			agents: [...engine.agents],
-			activity: engine.activity.slice(0, wide ? 14 : 8),
-			selected: store.selectedAgent()
+			activity: rawActivity.slice(0, wide ? 14 : 8),
+			selected
 		};
 	});
 
 	$effect(() => {
 		if (store.studioOpen) {
-			companyName = snapshot.name;
-			companyTagline = snapshot.tagline;
+			untrack(() => {
+				companyName = store.engine.config.name;
+				companyTagline = store.engine.config.tagline;
+			});
+		}
+	});
+
+	$effect(() => {
+		const sel = snapshot.selected;
+		if (sel && sel.id !== editAgentId) {
+			editAgentId = sel.id;
+			editAgentName = sel.name;
+		} else if (!sel) {
+			editAgentId = null;
+			editAgentName = '';
 		}
 	});
 
@@ -87,6 +117,7 @@
 		return () => ro.disconnect();
 	});
 
+	// Visibility-aware animation loop: pauses completely when hidden or offscreen.
 	$effect(() => {
 		const canvas = canvasEl;
 		if (!canvas) return;
@@ -94,6 +125,8 @@
 		if (!ctx) return;
 		let raf = 0;
 		let alive = true;
+		let visible = typeof IntersectionObserver === 'undefined';
+		let lastDrawAt = 0;
 
 		const isReducedMotion = () =>
 			document.documentElement.dataset.motion === 'off' ||
@@ -106,31 +139,71 @@
 			return window.matchMedia('(prefers-color-scheme: dark)').matches;
 		};
 
-		const draw = (now: number) => {
-			if (!alive) return;
-			// Only animate/draw when actually visible in DOM.
-			if (!document.hidden && canvas.offsetParent !== null) {
-				store.tickFrame(now, isReducedMotion());
-				renderOffice(ctx, store.engine, store.selectedId, isDarkHost());
-			}
-			raf = requestAnimationFrame(draw);
+		const paintNow = () => {
+			renderOffice(ctx, store.engine, store.selectedId, isDarkHost(), store.hoveredId);
 		};
 
-		raf = requestAnimationFrame(draw);
+		const loop = (now: number) => {
+			if (!alive || !visible || document.hidden) {
+				raf = 0;
+				return;
+			}
+			const reduced = isReducedMotion();
+			if (!reduced || now - lastDrawAt >= 95) {
+				lastDrawAt = now;
+				store.tickFrame(now, reduced);
+				paintNow();
+			}
+			raf = requestAnimationFrame(loop);
+		};
+
+		const syncRunning = () => {
+			if (!alive) return;
+			const shouldRun = visible && !document.hidden;
+			if (shouldRun && !raf) {
+				store.resetFrameClock();
+				paintNow();
+				raf = requestAnimationFrame(loop);
+			} else if (!shouldRun && raf) {
+				cancelAnimationFrame(raf);
+				raf = 0;
+			}
+		};
+
+		let io: IntersectionObserver | null = null;
+		if (typeof IntersectionObserver !== 'undefined') {
+			io = new IntersectionObserver(
+				(entries) => {
+					visible = entries.some((e) => e.isIntersecting);
+					syncRunning();
+				},
+				{ threshold: 0.01 }
+			);
+			io.observe(canvas);
+		}
+
+		const onVis = () => syncRunning();
+		document.addEventListener('visibilitychange', onVis);
+		syncRunning();
+
 		return () => {
 			alive = false;
-			cancelAnimationFrame(raf);
+			if (raf) cancelAnimationFrame(raf);
+			io?.disconnect();
+			document.removeEventListener('visibilitychange', onVis);
 		};
 	});
 
 	$effect(() => {
 		return host.ui.onBack(() => {
+			if (!rootEl || rootEl.offsetParent === null) return false;
 			if (store.studioOpen) {
 				store.studioOpen = false;
 				return true;
 			}
 			if (store.selectedId) {
 				store.selectedId = null;
+				store.activityFilter = 'all';
 				return true;
 			}
 			return false;
@@ -141,14 +214,48 @@
 		const canvas = canvasEl;
 		if (!canvas) return;
 		const rect = canvas.getBoundingClientRect();
-		const hit = hitTestAgent(
+		const hit = hitTestScene(
 			store.engine,
 			e.clientX - rect.left,
 			e.clientY - rect.top,
 			rect.width,
 			rect.height
 		);
-		store.selectAgent(hit ? hit.id : null);
+		if (!hit) {
+			store.selectAgent(null);
+			return;
+		}
+		if (hit.kind === 'agent') {
+			store.selectAgent(hit.agent.id);
+		} else if (hit.kind === 'coffee') {
+			store.sendForCoffee();
+		} else if (hit.kind === 'bell') {
+			store.ringBell();
+		} else if (hit.kind === 'whiteboard') {
+			store.studioOpen = !store.studioOpen;
+		} else if (hit.kind === 'cat') {
+			store.petCat();
+		}
+	}
+
+	function onCanvasMove(e: PointerEvent): void {
+		const canvas = canvasEl;
+		if (!canvas || e.pointerType === 'touch') return;
+		const rect = canvas.getBoundingClientRect();
+		const hit = hitTestScene(
+			store.engine,
+			e.clientX - rect.left,
+			e.clientY - rect.top,
+			rect.width,
+			rect.height
+		);
+		hoverCursor = hit ? 'pointer' : 'default';
+		store.hoveredId = hit?.kind === 'agent' ? hit.agent.id : null;
+	}
+
+	function onCanvasLeave(): void {
+		hoverCursor = 'default';
+		store.hoveredId = null;
 	}
 
 	function saveStudioMeta(e: SubmitEvent): void {
@@ -160,9 +267,24 @@
 	function hireEmployee(e: SubmitEvent): void {
 		e.preventDefault();
 		if (!newEmpName.trim()) return;
-		store.addEmployee(newEmpName, newEmpRole);
-		newEmpName = '';
-		host.ui.notify('ok', 'New pixel teammate hired!');
+		if (store.addEmployee(newEmpName, newEmpRole)) {
+			newEmpName = '';
+			host.ui.notify('ok', 'New pixel teammate hired!');
+		}
+	}
+
+	function saveAgentName(e: SubmitEvent, id: string): void {
+		e.preventDefault();
+		const trimmed = editAgentName.trim();
+		if (!trimmed) return;
+		store.customizeAgent(id, { name: trimmed });
+		host.ui.notify('ok', 'Teammate renamed');
+	}
+
+	function cycleSkyMode(): void {
+		const idx = SKY_MODES.findIndex((m) => m.id === snapshot.skyMode);
+		const next = SKY_MODES[(idx + 1) % SKY_MODES.length];
+		store.setSkyMode(next.id);
 	}
 
 	function formatTime(at: number): string {
@@ -192,7 +314,7 @@
 					All chill
 				{/if}
 			</span>
-			<span class="hq-stat" title="Completed agent runs">
+			<span class="hq-stat" title="Completed top-level agent runs">
 				{snapshot.shipped} shipped
 			</span>
 		</div>
@@ -226,16 +348,26 @@
 		</div>
 	{/if}
 
+	{#if store.error}
+		<div class="hq-banner err" role="alert">
+			<span>Could not sync Pixel HQ: {store.error}</span>
+			<button type="button" class="hq-chip" onclick={() => store.clearError()}>Dismiss</button>
+		</div>
+	{/if}
+
 	<div class="hq-grid">
 		<section class="hq-stage-col">
 			<div class="hq-canvas-card">
 				<canvas
 					bind:this={canvasEl}
 					class="hq-canvas"
-					width={SCENE_W}
-					height={SCENE_H}
+					style:cursor={hoverCursor}
+					width={SCENE_W * RENDER_SCALE}
+					height={SCENE_H * RENDER_SCALE}
 					aria-label="Pixel HQ live agent office"
 					onclick={onCanvasClick}
+					onpointermove={onCanvasMove}
+					onpointerleave={onCanvasLeave}
 				></canvas>
 				<div class="hq-canvas-foot">
 					<div class="hq-themes" role="group" aria-label="Office theme">
@@ -249,7 +381,25 @@
 							</button>
 						{/each}
 					</div>
-					<span class="hq-hint">Click any character to inspect</span>
+					<div class="hq-foot-tools">
+						<button
+							type="button"
+							class="hq-chip"
+							title="Switch window sky lighting (Auto / Day / Night)"
+							onclick={cycleSkyMode}
+						>
+							Sky: {SKY_MODES.find((m) => m.id === snapshot.skyMode)?.label ?? 'Auto'}
+						</button>
+						<button
+							type="button"
+							class={['hq-chip', { active: store.sfxEnabled }]}
+							aria-pressed={store.sfxEnabled}
+							title="Toggle subtle retro sound chimes"
+							onclick={() => store.toggleSfx()}
+						>
+							SFX {store.sfxEnabled ? 'On' : 'Off'}
+						</button>
+					</div>
 				</div>
 			</div>
 
@@ -306,10 +456,13 @@
 						<span class={['hq-pill', meta.tone]}>{meta.label}</span>
 					</div>
 
-					{#if sel.taskText || sel.toolName}
+					{#if sel.bubbleText || sel.taskText || sel.toolName}
 						<div class="hq-now">
 							{#if sel.toolName}
 								<span class="hq-code">{sel.toolName}</span>
+							{/if}
+							{#if sel.bubbleText && sel.bubbleText !== sel.taskText}
+								<span class="hq-bubble-quote">“{sel.bubbleText}”</span>
 							{/if}
 							{#if sel.taskText}
 								<span>{sel.taskText}</span>
@@ -320,10 +473,37 @@
 					<div class="hq-metrics">
 						<span>{sel.runsDone} runs</span>
 						<span>{sel.toolsUsed} tools</span>
-						<span>Desk #{sel.deskIndex + 1}</span>
+						<span>{sel.deskIndex >= 0 ? `Desk #${sel.deskIndex + 1}` : 'Lounge'}</span>
+					</div>
+
+					<div class="hq-quick-actions">
+						<button
+							type="button"
+							class="hq-chip"
+							disabled={sel.activeRuns.length > 0}
+							onclick={() => store.sendForCoffee(sel.id)}
+						>
+							Coffee break
+						</button>
+						<button type="button" class="hq-chip" onclick={() => store.cheerAgent(sel.id)}>
+							Cheer
+						</button>
 					</div>
 
 					<div class="hq-customize">
+						{#if sel.source === 'custom'}
+							<form class="hq-inline" onsubmit={(e) => saveAgentName(e, sel.id)}>
+								<input
+									type="text"
+									maxlength="28"
+									aria-label="Teammate name"
+									bind:value={editAgentName}
+									placeholder="Teammate name"
+								/>
+								<button type="submit" class="hq-btn">Rename</button>
+							</form>
+						{/if}
+
 						<div class="hq-row">
 							<span class="hq-label">Role</span>
 							<div class="hq-pills">
@@ -436,20 +616,30 @@
 					<hr class="hq-rule" />
 
 					<form class="hq-form" onsubmit={hireEmployee}>
-						<div class="hq-strong sm">Hire custom pixel teammate</div>
+						<div class="hq-card-head">
+							<span class="hq-strong sm">Hire custom pixel teammate</span>
+							<span class="hq-sub">{snapshot.agents.length}/{MAX_DESKS} desks</span>
+						</div>
 						<div class="hq-inline">
 							<input
 								type="text"
 								maxlength="24"
 								bind:value={newEmpName}
-								placeholder="Name (e.g. Nova)"
+								disabled={!snapshot.canHire}
+								placeholder={snapshot.canHire ? 'Name (e.g. Nova)' : 'Office is full'}
 							/>
-							<select bind:value={newEmpRole} aria-label="Employee role">
+							<select
+								bind:value={newEmpRole}
+								disabled={!snapshot.canHire}
+								aria-label="Employee role"
+							>
 								{#each ROLES as r (r.id)}
 									<option value={r.id}>{r.label}</option>
 								{/each}
 							</select>
-							<button type="submit" class="hq-btn primary">Hire</button>
+							<button type="submit" class="hq-btn primary" disabled={!snapshot.canHire}>
+								Hire
+							</button>
 						</div>
 					</form>
 
@@ -464,21 +654,43 @@
 			<div class="hq-card hq-feed">
 				<div class="hq-card-head">
 					<span class="hq-strong">Live Activity</span>
-					<span class="hq-sub">{snapshot.agents.length} at HQ</span>
+					<div class="hq-foot-tools">
+						{#if snapshot.selected}
+							<button
+								type="button"
+								class={['hq-chip', { active: store.activityFilter === 'selected' }]}
+								onclick={() =>
+									(store.activityFilter = store.activityFilter === 'selected' ? 'all' : 'selected')}
+							>
+								{store.activityFilter === 'selected' ? snapshot.selected.name : 'All'}
+							</button>
+						{/if}
+						<span class="hq-sub">{snapshot.agents.length} at HQ</span>
+					</div>
 				</div>
 
 				{#if snapshot.activity.length === 0}
 					<p class="hq-empty">
 						Run any chat or agent task — your pixel crew will rush to their desks, use tools, send
-						subagent couriers, and throw confetti when work ships.
+						subagent couriers, and throw confetti when work ships. Click the coffee bar, bell,
+						whiteboard, or office cat to interact!
 					</p>
 				{:else}
 					<ul class="hq-feed-list">
 						{#each snapshot.activity as item (item.id)}
-							<li class={['hq-feed-row', item.tone]}>
-								<span class="hq-feed-time">{formatTime(item.at)}</span>
-								<span class="hq-feed-agent">{item.agentName}</span>
-								<span class="hq-feed-text">{item.summary}</span>
+							<li>
+								<button
+									type="button"
+									class={['hq-feed-row', item.tone]}
+									onclick={() => store.focusAgent(item.agentId)}
+								>
+									<span class="hq-feed-time">{formatTime(item.at)}</span>
+									<span class="hq-feed-agent">{item.agentName}</span>
+									<span class="hq-feed-text">{item.summary}</span>
+									{#if item.simulated}
+										<span class="hq-sim-tag">sim</span>
+									{/if}
+								</button>
 							</li>
 						{/each}
 					</ul>
@@ -543,14 +755,22 @@
 
 	.hq-pill.warn {
 		background: rgba(245, 159, 0, 0.16);
-		color: #d97706;
+		color: #b45309;
 		border-color: rgba(245, 159, 0, 0.35);
+	}
+
+	:global(html[data-theme='dark']) .hq-pill.warn {
+		color: #ffd43b;
 	}
 
 	.hq-pill.ok {
 		background: rgba(47, 158, 68, 0.15);
-		color: #2f9e44;
+		color: #23703c;
 		border-color: rgba(47, 158, 68, 0.3);
+	}
+
+	:global(html[data-theme='dark']) .hq-pill.ok {
+		color: #69db7c;
 	}
 
 	.hq-pill.err {
@@ -562,6 +782,7 @@
 	.hq-stat {
 		font-size: 11px;
 		color: var(--text-muted);
+		font-variant-numeric: tabular-nums;
 	}
 
 	.hq-actions {
@@ -582,8 +803,31 @@
 		cursor: pointer;
 	}
 
-	.hq-btn:hover {
-		background: var(--bg-hover);
+	@media (hover: hover) {
+		.hq-btn:hover:not(:disabled) {
+			background: var(--bg-hover);
+		}
+		.hq-chip:hover:not(:disabled) {
+			background: var(--bg-hover);
+		}
+		.hq-feed-row:hover {
+			background: var(--bg-hover);
+		}
+	}
+
+	.hq-btn:disabled,
+	.hq-chip:disabled {
+		opacity: 0.45;
+		cursor: not-allowed;
+	}
+
+	.hq-btn:focus-visible,
+	.hq-chip:focus-visible,
+	.hq-agent-chip:focus-visible,
+	.hq-color:focus-visible,
+	.hq-feed-row:focus-visible {
+		outline: 2px solid var(--focus-ring);
+		outline-offset: 1px;
 	}
 
 	.hq-btn.active,
@@ -608,6 +852,11 @@
 		border-radius: 8px;
 		border: 1px solid var(--rule);
 		background: var(--bg-secondary);
+	}
+
+	.hq-banner.err {
+		border-color: rgba(224, 49, 49, 0.35);
+		color: var(--danger);
 	}
 
 	.hq-grid {
@@ -647,31 +896,31 @@
 		aspect-ratio: 16 / 10;
 		image-rendering: pixelated;
 		image-rendering: crisp-edges;
-		cursor: pointer;
 	}
 
 	.hq-canvas-foot {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: 8px;
+		gap: 6px;
 		padding: 6px 8px;
 		border-top: 1px solid var(--rule);
 		flex-wrap: wrap;
 	}
 
 	.hq-themes,
+	.hq-foot-tools,
 	.hq-sim,
 	.hq-roster,
 	.hq-pills,
-	.hq-swatches {
+	.hq-swatches,
+	.hq-quick-actions {
 		display: flex;
 		align-items: center;
 		gap: 5px;
 		flex-wrap: wrap;
 	}
 
-	.hq-hint,
 	.hq-label,
 	.hq-sub {
 		font-size: 11px;
@@ -687,10 +936,6 @@
 		color: var(--text-main);
 		font-size: 11px;
 		cursor: pointer;
-	}
-
-	.hq-chip:hover {
-		background: var(--bg-hover);
 	}
 
 	.hq-chip.active {
@@ -804,8 +1049,13 @@
 		font-size: 12px;
 	}
 
+	.hq-bubble-quote {
+		color: var(--accent-ink);
+		font-weight: 500;
+	}
+
 	.hq-code {
-		font-family: monospace;
+		font-family: var(--font-mono, monospace);
 		font-size: 11px;
 		padding: 1px 5px;
 		border-radius: 4px;
@@ -818,13 +1068,14 @@
 		gap: 12px;
 		font-size: 11.5px;
 		color: var(--text-muted);
+		font-variant-numeric: tabular-nums;
 	}
 
 	.hq-customize {
 		display: flex;
 		flex-direction: column;
 		gap: 7px;
-		padding-top: 4px;
+		padding-top: 6px;
 		border-top: 1px solid var(--rule);
 	}
 
@@ -840,8 +1091,8 @@
 	}
 
 	.hq-color {
-		width: 18px;
-		height: 18px;
+		width: 20px;
+		height: 20px;
 		border-radius: 4px;
 		border: 2px solid transparent;
 		cursor: pointer;
@@ -918,14 +1169,20 @@
 	}
 
 	.hq-feed-row {
+		width: 100%;
+		text-align: left;
 		display: flex;
 		align-items: baseline;
 		gap: 6px;
-		padding: 4px 6px;
+		padding: 5px 7px;
 		border-radius: 6px;
+		border: 0;
 		background: var(--bg-primary);
+		color: inherit;
+		font: inherit;
 		font-size: 11.5px;
 		border-left: 2px solid var(--rule);
+		cursor: pointer;
 	}
 
 	.hq-feed-row.work {
@@ -945,7 +1202,7 @@
 	}
 
 	.hq-feed-time {
-		font-family: monospace;
+		font-family: var(--font-mono, monospace);
 		font-size: 10.5px;
 		color: var(--text-muted);
 		flex-shrink: 0;
@@ -960,6 +1217,31 @@
 	.hq-feed-text {
 		color: var(--text-main);
 		min-width: 0;
+		flex: 1;
 		word-break: break-word;
+	}
+
+	.hq-sim-tag {
+		font-size: 9.5px;
+		text-transform: uppercase;
+		padding: 0 4px;
+		border-radius: 4px;
+		background: var(--bg-secondary);
+		color: var(--text-muted);
+		flex-shrink: 0;
+	}
+
+	:global(html[data-touch]) .hq-btn {
+		min-height: 36px;
+	}
+
+	:global(html[data-touch]) .hq-chip,
+	:global(html[data-touch]) .hq-agent-chip {
+		min-height: 32px;
+	}
+
+	:global(html[data-touch]) .hq-color {
+		width: 28px;
+		height: 28px;
 	}
 </style>

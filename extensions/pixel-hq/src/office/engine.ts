@@ -10,6 +10,7 @@ import type {
 	OfficeTheme,
 	Particle,
 	PixelAgent,
+	SkyMode,
 	ToolCategory
 } from './types';
 
@@ -20,6 +21,16 @@ export const MARKER = '<!-- fr5a-pixel-hq: 1 -->';
 export const COFFEE_SPOT = { x: 42, y: 122 };
 export const COOLER_SPOT = { x: 52, y: 84 };
 export const BELL_SPOT = { x: 44, y: 168 };
+export const CAT_SPOT = { x: 252, y: 158 };
+export const WHITEBOARD_RECT = { x: 232, y: 10, w: 44, h: 32 };
+
+const AISLE_X = 68;
+const LOUNGE_SPOTS = [
+	{ x: 64, y: 146 },
+	{ x: 64, y: 102 },
+	{ x: 274, y: 150 },
+	{ x: 274, y: 112 }
+] as const;
 
 export const DESKS: readonly DeskSlot[] = [
 	{ index: 0, x: 90, y: 76, seatX: 102, seatY: 94 },
@@ -31,6 +42,8 @@ export const DESKS: readonly DeskSlot[] = [
 	{ index: 6, x: 120, y: 170, seatX: 132, seatY: 184 },
 	{ index: 7, x: 188, y: 170, seatX: 200, seatY: 184 }
 ];
+
+export const MAX_DESKS = DESKS.length;
 
 export const SHIRT_PALETTE = [
 	'#4e79e8',
@@ -46,6 +59,16 @@ export const SHIRT_PALETTE = [
 export const SKIN_PALETTE = ['#ffd5b8', '#f2bd94', '#d89b6e', '#b6784d', '#8c5535'] as const;
 
 const CONFETTI_COLORS = ['#ff6b6b', '#ffd93d', '#6bcb77', '#4d96ff', '#c77dff', '#ff9f1c'];
+const VALID_ROLES = new Set<AgentRole>([
+	'lead',
+	'coder',
+	'researcher',
+	'writer',
+	'ops',
+	'designer'
+]);
+const VALID_THEMES = new Set<OfficeTheme>(['loft', 'studio', 'cyber', 'bunker']);
+const VALID_SKY_MODES = new Set<SkyMode>(['auto', 'day', 'night']);
 
 const DEFAULT_CUSTOM: CustomEmployee[] = [
 	{
@@ -82,6 +105,7 @@ export function defaultConfig(): CompanyConfig {
 		name: 'FR5A STUDIO',
 		tagline: 'Tiny agents shipping big things',
 		theme: 'loft',
+		skyMode: 'auto',
 		shipped: 0,
 		customEmployees: DEFAULT_CUSTOM.map((e) => ({ ...e })),
 		overrides: {}
@@ -133,8 +157,8 @@ function appearanceFor(id: string, role: AgentRole) {
 let actSeq = 0;
 
 /**
- * Pure simulation engine for Pixel HQ. Drives pixel agents, desks, couriers,
- * particles, coffee breaks, and live reactions to `ExtAgentEvent` streams.
+ * Pure simulation engine for Pixel HQ. Drives pixel agents, desks, aisle routing,
+ * couriers, particles, office cat, coffee breaks, and live reactions to `ExtAgentEvent`.
  */
 export class OfficeEngine {
 	config: CompanyConfig;
@@ -145,9 +169,12 @@ export class OfficeEngine {
 	clock = 0;
 	serverPulse = 0;
 	bellPulse = 0;
+	catPurrUntil = 0;
 	stickyNotes: { x: number; y: number; color: string }[] = [];
 
 	private runOwners = new Map<string, string>();
+	private childRuns = new Map<string, string>();
+	private settledChildRuns = new Set<string>();
 	private liveRoster: ExtAgentInfo[] = [];
 
 	constructor(config?: CompanyConfig) {
@@ -169,7 +196,16 @@ export class OfficeEngine {
 		}
 	}
 
-	/** Apply updated company config (name, theme, custom crew, appearance overrides). */
+	private homeSpot(deskIndex: number, id: string): { x: number; y: number; hasDesk: boolean } {
+		if (deskIndex >= 0 && deskIndex < DESKS.length) {
+			const d = DESKS[deskIndex];
+			return { x: d.seatX, y: d.seatY, hasDesk: true };
+		}
+		const spot = LOUNGE_SPOTS[hashStr(id) % LOUNGE_SPOTS.length];
+		return { x: spot.x, y: spot.y, hasDesk: false };
+	}
+
+	/** Apply updated company config (name, theme, skyMode, custom crew, appearance overrides). */
 	setConfig(next: CompanyConfig): void {
 		this.config = cloneConfig(next);
 		this.rebuildAgents();
@@ -203,7 +239,7 @@ export class OfficeEngine {
 					return i;
 				}
 			}
-			return next.length % DESKS.length;
+			return -1;
 		};
 
 		const pushAgent = (
@@ -214,11 +250,11 @@ export class OfficeEngine {
 			baseLook: { hair: HairStyle; shirt: string; skin: string; glasses: boolean },
 			model?: string
 		) => {
-			if (next.length >= DESKS.length) return;
+			if (next.length >= MAX_DESKS) return;
 			const old = prev.get(id);
 			const ov = this.config.overrides[id];
 			const deskIndex = takeDesk(old?.deskIndex);
-			const desk = DESKS[deskIndex];
+			const home = this.homeSpot(deskIndex, id);
 			const role = ov?.role ?? baseRole;
 			const hair = ov?.hair ?? baseLook.hair;
 			const shirt = ov?.shirt ?? baseLook.shirt;
@@ -236,10 +272,11 @@ export class OfficeEngine {
 				old.skin = skin;
 				old.glasses = glasses;
 				if (old.seated) {
-					old.x = desk.seatX;
-					old.y = desk.seatY;
-					old.targetX = desk.seatX;
-					old.targetY = desk.seatY;
+					old.x = home.x;
+					old.y = home.y;
+					old.targetX = home.x;
+					old.targetY = home.y;
+					old.waypoints = [];
 				}
 				next.push(old);
 				return;
@@ -251,12 +288,13 @@ export class OfficeEngine {
 				source,
 				model,
 				deskIndex,
-				x: desk.seatX,
-				y: desk.seatY,
-				targetX: desk.seatX,
-				targetY: desk.seatY,
-				facing: 'up',
-				seated: true,
+				x: home.x,
+				y: home.y,
+				targetX: home.x,
+				targetY: home.y,
+				waypoints: [],
+				facing: home.hasDesk ? 'up' : 'down',
+				seated: home.hasDesk,
 				hasMug: false,
 				mood: 'idle',
 				toolKind: 'general',
@@ -286,7 +324,7 @@ export class OfficeEngine {
 			);
 		}
 
-		// 2. Custom company employees fill remaining desks (or default starter crew when no live agents).
+		// 2. Custom company employees fill remaining desks.
 		for (const emp of this.config.customEmployees) {
 			if (next.some((a) => a.id === emp.id)) continue;
 			pushAgent(emp.id, emp.name, 'custom', emp.role, {
@@ -312,32 +350,40 @@ export class OfficeEngine {
 	private ensureAgent(agentId: string, agentName?: string): PixelAgent {
 		const existing = this.agents.find((a) => a.id === agentId);
 		if (existing) {
-			if (agentName && existing.name === existing.id) existing.name = agentName;
+			if (
+				agentName &&
+				agentName !== 'Helper' &&
+				(existing.name === existing.id || existing.name === 'Helper')
+			) {
+				existing.name = agentName;
+			}
 			return existing;
 		}
 		const role = inferRole(agentName || agentId);
-		const look = appearanceFor(agentId, role);
-		const used = new Set(this.agents.map((a) => a.deskIndex));
-		let deskIndex = 0;
+		const ov = this.config.overrides[agentId];
+		const baseLook = appearanceFor(agentId, role);
+		const used = new Set(this.agents.map((a) => a.deskIndex).filter((d) => d >= 0));
+		let deskIndex = -1;
 		for (let i = 0; i < DESKS.length; i++) {
 			if (!used.has(i)) {
 				deskIndex = i;
 				break;
 			}
 		}
-		const desk = DESKS[deskIndex];
+		const home = this.homeSpot(deskIndex, agentId);
 		const agent: PixelAgent = {
 			id: agentId,
 			name: agentName || agentId,
-			role,
+			role: ov?.role ?? role,
 			source: agentId.startsWith('local:') ? 'local' : 'cloud',
 			deskIndex,
-			x: desk.seatX,
-			y: desk.seatY,
-			targetX: desk.seatX,
-			targetY: desk.seatY,
-			facing: 'up',
-			seated: true,
+			x: home.x,
+			y: home.y,
+			targetX: home.x,
+			targetY: home.y,
+			waypoints: [],
+			facing: home.hasDesk ? 'up' : 'down',
+			seated: home.hasDesk,
 			hasMug: false,
 			mood: 'idle',
 			toolKind: 'general',
@@ -347,16 +393,35 @@ export class OfficeEngine {
 			runsDone: 0,
 			toolsUsed: 0,
 			activeRuns: [],
-			...look
+			hair: ov?.hair ?? baseLook.hair,
+			shirt: ov?.shirt ?? baseLook.shirt,
+			skin: ov?.skin ?? baseLook.skin,
+			glasses: ov?.glasses ?? baseLook.glasses
 		};
 		this.agents.push(agent);
 		return agent;
 	}
 
+	/** Route an agent smoothly using the office aisle so they walk around desks instead of through them. */
+	private routeTo(agent: PixelAgent, tx: number, ty: number): void {
+		const path: { x: number; y: number }[] = [];
+		const fromDeskArea = agent.x > AISLE_X + 6;
+		const toDeskArea = tx > AISLE_X + 6;
+		if (fromDeskArea && !toDeskArea) {
+			path.push({ x: AISLE_X, y: agent.y });
+			if (Math.abs(ty - agent.y) > 8) path.push({ x: AISLE_X, y: ty });
+		} else if (!fromDeskArea && toDeskArea) {
+			if (Math.abs(ty - agent.y) > 8) path.push({ x: AISLE_X, y: ty });
+		}
+		path.push({ x: tx, y: ty });
+		agent.waypoints = path;
+		agent.targetX = path[0].x;
+		agent.targetY = path[0].y;
+	}
+
 	private sendToDesk(agent: PixelAgent): void {
-		const desk = DESKS[agent.deskIndex] ?? DESKS[0];
-		agent.targetX = desk.seatX;
-		agent.targetY = desk.seatY;
+		const home = this.homeSpot(agent.deskIndex, agent.id);
+		this.routeTo(agent, home.x, home.y);
 		agent.hasMug = false;
 	}
 
@@ -364,7 +429,8 @@ export class OfficeEngine {
 		agent: PixelAgent,
 		summary: string,
 		tone: ActivityEntry['tone'],
-		at: number
+		at: number,
+		simulated = false
 	): void {
 		this.activity.unshift({
 			id: `a-${++actSeq}`,
@@ -372,9 +438,10 @@ export class OfficeEngine {
 			agentId: agent.id,
 			agentName: agent.name,
 			summary,
-			tone
+			tone,
+			...(simulated ? { simulated: true } : {})
 		});
-		if (this.activity.length > 40) this.activity.length = 40;
+		if (this.activity.length > 50) this.activity.length = 50;
 	}
 
 	private burstParticles(
@@ -387,29 +454,33 @@ export class OfficeEngine {
 		for (let i = 0; i < count; i++) {
 			const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.5;
 			const speed = kind === 'confetti' ? 22 + Math.random() * 28 : 10 + Math.random() * 14;
+			const rises = kind === 'steam' || kind === 'smoke' || kind === 'heart';
 			this.particles.push({
 				x,
 				y,
-				vx:
-					kind === 'steam' || kind === 'smoke'
-						? (Math.random() - 0.5) * 6
-						: Math.cos(angle) * speed,
-				vy:
-					kind === 'steam' || kind === 'smoke'
-						? -10 - Math.random() * 10
-						: -Math.abs(Math.sin(angle) * speed) - (kind === 'confetti' ? 14 : 6),
+				vx: rises ? (Math.random() - 0.5) * 8 : Math.cos(angle) * speed,
+				vy: rises
+					? -10 - Math.random() * 10
+					: -Math.abs(Math.sin(angle) * speed) - (kind === 'confetti' ? 14 : 6),
 				life: 0,
-				maxLife: kind === 'confetti' ? 1200 + Math.random() * 500 : 750 + Math.random() * 350,
+				maxLife:
+					kind === 'confetti'
+						? 1200 + Math.random() * 500
+						: kind === 'heart'
+							? 1000
+							: 750 + Math.random() * 350,
 				color:
 					colorOverride ??
 					(kind === 'confetti'
 						? CONFETTI_COLORS[i % CONFETTI_COLORS.length]
-						: kind === 'smoke'
-							? '#ff6b6b'
-							: kind === 'steam'
-								? '#ffffff'
-								: '#ffd93d'),
-				size: kind === 'confetti' ? 3 : 2,
+						: kind === 'heart'
+							? '#ff6b9d'
+							: kind === 'smoke'
+								? '#ff6b6b'
+								: kind === 'steam'
+									? '#ffffff'
+									: '#ffd93d'),
+				size: kind === 'confetti' || kind === 'heart' ? 3 : 2,
 				kind
 			});
 		}
@@ -418,27 +489,47 @@ export class OfficeEngine {
 		}
 	}
 
+	private rememberSettledChild(runId: string): void {
+		this.settledChildRuns.add(runId);
+		if (this.settledChildRuns.size > 64) {
+			const first = this.settledChildRuns.values().next().value;
+			if (first !== undefined) this.settledChildRuns.delete(first);
+		}
+	}
+
 	/** React to one live `ExtAgentEvent` from host or simulator. */
-	handleEvent(ev: ExtAgentEvent): void {
+	handleEvent(ev: ExtAgentEvent, opts?: { simulated?: boolean }): void {
 		const now = this.clock;
 		const at = ev.at || Date.now();
+		const simulated = Boolean(opts?.simulated);
 		const agent = this.ensureAgent(ev.agentId, ev.agentName);
 		this.runOwners.set(ev.runId, agent.id);
+		if (ev.parentRunId) this.childRuns.set(ev.runId, agent.id);
 
 		switch (ev.kind) {
 			case 'run.started': {
-				if (!agent.activeRuns.includes(ev.runId)) agent.activeRuns.push(ev.runId);
+				const alreadyActive = agent.activeRuns.includes(ev.runId);
+				if (!alreadyActive) agent.activeRuns.push(ev.runId);
 				this.sendToDesk(agent);
 				agent.mood = 'thinking';
-				agent.taskText = ev.text || 'Working on a request';
-				agent.bubbleText = ev.text ? ev.text.slice(0, 26) : 'On it!';
+				if (ev.text) {
+					agent.taskText = ev.text;
+					agent.bubbleText = ev.text.slice(0, 26);
+				} else if (!alreadyActive || !agent.taskText) {
+					agent.taskText = 'Working on a request';
+					agent.bubbleText = 'On it!';
+				}
 				agent.moodUntil = 0;
-				this.logActivity(
-					agent,
-					ev.text ? `Started: ${ev.text.slice(0, 64)}` : 'Started a new run',
-					'work',
-					at
-				);
+				// Avoid logging a duplicate generic line when spawn.started already logged this child run.
+				if (!alreadyActive || ev.text) {
+					this.logActivity(
+						agent,
+						ev.text ? `Started: ${ev.text.slice(0, 64)}` : 'Started a new run',
+						'work',
+						at,
+						simulated
+					);
+				}
 				break;
 			}
 			case 'text.delta': {
@@ -461,7 +552,7 @@ export class OfficeEngine {
 				agent.moodUntil = 0;
 				this.serverPulse = 1;
 				this.burstParticles(agent.x, agent.y - 18, 'spark', 4, '#6bcb77');
-				this.logActivity(agent, `Using ${ev.tool ?? 'tool'}`, 'work', at);
+				this.logActivity(agent, `Using ${ev.tool ?? 'tool'}`, 'work', at, simulated);
 				break;
 			}
 			case 'tool.finished': {
@@ -483,7 +574,8 @@ export class OfficeEngine {
 					agent,
 					`Error in ${ev.tool ?? 'tool'}${ev.text ? `: ${ev.text.slice(0, 50)}` : ''}`,
 					'err',
-					at
+					at,
+					simulated
 				);
 				break;
 			}
@@ -492,20 +584,21 @@ export class OfficeEngine {
 				const child = this.ensureAgent(childId, ev.childAgentId || 'Helper');
 				if (ev.childRunId) {
 					this.runOwners.set(ev.childRunId, child.id);
+					this.childRuns.set(ev.childRunId, child.id);
 					if (!child.activeRuns.includes(ev.childRunId)) child.activeRuns.push(ev.childRunId);
 				}
 				this.sendToDesk(child);
 				child.mood = 'thinking';
 				child.taskText = ev.text || 'Helping teammate';
-				child.bubbleText = ev.text ? ev.text.slice(0, 22) : 'On it!';
+				child.bubbleText = ev.text ? ev.text.slice(0, 26) : 'On it!';
 				child.moodUntil = 0;
-				const childDesk = DESKS[child.deskIndex] ?? DESKS[0];
+				const childHome = this.homeSpot(child.deskIndex, child.id);
 				this.couriers.push({
 					id: `c-${++actSeq}`,
 					fromX: agent.x,
 					fromY: agent.y - 10,
-					toX: childDesk.seatX,
-					toY: childDesk.seatY - 10,
+					toX: childHome.x,
+					toY: childHome.y - 10,
 					progress: 0,
 					color: '#ffd93d',
 					label: ev.text?.slice(0, 14) || 'task'
@@ -514,20 +607,31 @@ export class OfficeEngine {
 					agent,
 					`Handed task to ${child.name}${ev.text ? `: ${ev.text.slice(0, 48)}` : ''}`,
 					'work',
-					at
+					at,
+					simulated
 				);
 				break;
 			}
 			case 'spawn.finished': {
-				const childOwnerId = ev.childRunId ? this.runOwners.get(ev.childRunId) : ev.childAgentId;
+				const childOwnerId =
+					ev.childAgentId ||
+					(ev.childRunId
+						? (this.childRuns.get(ev.childRunId) ?? this.runOwners.get(ev.childRunId))
+						: undefined);
 				const child = childOwnerId ? this.agents.find((a) => a.id === childOwnerId) : undefined;
+				const alreadyCounted = Boolean(ev.childRunId && this.settledChildRuns.has(ev.childRunId));
+				if (ev.childRunId) {
+					this.childRuns.delete(ev.childRunId);
+					this.runOwners.delete(ev.childRunId);
+					this.settledChildRuns.delete(ev.childRunId);
+				}
 				if (child) {
 					if (ev.childRunId) child.activeRuns = child.activeRuns.filter((r) => r !== ev.childRunId);
 					const ok = ev.status !== 'failed' && ev.status !== 'cancelled';
 					child.mood = ok ? 'celebrate' : 'error';
 					child.bubbleText = ok ? 'Done!' : 'Stopped';
 					child.moodUntil = now + 2600;
-					if (ok) {
+					if (ok && !alreadyCounted) {
 						child.runsDone++;
 						this.burstParticles(child.x, child.y - 18, 'confetti', 8);
 					}
@@ -545,7 +649,8 @@ export class OfficeEngine {
 						child,
 						ok ? `Finished subtask for ${agent.name}` : `Subtask ${ev.status ?? 'stopped'}`,
 						ok ? 'ok' : 'err',
-						at
+						at,
+						simulated
 					);
 				}
 				break;
@@ -560,20 +665,22 @@ export class OfficeEngine {
 					agent,
 					`Waiting for approval${ev.tool ? ` (${ev.tool})` : ''}`,
 					'warn',
-					at
+					at,
+					simulated
 				);
 				break;
 			}
 			case 'question.asked': {
 				agent.mood = 'waiting';
-				agent.bubbleText = ev.text ? `? ${ev.text.slice(0, 20)}` : 'Quick question?';
+				agent.bubbleText = ev.text ? `? ${ev.text.slice(0, 22)}` : 'Quick question?';
 				agent.moodUntil = 0;
 				this.bellPulse = 1;
 				this.logActivity(
 					agent,
 					`Asked: ${ev.text ? ev.text.slice(0, 60) : 'Waiting for answer'}`,
 					'warn',
-					at
+					at,
+					simulated
 				);
 				break;
 			}
@@ -588,7 +695,8 @@ export class OfficeEngine {
 					agent,
 					ev.kind === 'approval.decided' ? 'Approval handled — resuming' : 'Question answered',
 					'ok',
-					at
+					at,
+					simulated
 				);
 				break;
 			}
@@ -603,12 +711,15 @@ export class OfficeEngine {
 					agent,
 					`Created output${ev.text ? `: ${ev.text.slice(0, 48)}` : ''}`,
 					'ok',
-					at
+					at,
+					simulated
 				);
 				break;
 			}
 			case 'run.finished': {
 				agent.activeRuns = agent.activeRuns.filter((r) => r !== ev.runId);
+				this.runOwners.delete(ev.runId);
+				const isChild = Boolean(ev.parentRunId) || this.childRuns.has(ev.runId);
 				const failed = ev.status === 'failed' || ev.status === 'budget';
 				const cancelled = ev.status === 'cancelled';
 				if (failed) {
@@ -616,33 +727,40 @@ export class OfficeEngine {
 					agent.bubbleText = ev.status === 'budget' ? 'Out of budget!' : 'Run failed';
 					agent.moodUntil = now + 3200;
 					this.burstParticles(agent.x, agent.y - 18, 'smoke', 7, '#ff6b6b');
-					this.logActivity(agent, `Run ${ev.status}`, 'err', at);
+					this.logActivity(agent, `Run ${ev.status}`, 'err', at, simulated);
 				} else if (cancelled) {
 					agent.mood = 'idle';
 					agent.bubbleText = 'Paused';
 					agent.moodUntil = now + 1500;
-					this.logActivity(agent, 'Run stopped', 'neutral', at);
+					this.logActivity(agent, 'Run stopped', 'neutral', at, simulated);
 				} else {
 					agent.runsDone++;
-					this.config.shipped++;
+					if (isChild) {
+						this.rememberSettledChild(ev.runId);
+					} else if (!simulated) {
+						this.config.shipped++;
+						this.seedStickyNotes();
+					}
 					agent.mood = 'celebrate';
-					agent.bubbleText = 'Shipped!';
+					agent.bubbleText = isChild ? 'Subtask done!' : 'Shipped!';
 					agent.moodUntil = now + 3400;
-					this.burstParticles(agent.x, agent.y - 20, 'confetti', 14);
-					this.seedStickyNotes();
-					this.logActivity(
-						agent,
-						ev.text ? `Shipped: ${ev.text.slice(0, 56)}` : 'Finished run!',
-						'ok',
-						at
-					);
+					this.burstParticles(agent.x, agent.y - 20, 'confetti', isChild ? 8 : 14);
+					if (!isChild) {
+						this.logActivity(
+							agent,
+							ev.text ? `Shipped: ${ev.text.slice(0, 56)}` : 'Finished run!',
+							'ok',
+							at,
+							simulated
+						);
+					}
 				}
 				break;
 			}
 		}
 	}
 
-	/** Advance animation physics, coffee breaks, couriers, and particles by `dtMs`. */
+	/** Advance animation physics, aisle walking, coffee breaks, couriers, and particles by `dtMs`. */
 	tick(dtMs: number): void {
 		const dt = Math.min(100, Math.max(0, dtMs));
 		this.clock += dt;
@@ -670,26 +788,50 @@ export class OfficeEngine {
 
 		// Update agents.
 		for (const a of this.agents) {
-			const dx = a.targetX - a.x;
-			const dy = a.targetY - a.y;
-			const dist = Math.hypot(dx, dy);
-			if (dist > 1.2) {
-				const speed = a.activeRuns.length > 0 ? 78 : 34;
-				const step = Math.min(dist, speed * sec);
-				a.x += (dx / dist) * step;
-				a.y += (dy / dist) * step;
-				a.seated = false;
-				a.walkPhase += sec * (a.activeRuns.length > 0 ? 12 : 7);
-				if (Math.abs(dx) > Math.abs(dy)) a.facing = dx > 0 ? 'right' : 'left';
-				else a.facing = dy > 0 ? 'down' : 'up';
-			} else {
+			let remain = (a.activeRuns.length > 0 ? 78 : 36) * sec;
+			let moved = false;
+
+			while (remain > 0) {
+				const dx = a.targetX - a.x;
+				const dy = a.targetY - a.y;
+				const dist = Math.hypot(dx, dy);
+				if (dist > 1.2) {
+					const step = Math.min(dist, remain);
+					a.x += (dx / dist) * step;
+					a.y += (dy / dist) * step;
+					remain -= step;
+					moved = true;
+					a.seated = false;
+					if (Math.abs(dx) > Math.abs(dy)) a.facing = dx > 0 ? 'right' : 'left';
+					else a.facing = dy > 0 ? 'down' : 'up';
+					if (dist - step <= 1.2 && a.waypoints.length > 1) {
+						a.waypoints.shift();
+						a.targetX = a.waypoints[0].x;
+						a.targetY = a.waypoints[0].y;
+						continue;
+					}
+					break;
+				}
 				a.x = a.targetX;
 				a.y = a.targetY;
-				const desk = DESKS[a.deskIndex] ?? DESKS[0];
-				const atDesk = Math.hypot(a.x - desk.seatX, a.y - desk.seatY) < 2;
+				if (a.waypoints.length > 1) {
+					a.waypoints.shift();
+					a.targetX = a.waypoints[0].x;
+					a.targetY = a.waypoints[0].y;
+					continue;
+				}
+				a.waypoints = [];
+				break;
+			}
+
+			if (moved) {
+				a.walkPhase += sec * (a.activeRuns.length > 0 ? 12 : 7);
+			} else {
+				const home = this.homeSpot(a.deskIndex, a.id);
+				const atDesk = home.hasDesk && Math.hypot(a.x - home.x, a.y - home.y) < 2;
 				a.seated = atDesk;
 				a.facing = atDesk ? 'up' : 'down';
-				if (!atDesk && Math.hypot(a.x - COFFEE_SPOT.x, a.y - COFFEE_SPOT.y) < 10) {
+				if (!atDesk && Math.hypot(a.x - COFFEE_SPOT.x, a.y - COFFEE_SPOT.y) < 12) {
 					a.hasMug = true;
 				}
 			}
@@ -703,7 +845,8 @@ export class OfficeEngine {
 				} else {
 					a.mood = 'idle';
 					a.bubbleText = undefined;
-					if (!a.seated) this.sendToDesk(a);
+					const home = this.homeSpot(a.deskIndex, a.id);
+					if (Math.hypot(a.x - home.x, a.y - home.y) > 2) this.sendToDesk(a);
 				}
 			}
 
@@ -718,8 +861,11 @@ export class OfficeEngine {
 						a.bubbleText = Math.random() < 0.6 ? 'Coffee break' : 'Stretching';
 						a.moodUntil = this.clock + 5500;
 						const spot = Math.random() < 0.6 ? COFFEE_SPOT : COOLER_SPOT;
-						a.targetX = spot.x + (Math.random() - 0.5) * 14;
-						a.targetY = spot.y + (Math.random() - 0.5) * 8;
+						this.routeTo(
+							a,
+							spot.x + (Math.random() - 0.5) * 12,
+							spot.y + (Math.random() - 0.5) * 8
+						);
 					}
 				}
 			}
@@ -760,12 +906,62 @@ export class OfficeEngine {
 		return { working, waiting, total: this.agents.length };
 	}
 
-	/** Add a custom pixel employee to the company. */
-	addCustomEmployee(name: string, role: AgentRole): CustomEmployee {
+	/** True when at least one desk slot is free for hiring a custom employee. */
+	canHire(): boolean {
+		return this.agents.length < MAX_DESKS;
+	}
+
+	/** Send an idle agent (or the specified idle agent) for a coffee break. */
+	sendForCoffee(agentId?: string): PixelAgent | null {
+		const target = agentId
+			? this.agents.find((a) => a.id === agentId && a.activeRuns.length === 0)
+			: this.agents.find((a) => a.mood === 'idle' && a.activeRuns.length === 0);
+		if (!target) return null;
+		target.mood = 'coffee';
+		target.bubbleText = 'Coffee break';
+		target.moodUntil = this.clock + 6000;
+		this.routeTo(
+			target,
+			COFFEE_SPOT.x + (Math.random() - 0.5) * 10,
+			COFFEE_SPOT.y + (Math.random() - 0.5) * 6
+		);
+		this.burstParticles(COFFEE_SPOT.x - 6, COFFEE_SPOT.y - 12, 'steam', 4);
+		return target;
+	}
+
+	/** Give an agent a quick morale cheer without altering persisted stats. */
+	cheerAgent(agentId: string): boolean {
+		const a = this.agents.find((x) => x.id === agentId);
+		if (!a) return false;
+		if (a.activeRuns.length === 0) {
+			a.mood = 'celebrate';
+			a.bubbleText = 'Woohoo!';
+			a.moodUntil = this.clock + 2400;
+		}
+		this.burstParticles(a.x, a.y - 20, 'confetti', 10);
+		return true;
+	}
+
+	/** Ring the approval bell and return the first waiting agent id (if any). */
+	ringBell(): string | null {
+		this.bellPulse = 1;
+		this.burstParticles(BELL_SPOT.x, BELL_SPOT.y - 10, 'star', 6, '#ffd93d');
+		return this.agents.find((a) => a.mood === 'waiting')?.id ?? null;
+	}
+
+	/** Pet the office cat curled on the rug corner! */
+	petCat(): void {
+		this.catPurrUntil = this.clock + 2800;
+		this.burstParticles(CAT_SPOT.x, CAT_SPOT.y - 10, 'heart', 4, '#ff6b9d');
+	}
+
+	/** Add a custom pixel employee to the company (returns null if all 8 desks are full). */
+	addCustomEmployee(name: string, role: AgentRole): CustomEmployee | null {
+		if (!this.canHire()) return null;
 		const trimmed = name.trim() || 'Teammate';
 		const id = `custom-${Date.now().toString(36)}-${Math.floor(Math.random() * 999)}`;
 		const look = appearanceFor(id, role);
-		const emp: CustomEmployee = { id, name: trimmed, role, ...look };
+		const emp: CustomEmployee = { id, name: trimmed.slice(0, 28), role, ...look };
 		this.config.customEmployees = [...this.config.customEmployees, emp];
 		this.rebuildAgents();
 		return emp;
@@ -778,14 +974,20 @@ export class OfficeEngine {
 		this.rebuildAgents();
 	}
 
-	/** Customize appearance or role for any agent (live or custom). */
+	/** Customize appearance, role, or (for custom crew) name for any agent. */
 	customizeAgent(
 		id: string,
 		patch: Partial<Pick<CustomEmployee, 'name' | 'role' | 'hair' | 'shirt' | 'skin' | 'glasses'>>
 	): void {
 		const custom = this.config.customEmployees.find((e) => e.id === id);
 		if (custom) {
-			Object.assign(custom, patch);
+			const clean: typeof patch = { ...patch };
+			if (typeof clean.name === 'string') {
+				const trimmed = clean.name.trim().slice(0, 28);
+				if (trimmed) clean.name = trimmed;
+				else delete clean.name;
+			}
+			Object.assign(custom, clean);
 		} else {
 			const lookPatch = { ...patch };
 			delete lookPatch.name;
@@ -794,7 +996,7 @@ export class OfficeEngine {
 		this.rebuildAgents();
 	}
 
-	/** Trigger an interactive demo sequence so users can test reactions anytime. */
+	/** Trigger an interactive demo sequence without inflating real persisted shipped stats. */
 	scheduleDemo(
 		kind: 'sprint' | 'spawn' | 'approval' | 'party',
 		schedule: (fn: () => void, ms: number) => void
@@ -805,59 +1007,75 @@ export class OfficeEngine {
 		const second = crew[1] ?? lead;
 		const third = crew[2] ?? second;
 		const runId = `demo-${Date.now().toString(36)}`;
+		const sim = { simulated: true } as const;
 
 		if (kind === 'sprint') {
-			this.handleEvent({
-				kind: 'run.started',
-				runId,
-				agentId: lead.id,
-				agentName: lead.name,
-				text: 'Ship Q4 roadmap update',
-				at: Date.now()
-			});
+			this.handleEvent(
+				{
+					kind: 'run.started',
+					runId,
+					agentId: lead.id,
+					agentName: lead.name,
+					text: 'Ship Q4 roadmap update',
+					at: Date.now()
+				},
+				sim
+			);
 			schedule(
 				() =>
-					this.handleEvent({
-						kind: 'tool.started',
-						runId,
-						agentId: lead.id,
-						tool: 'read_note',
-						at: Date.now()
-					}),
+					this.handleEvent(
+						{
+							kind: 'tool.started',
+							runId,
+							agentId: lead.id,
+							tool: 'read_note',
+							at: Date.now()
+						},
+						sim
+					),
 				700
 			);
 			schedule(
 				() =>
-					this.handleEvent({
-						kind: 'tool.finished',
-						runId,
-						agentId: lead.id,
-						tool: 'read_note',
-						at: Date.now()
-					}),
+					this.handleEvent(
+						{
+							kind: 'tool.finished',
+							runId,
+							agentId: lead.id,
+							tool: 'read_note',
+							at: Date.now()
+						},
+						sim
+					),
 				1700
 			);
 			schedule(
 				() =>
-					this.handleEvent({
-						kind: 'text.delta',
-						runId,
-						agentId: lead.id,
-						text: 'Drafting summary...',
-						at: Date.now()
-					}),
+					this.handleEvent(
+						{
+							kind: 'text.delta',
+							runId,
+							agentId: lead.id,
+							text: 'Drafting summary...',
+							at: Date.now()
+						},
+						sim
+					),
 				2000
 			);
 			schedule(
 				() =>
-					this.handleEvent({
-						kind: 'run.finished',
-						runId,
-						agentId: lead.id,
-						status: 'done',
-						text: 'Roadmap updated',
-						at: Date.now()
-					}),
+					this.handleEvent(
+						{
+							kind: 'run.finished',
+							runId,
+							agentId: lead.id,
+							status: 'done',
+							text: 'Roadmap updated',
+							at: Date.now()
+						},
+						sim
+					),
 				3600
 			);
 			return;
@@ -866,160 +1084,199 @@ export class OfficeEngine {
 		if (kind === 'spawn') {
 			const childRun1 = `${runId}-c1`;
 			const childRun2 = `${runId}-c2`;
-			this.handleEvent({
-				kind: 'run.started',
-				runId,
-				agentId: lead.id,
-				text: 'Coordinate launch prep',
-				at: Date.now()
-			});
+			this.handleEvent(
+				{
+					kind: 'run.started',
+					runId,
+					agentId: lead.id,
+					text: 'Coordinate launch prep',
+					at: Date.now()
+				},
+				sim
+			);
 			schedule(
 				() =>
-					this.handleEvent({
-						kind: 'spawn.started',
-						runId,
-						agentId: lead.id,
-						childRunId: childRun1,
-						childAgentId: second.id,
-						text: 'Audit build & tests',
-						at: Date.now()
-					}),
+					this.handleEvent(
+						{
+							kind: 'spawn.started',
+							runId,
+							agentId: lead.id,
+							childRunId: childRun1,
+							childAgentId: second.id,
+							text: 'Audit build & tests',
+							at: Date.now()
+						},
+						sim
+					),
 				500
 			);
 			schedule(
 				() =>
-					this.handleEvent({
-						kind: 'spawn.started',
-						runId,
-						agentId: lead.id,
-						childRunId: childRun2,
-						childAgentId: third.id,
-						text: 'Research market notes',
-						at: Date.now()
-					}),
+					this.handleEvent(
+						{
+							kind: 'spawn.started',
+							runId,
+							agentId: lead.id,
+							childRunId: childRun2,
+							childAgentId: third.id,
+							text: 'Research market notes',
+							at: Date.now()
+						},
+						sim
+					),
 				900
 			);
 			schedule(
 				() =>
-					this.handleEvent({
-						kind: 'tool.started',
-						runId: childRun1,
-						agentId: second.id,
-						tool: 'run_tests',
-						at: Date.now()
-					}),
+					this.handleEvent(
+						{
+							kind: 'tool.started',
+							runId: childRun1,
+							agentId: second.id,
+							tool: 'run_tests',
+							at: Date.now()
+						},
+						sim
+					),
 				1400
 			);
 			schedule(
 				() =>
-					this.handleEvent({
-						kind: 'tool.started',
-						runId: childRun2,
-						agentId: third.id,
-						tool: 'web_search',
-						at: Date.now()
-					}),
+					this.handleEvent(
+						{
+							kind: 'tool.started',
+							runId: childRun2,
+							agentId: third.id,
+							tool: 'web_search',
+							at: Date.now()
+						},
+						sim
+					),
 				1600
 			);
 			schedule(
 				() =>
-					this.handleEvent({
-						kind: 'spawn.finished',
-						runId,
-						agentId: lead.id,
-						childRunId: childRun1,
-						childAgentId: second.id,
-						status: 'done',
-						at: Date.now()
-					}),
+					this.handleEvent(
+						{
+							kind: 'spawn.finished',
+							runId,
+							agentId: lead.id,
+							childRunId: childRun1,
+							childAgentId: second.id,
+							status: 'done',
+							at: Date.now()
+						},
+						sim
+					),
 				3100
 			);
 			schedule(
 				() =>
-					this.handleEvent({
-						kind: 'spawn.finished',
-						runId,
-						agentId: lead.id,
-						childRunId: childRun2,
-						childAgentId: third.id,
-						status: 'done',
-						at: Date.now()
-					}),
+					this.handleEvent(
+						{
+							kind: 'spawn.finished',
+							runId,
+							agentId: lead.id,
+							childRunId: childRun2,
+							childAgentId: third.id,
+							status: 'done',
+							at: Date.now()
+						},
+						sim
+					),
 				3600
 			);
 			schedule(
 				() =>
-					this.handleEvent({
-						kind: 'run.finished',
-						runId,
-						agentId: lead.id,
-						status: 'done',
-						text: 'Launch prep complete!',
-						at: Date.now()
-					}),
+					this.handleEvent(
+						{
+							kind: 'run.finished',
+							runId,
+							agentId: lead.id,
+							status: 'done',
+							text: 'Launch prep complete!',
+							at: Date.now()
+						},
+						sim
+					),
 				4300
 			);
 			return;
 		}
 
 		if (kind === 'approval') {
-			this.handleEvent({
-				kind: 'run.started',
-				runId,
-				agentId: second.id,
-				text: 'Update client proposal',
-				at: Date.now()
-			});
+			this.handleEvent(
+				{
+					kind: 'run.started',
+					runId,
+					agentId: second.id,
+					text: 'Update client proposal',
+					at: Date.now()
+				},
+				sim
+			);
 			schedule(
 				() =>
-					this.handleEvent({
-						kind: 'approval.requested',
-						runId,
-						agentId: second.id,
-						tool: 'write_note',
-						at: Date.now()
-					}),
+					this.handleEvent(
+						{
+							kind: 'approval.requested',
+							runId,
+							agentId: second.id,
+							tool: 'write_note',
+							at: Date.now()
+						},
+						sim
+					),
 				600
 			);
 			schedule(
 				() =>
-					this.handleEvent({
-						kind: 'approval.decided',
-						runId,
-						agentId: second.id,
-						tool: 'write_note',
-						at: Date.now()
-					}),
+					this.handleEvent(
+						{
+							kind: 'approval.decided',
+							runId,
+							agentId: second.id,
+							tool: 'write_note',
+							at: Date.now()
+						},
+						sim
+					),
 				3600
 			);
 			schedule(
 				() =>
-					this.handleEvent({
-						kind: 'run.finished',
-						runId,
-						agentId: second.id,
-						status: 'done',
-						text: 'Proposal saved',
-						at: Date.now()
-					}),
+					this.handleEvent(
+						{
+							kind: 'run.finished',
+							runId,
+							agentId: second.id,
+							status: 'done',
+							text: 'Proposal saved',
+							at: Date.now()
+						},
+						sim
+					),
 				4500
 			);
 			return;
 		}
 
-		// Party: everyone ships and celebrates!
+		// Party: everyone celebrates!
 		for (let i = 0; i < crew.length; i++) {
 			const a = crew[i];
 			schedule(
 				() =>
-					this.handleEvent({
-						kind: 'run.finished',
-						runId: `${runId}-${i}`,
-						agentId: a.id,
-						status: 'done',
-						text: 'Release shipped!',
-						at: Date.now()
-					}),
+					this.handleEvent(
+						{
+							kind: 'run.finished',
+							runId: `${runId}-${i}`,
+							agentId: a.id,
+							status: 'done',
+							text: 'Release shipped!',
+							at: Date.now()
+						},
+						sim
+					),
 				i * 220
 			);
 		}
@@ -1031,13 +1288,12 @@ function cloneConfig(c: CompanyConfig): CompanyConfig {
 		name: c.name,
 		tagline: c.tagline,
 		theme: c.theme,
+		skyMode: c.skyMode,
 		shipped: c.shipped,
 		customEmployees: c.customEmployees.map((e) => ({ ...e })),
 		overrides: Object.fromEntries(Object.entries(c.overrides).map(([k, v]) => [k, { ...v }]))
 	};
 }
-
-const THEMES = new Set<OfficeTheme>(['loft', 'studio', 'cyber', 'bunker']);
 
 export function serializeCompanyMarkdown(config: CompanyConfig): string {
 	const json = JSON.stringify(config, null, 2);
@@ -1047,7 +1303,7 @@ export function serializeCompanyMarkdown(config: CompanyConfig): string {
 		'',
 		config.tagline || 'Virtual pixel-art agent headquarters.',
 		'',
-		`- Theme: \`${config.theme}\``,
+		`- Theme: \`${config.theme}\` · Sky: \`${config.skyMode}\``,
 		`- Tasks shipped: **${config.shipped}**`,
 		`- Custom crew: ${config.customEmployees.map((e) => `${e.name} (${e.role})`).join(', ') || 'none'}`,
 		'',
@@ -1065,20 +1321,25 @@ export function parseCompanyMarkdown(text: string): CompanyConfig {
 	try {
 		const raw = JSON.parse(match[1]) as Partial<CompanyConfig>;
 		const theme: OfficeTheme =
-			typeof raw.theme === 'string' && THEMES.has(raw.theme as OfficeTheme)
+			typeof raw.theme === 'string' && VALID_THEMES.has(raw.theme as OfficeTheme)
 				? (raw.theme as OfficeTheme)
 				: base.theme;
+		const skyMode: SkyMode =
+			typeof raw.skyMode === 'string' && VALID_SKY_MODES.has(raw.skyMode as SkyMode)
+				? (raw.skyMode as SkyMode)
+				: base.skyMode;
 		const customEmployees = Array.isArray(raw.customEmployees)
 			? raw.customEmployees
 					.filter((e): e is CustomEmployee =>
 						Boolean(e && typeof e.id === 'string' && typeof e.name === 'string')
 					)
-					.slice(0, 8)
+					.slice(0, MAX_DESKS)
 					.map((e) => ({
 						id: e.id,
 						name: e.name.slice(0, 28),
-						role: e.role || 'coder',
-						hair: ((Number(e.hair) || 0) % 6) as HairStyle,
+						role:
+							typeof e.role === 'string' && VALID_ROLES.has(e.role as AgentRole) ? e.role : 'coder',
+						hair: ((((Math.floor(Number(e.hair)) || 0) % 6) + 6) % 6) as HairStyle,
 						shirt: typeof e.shirt === 'string' ? e.shirt : SHIRT_PALETTE[0],
 						skin: typeof e.skin === 'string' ? e.skin : SKIN_PALETTE[0],
 						glasses: Boolean(e.glasses)
@@ -1089,6 +1350,7 @@ export function parseCompanyMarkdown(text: string): CompanyConfig {
 				typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim().slice(0, 32) : base.name,
 			tagline: typeof raw.tagline === 'string' ? raw.tagline.trim().slice(0, 80) : base.tagline,
 			theme,
+			skyMode,
 			shipped:
 				typeof raw.shipped === 'number' && Number.isFinite(raw.shipped)
 					? Math.max(0, Math.floor(raw.shipped))

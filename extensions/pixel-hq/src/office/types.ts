@@ -1,5 +1,7 @@
 export type OfficeTheme = 'loft' | 'studio' | 'cyber' | 'bunker';
 
+export type SkyMode = 'auto' | 'day' | 'night';
+
 export type AgentRole = 'lead' | 'coder' | 'researcher' | 'writer' | 'ops' | 'designer';
 
 export type AgentMood =
@@ -23,6 +25,7 @@ export interface CompanyConfig {
 	name: string;
 	tagline: string;
 	theme: OfficeTheme;
+	skyMode: SkyMode;
 	shipped: number;
 	customEmployees: CustomEmployee[];
 	/** Per-agent appearance overrides keyed by agent id (for real synced agents too). */
@@ -40,17 +43,24 @@ export interface DeskSlot {
 	seatY: number;
 }
 
+export interface Waypoint {
+	x: number;
+	y: number;
+}
+
 export interface PixelAgent {
 	id: string;
 	name: string;
 	role: AgentRole;
 	source: 'cloud' | 'local' | 'custom';
 	model?: string;
+	/** Desk slot index (0..7), or -1 if standing in the lounge when all desks are full. */
 	deskIndex: number;
 	x: number;
 	y: number;
 	targetX: number;
 	targetY: number;
+	waypoints: Waypoint[];
 	facing: 'down' | 'up' | 'left' | 'right';
 	seated: boolean;
 	hasMug: boolean;
@@ -91,7 +101,7 @@ export interface Particle {
 	maxLife: number;
 	color: string;
 	size: number;
-	kind: 'confetti' | 'spark' | 'steam' | 'smoke' | 'star';
+	kind: 'confetti' | 'spark' | 'steam' | 'smoke' | 'star' | 'heart';
 }
 
 export interface ActivityEntry {
@@ -101,4 +111,5 @@ export interface ActivityEntry {
 	agentName: string;
 	summary: string;
 	tone: 'neutral' | 'work' | 'warn' | 'ok' | 'err';
+	simulated?: boolean;
 }

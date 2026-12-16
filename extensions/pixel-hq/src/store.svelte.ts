@@ -5,11 +5,23 @@ import {
 	parseCompanyMarkdown,
 	serializeCompanyMarkdown
 } from './office/engine';
-import type { AgentRole, CustomEmployee, HairStyle, OfficeTheme, PixelAgent } from './office/types';
+import { playOfficeSfx } from './office/sfx';
+import type {
+	AgentRole,
+	CustomEmployee,
+	HairStyle,
+	OfficeTheme,
+	PixelAgent,
+	SkyMode
+} from './office/types';
 
 export const ROOT_FOLDER = 'PixelHQ';
 export const COMPANY_FILE = 'company.md';
 export const COMPANY_PATH = `${ROOT_FOLDER}/${COMPANY_FILE}`;
+
+interface DevicePrefs {
+	sfx?: boolean;
+}
 
 function isVaultLocked(err: unknown): boolean {
 	return err instanceof Error && err.name === 'VaultLockedError';
@@ -21,7 +33,10 @@ export class PixelHqStore {
 	/** Increments whenever non-canvas UI (badges, inspector, feed, studio) should refresh. */
 	version = $state(0);
 	selectedId = $state<string | null>(null);
+	hoveredId = $state<string | null>(null);
 	studioOpen = $state(false);
+	activityFilter = $state<'all' | 'selected'>('all');
+	sfxEnabled = $state(false);
 	locked = $state(false);
 	loaded = $state(false);
 	error = $state<string | null>(null);
@@ -35,6 +50,7 @@ export class PixelHqStore {
 	private lastSavedText = '';
 	private lastFingerprint = '';
 	private lastFrameMs = 0;
+	private preLoadShipped = 0;
 	private disposed = false;
 
 	constructor(host: ExtensionHost) {
@@ -63,31 +79,54 @@ export class PixelHqStore {
 				this.host.agents.onEvent((ev) => {
 					const beforeShipped = this.engine.config.shipped;
 					this.engine.handleEvent(ev);
-					if (this.engine.config.shipped !== beforeShipped) {
+					const delta = this.engine.config.shipped - beforeShipped;
+					if (delta > 0) {
+						if (!this.loaded) this.preLoadShipped += delta;
 						this.scheduleSave();
+					}
+					if (this.sfxEnabled) {
+						if (ev.kind === 'approval.requested' || ev.kind === 'question.asked') {
+							playOfficeSfx('bell');
+						} else if (ev.kind === 'tool.error') {
+							playOfficeSfx('error');
+						} else if (ev.kind === 'run.finished') {
+							if (ev.status === 'failed' || ev.status === 'budget') playOfficeSfx('error');
+							else if (ev.status !== 'cancelled' && delta > 0) playOfficeSfx('ship');
+						}
 					}
 					this.bump();
 				})
 			);
 		}
 
-		// 2. Sync company note across devices/edits.
+		// 2. Sync company note across devices/edits (never clobbering pending local saves).
 		this.cleanups.push(
 			this.host.notes.onChanged(() => {
-				if (!this.saving) void this.loadConfig();
+				if (!this.saving && !this.saveTimer) void this.loadConfig();
 			})
 		);
 
+		void this.loadPrefs();
 		void this.loadConfig();
 		this.bump();
+	}
+
+	private async loadPrefs(): Promise<void> {
+		try {
+			const prefs = await this.host.state.load<DevicePrefs>();
+			if (this.disposed) return;
+			this.sfxEnabled = Boolean(prefs?.sfx);
+		} catch {
+			/* ignore preference load errors */
+		}
 	}
 
 	private fingerprint(): string {
 		const c = this.engine.config;
 		const parts = this.engine.agents.map(
-			(a) => `${a.id}:${a.mood}:${a.bubbleText ?? ''}:${a.runsDone}:${a.toolsUsed}`
+			(a) => `${a.id}:${a.name}:${a.mood}:${a.bubbleText ?? ''}:${a.runsDone}:${a.toolsUsed}`
 		);
-		return `${c.name}|${c.theme}|${c.shipped}|${this.engine.activity.length}|${parts.join(',')}`;
+		return `${c.name}|${c.theme}|${c.skyMode}|${c.shipped}|${this.engine.activity.length}|${parts.join(',')}`;
 	}
 
 	bump(): void {
@@ -113,26 +152,39 @@ export class PixelHqStore {
 		}
 	}
 
+	/** Reset frame delta clock when returning from hidden/backgrounded state. */
+	resetFrameClock(): void {
+		this.lastFrameMs = 0;
+	}
+
 	async loadConfig(): Promise<void> {
 		const exists = this.host.notes.list().some((n) => n.id === COMPANY_PATH);
 		if (!exists) {
 			this.loaded = true;
 			this.locked = false;
 			this.error = null;
+			this.preLoadShipped = 0;
 			this.bump();
 			return;
 		}
 		try {
 			const text = await this.host.notes.read(COMPANY_PATH);
 			if (this.disposed) return;
+			const firstLoad = !this.loaded;
 			this.locked = false;
 			this.error = null;
 			this.loaded = true;
-			if (text === this.lastSavedText) return;
+			if (text === this.lastSavedText) {
+				this.preLoadShipped = 0;
+				return;
+			}
 			this.lastSavedText = text;
 			const parsed = parseCompanyMarkdown(text);
-			// Preserve live shipped bumps if already higher in memory during an active session.
-			if (this.engine.config.shipped > parsed.shipped) {
+			if (firstLoad && this.preLoadShipped > 0) {
+				parsed.shipped += this.preLoadShipped;
+				this.preLoadShipped = 0;
+				this.scheduleSave();
+			} else if (this.engine.config.shipped > parsed.shipped) {
 				parsed.shipped = this.engine.config.shipped;
 			}
 			this.engine.setConfig(parsed);
@@ -157,8 +209,8 @@ export class PixelHqStore {
 		}, 350);
 	}
 
-	async saveNow(): Promise<void> {
-		if (this.disposed) return;
+	async saveNow(force = false): Promise<void> {
+		if (this.disposed && !force) return;
 		const md = serializeCompanyMarkdown(this.engine.config);
 		if (md === this.lastSavedText) return;
 		this.saving = true;
@@ -170,12 +222,14 @@ export class PixelHqStore {
 				await this.host.notes.create(ROOT_FOLDER, COMPANY_FILE, md);
 			}
 			this.lastSavedText = md;
-			this.error = null;
+			if (!this.disposed) this.error = null;
 		} catch (err) {
-			if (isVaultLocked(err)) {
-				this.locked = true;
-			} else {
-				this.error = err instanceof Error ? err.message : String(err);
+			if (!this.disposed) {
+				if (isVaultLocked(err)) {
+					this.locked = true;
+				} else {
+					this.error = err instanceof Error ? err.message : String(err);
+				}
 			}
 		} finally {
 			this.saving = false;
@@ -187,8 +241,18 @@ export class PixelHqStore {
 		if (ok) await this.loadConfig();
 	}
 
+	clearError(): void {
+		this.error = null;
+	}
+
 	selectAgent(id: string | null): void {
 		this.selectedId = this.selectedId === id ? null : id;
+		if (!this.selectedId) this.activityFilter = 'all';
+	}
+
+	focusAgent(id: string): void {
+		if (!this.engine.agents.some((a) => a.id === id)) return;
+		this.selectedId = id;
 	}
 
 	selectedAgent(): PixelAgent | null {
@@ -211,16 +275,36 @@ export class PixelHqStore {
 		this.scheduleSave();
 	}
 
-	addEmployee(name: string, role: AgentRole): void {
-		const emp = this.engine.addCustomEmployee(name, role);
-		this.selectedId = emp.id;
+	setSkyMode(mode: SkyMode): void {
+		this.engine.config.skyMode = mode;
 		this.bump();
 		this.scheduleSave();
 	}
 
+	toggleSfx(): void {
+		this.sfxEnabled = !this.sfxEnabled;
+		void this.host.state.save({ sfx: this.sfxEnabled });
+		if (this.sfxEnabled) playOfficeSfx('purr');
+	}
+
+	addEmployee(name: string, role: AgentRole): boolean {
+		const emp = this.engine.addCustomEmployee(name, role);
+		if (!emp) {
+			this.host.ui.notify('error', 'All 8 office desks are full');
+			return false;
+		}
+		this.selectedId = emp.id;
+		this.bump();
+		this.scheduleSave();
+		return true;
+	}
+
 	removeEmployee(id: string): void {
 		this.engine.removeCustomEmployee(id);
-		if (this.selectedId === id) this.selectedId = null;
+		if (this.selectedId === id) {
+			this.selectedId = null;
+			this.activityFilter = 'all';
+		}
 		this.bump();
 		this.scheduleSave();
 	}
@@ -234,12 +318,42 @@ export class PixelHqStore {
 		this.scheduleSave();
 	}
 
+	sendForCoffee(agentId?: string): void {
+		const who = this.engine.sendForCoffee(agentId);
+		if (who) {
+			this.bump();
+		} else {
+			this.host.ui.notify('ok', 'Everyone is already busy or on break');
+		}
+	}
+
+	cheerAgent(agentId: string): void {
+		if (this.engine.cheerAgent(agentId)) {
+			if (this.sfxEnabled) playOfficeSfx('ship');
+			this.bump();
+		}
+	}
+
+	ringBell(): void {
+		const waiter = this.engine.ringBell();
+		if (this.sfxEnabled) playOfficeSfx('bell');
+		if (waiter) this.selectedId = waiter;
+		this.bump();
+	}
+
+	petCat(): void {
+		this.engine.petCat();
+		if (this.sfxEnabled) playOfficeSfx('purr');
+		this.bump();
+	}
+
 	resetDefaults(): void {
 		const shipped = this.engine.config.shipped;
 		const fresh = defaultConfig();
 		fresh.shipped = shipped;
 		this.engine.setConfig(fresh);
 		this.selectedId = null;
+		this.activityFilter = 'all';
 		this.bump();
 		this.scheduleSave();
 	}
@@ -249,13 +363,15 @@ export class PixelHqStore {
 			const t = setTimeout(() => {
 				this.demoTimers.delete(t);
 				if (this.disposed) return;
-				const prev = this.engine.config.shipped;
 				fn();
-				if (this.engine.config.shipped !== prev) this.scheduleSave();
 				this.bump();
 			}, ms);
 			this.demoTimers.add(t);
 		});
+		if (this.sfxEnabled) {
+			if (kind === 'approval') playOfficeSfx('bell');
+			else if (kind === 'party') playOfficeSfx('ship');
+		}
 		this.bump();
 	}
 
@@ -265,11 +381,13 @@ export class PixelHqStore {
 	}
 
 	dispose(): void {
-		this.disposed = true;
+		const hadPendingSave = this.saveTimer !== null;
 		if (this.saveTimer) {
 			clearTimeout(this.saveTimer);
 			this.saveTimer = null;
 		}
+		if (hadPendingSave) void this.saveNow(true);
+		this.disposed = true;
 		for (const t of this.demoTimers) clearTimeout(t);
 		this.demoTimers.clear();
 		for (const fn of this.cleanups) fn();

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+	MAX_DESKS,
 	OfficeEngine,
 	classifyTool,
 	defaultConfig,
@@ -21,7 +22,6 @@ describe('Pixel HQ OfficeEngine', () => {
 		expect(engine.agents[1].role).toBe('coder');
 		const firstDesk = engine.agents[0].deskIndex;
 
-		// Re-syncing keeps the same desk slot.
 		engine.syncRoster([
 			{ id: 'main', name: 'Lead Agent', source: 'cloud' },
 			{ id: 'coder', name: 'Code Ninja', source: 'cloud' },
@@ -46,7 +46,6 @@ describe('Pixel HQ OfficeEngine', () => {
 		expect(boss.mood).toBe('thinking');
 		expect(engine.summary().working).toBe(1);
 
-		// Tool use lights up server rack & categorizes tool.
 		engine.handleEvent({
 			kind: 'tool.started',
 			runId: 'r1',
@@ -67,7 +66,6 @@ describe('Pixel HQ OfficeEngine', () => {
 		});
 		expect(boss.toolsUsed).toBe(1);
 
-		// Subagent spawn creates a flying courier and activates child agent.
 		engine.handleEvent({
 			kind: 'spawn.started',
 			runId: 'r1',
@@ -81,7 +79,6 @@ describe('Pixel HQ OfficeEngine', () => {
 		const writer = engine.agents.find((a) => a.id === 'writer')!;
 		expect(writer.mood).toBe('thinking');
 
-		// Approval rings the office bell.
 		engine.handleEvent({
 			kind: 'approval.requested',
 			runId: 'r2',
@@ -101,7 +98,6 @@ describe('Pixel HQ OfficeEngine', () => {
 		});
 		expect(writer.mood).toBe('thinking');
 
-		// Child finishes and sends courier back; parent finishes and ships!
 		engine.handleEvent({
 			kind: 'spawn.finished',
 			runId: 'r1',
@@ -126,10 +122,98 @@ describe('Pixel HQ OfficeEngine', () => {
 		expect(engine.config.shipped).toBe(1);
 		expect(engine.particles.some((p) => p.kind === 'confetti')).toBe(true);
 
-		// Advancing clock settles timed moods and couriers.
 		for (let i = 0; i < 60; i++) engine.tick(80);
 		expect(engine.couriers).toHaveLength(0);
 		expect(boss.mood).toBe('idle');
+	});
+
+	it('avoids double-counting child runs and preserves child task text across Pro spawn + run lifecycle', () => {
+		const engine = new OfficeEngine();
+		engine.syncRoster([{ id: 'main', name: 'fr5a', source: 'cloud' }]);
+
+		engine.handleEvent({
+			kind: 'run.started',
+			runId: 'root',
+			agentId: 'main',
+			text: 'Launch brief',
+			at: 1000
+		});
+		engine.handleEvent({
+			kind: 'spawn.started',
+			runId: 'root',
+			agentId: 'main',
+			childRunId: 'c1',
+			childAgentId: 'research',
+			text: 'Check pricing',
+			at: 1100
+		});
+		// Follow-up run.started on child run without text should not clobber taskText.
+		engine.handleEvent({
+			kind: 'run.started',
+			runId: 'c1',
+			parentRunId: 'root',
+			agentId: 'research',
+			agentName: 'Research',
+			at: 1150
+		});
+		const scout = engine.agents.find((a) => a.id === 'research')!;
+		expect(scout.taskText).toBe('Check pricing');
+		expect(scout.name).toBe('Research');
+
+		// Both run.finished and spawn.finished arrive for c1; should count once and not inflate shipped.
+		engine.handleEvent({
+			kind: 'run.finished',
+			runId: 'c1',
+			parentRunId: 'root',
+			agentId: 'research',
+			status: 'done',
+			at: 1400
+		});
+		engine.handleEvent({
+			kind: 'spawn.finished',
+			runId: 'root',
+			agentId: 'main',
+			childRunId: 'c1',
+			childAgentId: 'research',
+			status: 'done',
+			at: 1450
+		});
+		expect(scout.runsDone).toBe(1);
+		expect(engine.config.shipped).toBe(0);
+
+		engine.handleEvent({
+			kind: 'run.finished',
+			runId: 'root',
+			agentId: 'main',
+			status: 'done',
+			at: 1600
+		});
+		expect(engine.config.shipped).toBe(1);
+	});
+
+	it('does not inflate persisted shipped count during simulated demos and enforces desk cap', () => {
+		const engine = new OfficeEngine();
+		const queued: (() => void)[] = [];
+		engine.scheduleDemo('party', (fn) => queued.push(fn));
+		for (const fn of queued) fn();
+		expect(engine.config.shipped).toBe(0);
+		expect(engine.activity.every((a) => a.simulated)).toBe(true);
+
+		// Hiring respects MAX_DESKS.
+		while (engine.agents.length < MAX_DESKS) {
+			expect(engine.addCustomEmployee(`Dev ${engine.agents.length}`, 'coder')).not.toBeNull();
+		}
+		expect(engine.canHire()).toBe(false);
+		expect(engine.addCustomEmployee('Overflow', 'ops')).toBeNull();
+
+		// Interactive coffee break routes through waypoints, cat purrs with hearts.
+		const target = engine.agents[0];
+		target.mood = 'idle';
+		target.activeRuns = [];
+		expect(engine.sendForCoffee(target.id)).not.toBeNull();
+		expect(target.waypoints.length).toBeGreaterThanOrEqual(2);
+		engine.petCat();
+		expect(engine.particles.some((p) => p.kind === 'heart')).toBe(true);
 	});
 
 	it('classifies tools and infers roles accurately', () => {
@@ -141,11 +225,12 @@ describe('Pixel HQ OfficeEngine', () => {
 		expect(inferRole('Designer')).toBe('designer');
 	});
 
-	it('round-trips company config through Markdown cleanly', () => {
+	it('round-trips company config including skyMode through Markdown cleanly', () => {
 		const cfg = defaultConfig();
 		cfg.name = 'ORBIT LABS';
 		cfg.tagline = 'Agents shipping overnight';
 		cfg.theme = 'cyber';
+		cfg.skyMode = 'day';
 		cfg.shipped = 17;
 		cfg.overrides.main = { hair: 5, glasses: true, shirt: '#38a87c' };
 
@@ -154,6 +239,7 @@ describe('Pixel HQ OfficeEngine', () => {
 		expect(parsed.name).toBe('ORBIT LABS');
 		expect(parsed.tagline).toBe('Agents shipping overnight');
 		expect(parsed.theme).toBe('cyber');
+		expect(parsed.skyMode).toBe('day');
 		expect(parsed.shipped).toBe(17);
 		expect(parsed.overrides.main).toEqual({ hair: 5, glasses: true, shirt: '#38a87c' });
 		expect(parsed.customEmployees).toHaveLength(cfg.customEmployees.length);

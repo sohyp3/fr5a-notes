@@ -4,18 +4,18 @@ import { resolve } from 'node:path';
 import { desktopPage, layoutOf } from './extHelpers';
 import { installFakeApi } from './fakeApi';
 
-const pixelHqPkg = JSON.parse(
-	readFileSync(resolve(import.meta.dirname, '../out/ext/pixel-hq.fr5ax'), 'utf8')
-) as Record<string, unknown>;
-
-const focusForgePkg = JSON.parse(
-	readFileSync(resolve(import.meta.dirname, '../out/ext/focus-forge.fr5ax'), 'utf8')
-) as Record<string, unknown>;
+function loadBuiltExt(name: string): Record<string, unknown> {
+	return JSON.parse(
+		readFileSync(resolve(import.meta.dirname, `../out/ext/${name}.fr5ax`), 'utf8')
+	) as Record<string, unknown>;
+}
 
 test('desktop: side tab dock runs Pixel HQ (live agent reactions) and Focus Forge (real note tasks, anvil, camp) beside Notes', async ({
 	browser
 }, info) => {
 	test.skip(info.project.name !== 'phone 390x844', 'one desktop run is enough');
+	const pixelHqPkg = loadBuiltExt('pixel-hq');
+	const focusForgePkg = loadBuiltExt('focus-forge');
 	const page = await desktopPage(browser);
 	await page.addInitScript(installFakeApi);
 	await page.addInitScript(
@@ -103,6 +103,10 @@ test('desktop: side tab dock runs Pixel HQ (live agent reactions) and Focus Forg
 	});
 	await expect(dock).toContainText('1 shipped');
 
+	// Simulated Ship Party throws confetti without inflating persisted shipped count.
+	await dock.getByRole('button', { name: 'Ship Party' }).click();
+	await expect(dock).toContainText('1 shipped');
+
 	// Studio: hire a custom pixel teammate.
 	await dock.getByRole('button', { name: 'Company' }).click();
 	await dock.getByPlaceholder('Name (e.g. Nova)').fill('Nova');
@@ -136,6 +140,12 @@ test('desktop: side tab dock runs Pixel HQ (live agent reactions) and Focus Forg
 		dock.locator('canvas[aria-label="Focus Forge pixel camp and boss battle"]')
 	).toBeVisible();
 
+	// Real Markdown note task appears and checking it off crits the boss.
+	const noteQuestRow = dock.locator('.ff-quest', { hasText: 'Ship pixel side tabs' });
+	await expect(noteQuestRow).toBeVisible();
+	await noteQuestRow.locator('input[type="checkbox"]').check();
+	await expect(dock).toContainText('Quest done: "Ship pixel side tabs"');
+
 	// Add a custom micro-quest and check it off to crit the boss and gain Sparks.
 	await dock.getByPlaceholder('Add a micro-quest to crit the boss…').fill('Verify side dock E2E');
 	await dock.getByRole('button', { name: 'Add', exact: true }).click();
@@ -150,12 +160,14 @@ test('desktop: side tab dock runs Pixel HQ (live agent reactions) and Focus Forg
 	await dock.getByRole('button', { name: 'Complete' }).click();
 	await expect(dock).toContainText('Sprints: 1');
 
-	// Play the Anvil Tempering mini-game (3 strikes) to forge a relic.
+	// Play the Anvil Tempering mini-game using Space directly after Heat Ore!
 	await dock.getByRole('tab', { name: /Anvil/ }).click();
 	await dock.getByRole('button', { name: /Heat Ore/ }).click();
-	for (let i = 0; i < 3; i++) {
-		await dock.getByRole('button', { name: /STRIKE!/ }).click();
-	}
+	await expect(dock.getByRole('button', { name: /STRIKE! \(3 left\)/ })).toBeVisible();
+	await page.keyboard.press('Space');
+	await expect(dock.getByRole('button', { name: /STRIKE! \(2 left\)/ })).toBeVisible();
+	await dock.getByRole('button', { name: /STRIKE!/ }).click();
+	await dock.getByRole('button', { name: /STRIKE!/ }).click();
 	await expect(dock).toContainText('Relic Codex');
 
 	// Unlock a visual camp upgrade in the Camp tab.

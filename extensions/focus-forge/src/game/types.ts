@@ -17,12 +17,16 @@ export interface CustomQuest {
 	id: string;
 	text: string;
 	done: boolean;
+	/** True once completing this quest has granted its XP/Sparks/Crit reward. */
+	rewarded?: boolean;
 	createdAt: number;
 }
 
 export interface NoteQuest {
-	/** Stable key `<noteId>:<lineIndex>` */
+	/** Stable display key `<noteId>:<lineIndex>` */
 	key: string;
+	/** Resilient identity `<noteId>::<normalizedText>::<occurrence>` that survives line shifts. */
+	stableKey: string;
 	noteId: string;
 	noteTitle: string;
 	lineIndex: number;
@@ -49,6 +53,8 @@ export interface ForgeSave {
 	sprintsCompleted: number;
 	bossesDefeated: number;
 	tasksCompleted: number;
+	/** Persisted current boss HP so reloads/syncs never reset boss battle progress. */
+	bossHp?: number;
 	upgrades: CampUpgradeId[];
 	relics: ForgedRelic[];
 	customQuests: CustomQuest[];
@@ -57,8 +63,22 @@ export interface ForgeSave {
 export interface SprintState {
 	active: boolean;
 	paused: boolean;
+	isBreak?: boolean;
 	totalSec: number;
 	remainingSec: number;
+	label: string;
+	combo: number;
+	damageDealt: number;
+}
+
+export interface PersistedSprint {
+	active: boolean;
+	paused: boolean;
+	isBreak?: boolean;
+	totalSec: number;
+	remainingSec: number;
+	/** Wall-clock ms when `remainingSec` was last recorded (while unpaused). */
+	savedAt: number;
 	label: string;
 	combo: number;
 	damageDealt: number;
@@ -101,4 +121,5 @@ export interface AnvilRound {
 	score: number;
 	strikeResults: ('perfect' | 'good' | 'miss')[];
 	lastResult: ForgedRelic | null;
+	lastUpgraded?: boolean;
 }

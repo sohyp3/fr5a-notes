@@ -1,11 +1,13 @@
 import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
 
-/** Build the Money extension package once before Playwright workers start. */
+/** Build first-party installable extension packages once before Playwright workers start. */
 export default function globalSetup(): void {
 	const root = resolve(import.meta.dirname, '..');
-	execFileSync('bun', ['scripts/build-ext.ts', 'money'], {
-		cwd: root,
-		stdio: 'inherit'
-	});
+	for (const name of ['money', 'pixel-hq', 'focus-forge']) {
+		execFileSync('bun', ['scripts/build-ext.ts', name], {
+			cwd: root,
+			stdio: 'inherit'
+		});
+	}
 }
