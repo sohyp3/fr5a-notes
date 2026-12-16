@@ -144,7 +144,9 @@ import {
 	reload,
 	resolveExtIcon,
 	runScript,
+	setEnabled,
 	toAppExtension,
+	turnedOff,
 	uninstall,
 	type InstalledExtEvent
 } from './installed.svelte';
@@ -972,6 +974,58 @@ describe('agent doc sync, installed snapshots, and onInstalledChanged', () => {
 			expect(metaStore.get('extensions/ledger.md')).toBe(updatedDoc);
 		} finally {
 			await uninstall('ledger');
+		}
+	});
+
+	it('turns an extension off and on: off survives a start and an update, removing forgets it', async () => {
+		mockDocument((el) => {
+			queueMicrotask(() => {
+				(globalThis as { __fr5a?: { define(v: unknown): void } }).__fr5a!.define({});
+				el.onload!();
+			});
+		});
+		const state: Record<string, unknown> = {};
+		mocks.platform.getState.mockImplementation((async (k: string) => state[k] ?? null) as never);
+		mocks.platform.setState.mockImplementation((async (k: string, v: unknown) => {
+			state[k] = v;
+		}) as never);
+		const ext: InstalledExt = {
+			manifest: { ...manifest, id: 'switchable' },
+			files: ['main.js'],
+			installedAt: 1
+		};
+		mocks.platform.listExtensions.mockResolvedValue([ext]);
+		mocks.platform.installExtension.mockResolvedValue(ext);
+		const loaded = () => installedExtensions().some((e) => e.manifest.id === 'switchable');
+		try {
+			await loadAllInstalled();
+			expect(loaded()).toBe(true);
+
+			mocks.app.primaryView = 'ext.switchable.main';
+			await setEnabled('switchable', false);
+			expect(loaded()).toBe(false);
+			expect(turnedOff).toEqual({ switchable: true });
+			expect(mocks.app.setPrimaryView).toHaveBeenCalledWith('notes', false);
+			expect(mocks.platform.removeExtension).not.toHaveBeenCalled();
+			expect(state.ext).toEqual({ '.off': ['switchable'] });
+
+			await loadAllInstalled();
+			await installNow({ format: 'fr5a-extension', manifest: ext.manifest, files: {} });
+			expect(loaded()).toBe(false);
+
+			await setEnabled('switchable', true);
+			expect(loaded()).toBe(true);
+			expect(state.ext).toEqual({});
+
+			await setEnabled('switchable', false);
+			await uninstall('switchable');
+			expect(turnedOff).toEqual({});
+			expect(state.ext).toEqual({});
+		} finally {
+			await uninstall('switchable');
+			mocks.platform.getState.mockImplementation(async () => null);
+			mocks.platform.setState.mockImplementation(async () => {});
+			mocks.platform.listExtensions.mockResolvedValue([]);
 		}
 	});
 
