@@ -702,6 +702,8 @@
 
 <style>
 	.hq {
+		flex: 1;
+		min-width: 0;
 		display: flex;
 		flex-direction: column;
 		gap: 10px;

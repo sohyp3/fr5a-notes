@@ -1,7 +1,7 @@
 {
 	"id": "pixel-hq",
 	"name": "Pixel HQ",
-	"version": "1.0.0",
+	"version": "1.0.1",
 	"api": 1,
 	"main": "main.js",
 	"description": "Living pixel-art AI company office that reacts live as your agents think, code, spawn teammates, and ship work",
