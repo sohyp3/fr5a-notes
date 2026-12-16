@@ -1,10 +1,10 @@
 {
 	"id": "focus-forge",
 	"name": "Focus Forge",
-	"version": "1.0.1",
+	"version": "1.1.0",
 	"api": 1,
 	"main": "main.js",
-	"description": "Cozy pixel-art focus RPG: battle distraction bosses with sprints and real Markdown tasks, temper relics at the anvil, and upgrade your camp.",
+	"description": "Cozy pixel-art focus companion: battle distraction monsters with a focus timer and real Markdown tasks, grow your camp, and forge bonus relics.",
 	"entries": {
 		"main.js": "src/main.ts",
 		"app.js": "src/app.ts"

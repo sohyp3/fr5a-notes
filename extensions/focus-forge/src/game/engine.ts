@@ -27,12 +27,12 @@ export interface CampUpgradeDef {
 }
 
 export const CAMP_UPGRADES: readonly CampUpgradeDef[] = [
-	{ id: 'campfire', name: 'Everflame Pit', cost: 20, perk: '+15% Focus DPS' },
-	{ id: 'cat', name: 'Forge Cat', cost: 35, perk: '+15% Sparks earned' },
-	{ id: 'bonsai', name: 'Pixel Bonsai', cost: 50, perk: 'Wider Anvil sweet spot' },
-	{ id: 'espresso', name: 'Espresso Cart', cost: 70, perk: '+25% Task Crit damage' },
-	{ id: 'bookshelf', name: 'Tome Shelf', cost: 90, perk: '+20% XP gained' },
-	{ id: 'telescope', name: 'Star Scope', cost: 120, perk: 'Higher rare relic odds' }
+	{ id: 'campfire', name: 'Everflame Pit', cost: 20, perk: 'Stronger focus hits (+15%)' },
+	{ id: 'cat', name: 'Forge Cat', cost: 35, perk: 'More Sparks earned (+15%) · pettable!' },
+	{ id: 'bonsai', name: 'Pixel Bonsai', cost: 50, perk: 'Wider gold target at the Forge' },
+	{ id: 'espresso', name: 'Espresso Cart', cost: 70, perk: 'Bigger task hits (+25%)' },
+	{ id: 'bookshelf', name: 'Tome Shelf', cost: 90, perk: 'Faster leveling (+20% XP)' },
+	{ id: 'telescope', name: 'Star Scope', cost: 120, perk: 'Higher relic quality at the Forge' }
 ];
 
 export interface RelicTemplate {
@@ -44,13 +44,13 @@ export interface RelicTemplate {
 
 export const RELIC_TEMPLATES: readonly RelicTemplate[] = [
 	{ id: 'espresso-chalice', name: 'Espresso Chalice', perk: '+10% Sparks', color: '#e09f2d' },
-	{ id: 'mech-keycap', name: 'Mechanical Keycap', perk: '+2 Focus DPS', color: '#4dabf7' },
-	{ id: 'rubber-duck', name: 'Rubber Duck Familiar', perk: '+20% Task Crit', color: '#ffd43b' },
-	{ id: 'markdown-quill', name: 'Golden Markdown Quill', perk: '+15% Note XP', color: '#ff922b' },
-	{ id: 'inbox-crown', name: 'Zero-Inbox Crown', perk: 'Wider Sweet Spot', color: '#c77dff' },
-	{ id: 'focus-lantern', name: 'Focus Lantern', perk: '+15% Sprint XP', color: '#51cf66' },
-	{ id: 'chrono-watch', name: 'Chrono Pocketwatch', perk: '+20% Combo Power', color: '#66d9e8' },
-	{ id: 'ship-horn', name: 'Ship Horn', perk: '+20% Boss Bounty', color: '#ff6b6b' }
+	{ id: 'mech-keycap', name: 'Mechanical Keycap', perk: '+2 focus hit power', color: '#4dabf7' },
+	{ id: 'rubber-duck', name: 'Rubber Duck', perk: '+20% task hit power', color: '#ffd43b' },
+	{ id: 'markdown-quill', name: 'Markdown Quill', perk: '+15% note task XP', color: '#ff922b' },
+	{ id: 'inbox-crown', name: 'Zero-Inbox Crown', perk: 'Wider Forge target', color: '#c77dff' },
+	{ id: 'focus-lantern', name: 'Focus Lantern', perk: '+15% focus XP', color: '#51cf66' },
+	{ id: 'chrono-watch', name: 'Chrono Watch', perk: 'Stronger focus combos', color: '#66d9e8' },
+	{ id: 'ship-horn', name: 'Ship Horn', perk: '+20% boss Sparks', color: '#ff6b6b' }
 ];
 
 export const RARITY_RANK: Record<RelicRarity, number> = {
@@ -68,11 +68,18 @@ export const RARITY_SCALE: Record<RelicRarity, number> = {
 };
 
 export const SPRINT_PRESETS: readonly { label: string; minutes: number; sec: number }[] = [
-	{ label: '5m Micro', minutes: 5, sec: 5 * 60 },
-	{ label: '15m Raid', minutes: 15, sec: 15 * 60 },
+	{ label: '5m Focus', minutes: 5, sec: 5 * 60 },
+	{ label: '15m Focus', minutes: 15, sec: 15 * 60 },
 	{ label: '25m Focus', minutes: 25, sec: 25 * 60 },
-	{ label: '45m Deep', minutes: 45, sec: 45 * 60 }
+	{ label: '45m Focus', minutes: 45, sec: 45 * 60 }
 ];
+
+export function rarityForAnvilScore(score: number): RelicRarity {
+	if (score >= 285) return 'legendary';
+	if (score >= 220) return 'epic';
+	if (score >= 150) return 'rare';
+	return 'common';
+}
 
 const BOSS_ROSTER: readonly { kind: BossKind; name: string; title: string; baseHp: number }[] = [
 	{ kind: 'slime', name: 'Procrastination Slime', title: 'King of "Later"', baseHp: 120 },
@@ -113,22 +120,7 @@ export function defaultSave(): ForgeSave {
 		tasksCompleted: 0,
 		upgrades: [],
 		relics: [],
-		customQuests: [
-			{
-				id: 'q-welcome-1',
-				text: 'Start your first Focus Sprint',
-				done: false,
-				rewarded: false,
-				createdAt: Date.now()
-			},
-			{
-				id: 'q-welcome-2',
-				text: 'Temper your starter Ore at the Anvil',
-				done: false,
-				rewarded: false,
-				createdAt: Date.now()
-			}
-		]
+		customQuests: []
 	};
 }
 
@@ -432,12 +424,12 @@ export class ForgeEngine {
 			damageDealt: 0
 		};
 		this.sprintTickAccum = 0;
-		this.lastBanner = `Focus Raid started: ${label}!`;
-		this.burst(82, 92, '#ffd43b', 8);
+		this.lastBanner = `Focus started (${label}) — steadily chipping away at ${this.boss.name}.`;
+		this.burst(96, 94, '#ffd43b', 8);
 	}
 
 	/** Start a cozy camp rest break (no boss damage, restores energy). */
-	startBreak(totalSec = 5 * 60, label = '5m Camp Break'): void {
+	startBreak(totalSec = 5 * 60, label = '5m Break'): void {
 		const clamped = Math.max(10, Math.floor(totalSec));
 		this.sprint = {
 			active: true,
@@ -451,7 +443,7 @@ export class ForgeEngine {
 		};
 		this.sprintTickAccum = 0;
 		this.lastBanner = `Resting by the campfire (${label}).`;
-		this.burst(44, 100, '#ff922b', 10);
+		this.burst(44, 102, '#ff922b', 10);
 	}
 
 	/** Restore a persisted active sprint snapshot from device state. */
@@ -496,8 +488,8 @@ export class ForgeEngine {
 			this.sprint.paused = false;
 			this.sprint.isBreak = false;
 			this.sprint.remainingSec = 0;
-			this.lastBanner = 'Break complete! Ready for the next Focus Raid.';
-			this.burst(44, 100, '#ffd43b', 12);
+			this.lastBanner = 'Break finished — ready for another focus session.';
+			this.burst(44, 102, '#ffd43b', 12);
 			return { xp: 0, sparks: 0, ore: 0, bossDefeated: false };
 		}
 		this.touchStreak();
@@ -527,10 +519,10 @@ export class ForgeEngine {
 		);
 		const bossDefeated = this.dealBossDamage(finisherDmg, true);
 		this.lastBanner = early
-			? `Raid finished early! +${xp} XP, +${sparks} Sparks, +1 Ore`
-			: `Full Raid complete! +${xp} XP, +${sparks} Sparks, +1 Ore`;
-		this.burst(140, 72, '#ffd43b', 18);
-		this.addFloat(130, 56, `+${sparks} Sparks`, '#ffd43b');
+			? `Session finished · +${sparks} Sparks & +1 Ore`
+			: `Focus complete! +${sparks} Sparks & +1 Ore`;
+		this.burst(140, 74, '#ffd43b', 18);
+		this.addFloat(130, 58, `+${sparks} Sparks`, '#ffd43b');
 		return { xp, sparks, ore, bossDefeated };
 	}
 
@@ -610,12 +602,12 @@ export class ForgeEngine {
 		this.heroSlashAnim = 1;
 		this.sprint.damageDealt += dmg;
 		this.addFloat(
-			198 + (Math.random() - 0.5) * 16,
+			206 + (Math.random() - 0.5) * 14,
 			74,
-			crit ? `CRIT -${dmg}!` : `-${dmg}`,
+			crit ? `-${dmg}!` : `-${dmg}`,
 			crit ? '#ffd43b' : '#ff8787'
 		);
-		this.burst(198, 86, crit ? '#ffd43b' : '#ff6b6b', crit ? 10 : 5);
+		this.burst(206, 88, crit ? '#ffd43b' : '#ff6b6b', crit ? 10 : 5);
 
 		if (this.boss.hp <= 0) {
 			const defeatedName = this.boss.name;
@@ -627,8 +619,8 @@ export class ForgeEngine {
 			this.save.sparks += bountySparks;
 			this.save.xp += bountyXp;
 			this.save.ore += 1;
-			this.burst(198, 80, '#69db7c', 18);
-			this.addFloat(180, 54, `DEFEATED! +1 Ore`, '#69db7c');
+			this.burst(206, 82, '#69db7c', 18);
+			this.addFloat(194, 56, `KO! +1 Ore`, '#69db7c');
 			this.lastBanner = `Defeated ${defeatedName}! +${bountySparks} Sparks & +1 Ore`;
 			this.boss = this.makeBoss(this.save.bossesDefeated);
 			this.save.bossHp = this.boss.hp;
@@ -654,7 +646,7 @@ export class ForgeEngine {
 		this.save.xp += xp;
 		this.save.sparks += sparks;
 		const bossDefeated = this.dealBossDamage(dmg, true);
-		this.lastBanner = `Quest done: "${title.slice(0, 32)}" (+${sparks} Sparks, -${dmg} Boss HP)`;
+		this.lastBanner = `Task done: "${title.slice(0, 32)}" · -${dmg} HP, +${sparks} Sparks`;
 		return { xp, sparks, dmg, bossDefeated };
 	}
 
@@ -694,7 +686,7 @@ export class ForgeEngine {
 		if (this.save.sparks < ORE_COST_SPARKS) return false;
 		this.save.sparks -= ORE_COST_SPARKS;
 		this.save.ore += 1;
-		this.lastBanner = 'Smelted +1 Forge Ore!';
+		this.lastBanner = 'Crafted +1 Ore — ready to forge!';
 		return true;
 	}
 
@@ -705,7 +697,7 @@ export class ForgeEngine {
 		if (!def || this.save.sparks < def.cost) return false;
 		this.save.sparks -= def.cost;
 		this.save.upgrades = [...this.save.upgrades, id];
-		this.lastBanner = `Unlocked ${def.name}! (${def.perk})`;
+		this.lastBanner = `Added ${def.name} to your camp!`;
 		this.burst(140, 88, '#ffd43b', 16);
 		return true;
 	}
@@ -714,13 +706,14 @@ export class ForgeEngine {
 	petCat(): boolean {
 		if (!this.hasUpgrade('cat')) return false;
 		this.catPurrUntil = this.clock + 2500;
-		this.burst(64, 106, '#ff8787', 6);
-		this.addFloat(64, 96, 'Purr ♥', '#ffa8a8');
+		this.burst(68, 108, '#ff8787', 6);
+		this.addFloat(68, 96, 'Purr ♥', '#ffa8a8');
 		return true;
 	}
 
 	stokeCampfire(): void {
 		this.burst(44, 102, '#ffd43b', 9);
+		this.lastBanner = 'Stoked the campfire.';
 	}
 
 	/** Start a 3-strike Anvil Tempering mini-game consuming 1 Ore. */
@@ -746,7 +739,7 @@ export class ForgeEngine {
 			lastResult: null,
 			lastUpgraded: false
 		};
-		this.lastBanner = 'Anvil heated! Hit the golden core 3 times (Space or click).';
+		this.lastBanner = 'Anvil heated — 3 strikes to forge a relic!';
 		return true;
 	}
 
@@ -776,7 +769,7 @@ export class ForgeEngine {
 		} else {
 			quality = 'miss';
 			this.anvil.score += 20;
-			this.addFloat(140, 74, 'CLANG', '#adb5bd');
+			this.addFloat(140, 74, 'MISS', '#adb5bd');
 		}
 
 		this.anvil.strikeResults = [...this.anvil.strikeResults, quality];
@@ -792,10 +785,7 @@ export class ForgeEngine {
 
 	private finishAnvil(): { relic: ForgedRelic; upgraded: boolean } {
 		const score = this.anvil.score + (this.hasUpgrade('telescope') ? 25 : 0);
-		let rarity: RelicRarity = 'common';
-		if (score >= 285) rarity = 'legendary';
-		else if (score >= 220) rarity = 'epic';
-		else if (score >= 150) rarity = 'rare';
+		const rarity = rarityForAnvilScore(score);
 
 		// Prefer uncollected relics first, then relics that can be upgraded to a higher rarity.
 		const ownedBest = new Map<string, ForgedRelic>();
@@ -850,10 +840,10 @@ export class ForgeEngine {
 		this.anvil.lastResult = relic;
 		this.anvil.lastUpgraded = upgraded;
 		this.lastBanner = upgraded
-			? `Upgraded ${relic.name} to ${rarity.toUpperCase()}! (+${xpBonus} XP)`
+			? `Upgraded ${relic.name} to ${rarity}!`
 			: salvageSparks > 0
-				? `Masterwork salvage! +${salvageSparks} Sparks & +${xpBonus} XP`
-				: `Forged ${rarity.toUpperCase()} ${relic.name}! (+${xpBonus} XP)`;
+				? `Duplicate melted for +${salvageSparks} Sparks & +${xpBonus} XP`
+				: `Forged ${relic.name} (${rarity})!`;
 		this.burst(140, 80, '#c77dff', 18);
 		return { relic, upgraded };
 	}
