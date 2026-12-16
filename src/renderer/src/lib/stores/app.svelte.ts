@@ -11,6 +11,7 @@ import { uiStack, editorStack } from '../fonts';
 import { accentById, applyPalette, DEFAULT_ACCENT } from '../accents';
 import {
 	docToText,
+	isTitleOnly,
 	replaceLines,
 	setPinned,
 	setLocked,
@@ -58,6 +59,11 @@ import {
  * mid-typing; leaving the app, switching notes or syncing still save at once.
  */
 const saveDebounce = () => (isMobile ? 5000 : 500);
+/**
+ * A new note's file is named after its title on the first save, so a title still
+ * being typed gets a longer pause: saved sooner, the file keeps half of it.
+ */
+const TITLE_PAUSE = 2000;
 const THEME_KEY = 'fr5a-theme';
 const SETTINGS_KEY = 'fr5a-settings';
 /** Pending-save id for a draft note that has no file yet. */
@@ -2527,7 +2533,14 @@ class AppState {
 				};
 		this.saving = true;
 		if (this.saveTimer) clearTimeout(this.saveTimer);
-		this.saveTimer = setTimeout(() => this.flush(), saveDebounce());
+		const wait = this.titling() ? Math.max(TITLE_PAUSE, saveDebounce()) : saveDebounce();
+		this.saveTimer = setTimeout(() => this.flush(), wait);
+	}
+
+	/** The queued edit is a new note's unfinished title (its file doesn't exist yet). */
+	private titling(): boolean {
+		const p = this.pending;
+		return !!p?.draft && this.drafted?.session !== p.session && isTitleOnly(p.content);
 	}
 
 	/**
@@ -2662,6 +2675,8 @@ class AppState {
 		this.syncing = op;
 		this.showSyncMessage(null);
 		try {
+			// A title being typed names its file: its own save comes once the typing stops.
+			while (this.titling()) await new Promise((r) => setTimeout(r, 100));
 			await this.flush();
 			// Let the open canvas land its debounced edits before Git snapshots the tree.
 			await Promise.all([...this.leaveHooks].map((flush) => flush()));

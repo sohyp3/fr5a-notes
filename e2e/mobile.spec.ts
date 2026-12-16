@@ -2536,6 +2536,29 @@ test('desktop tabs: closing tabs nobody edited writes nothing', async ({ browser
 	await ctx.close();
 });
 
+test('a new note is named after its whole title, despite a pause or a sync mid-title', async ({
+	browser
+}) => {
+	const { ctx, page } = await tabsPage(browser, ['Alpha']);
+	await page.keyboard.press('Control+n');
+	await expect(page.locator('.ProseMirror')).toBeFocused();
+	await page.keyboard.type('Sho');
+	await page.waitForTimeout(900);
+	// What a sync on a timer calls.
+	await page.getByRole('button', { name: 'Push', exact: true }).first().dispatchEvent('click');
+	await page.waitForTimeout(300);
+	expect(await creates(page)).toEqual([]);
+	await page.keyboard.type('pping list');
+	await expect.poll(() => creates(page)).toEqual(['Shopping list']);
+	// The body doesn't wait for the longer pause.
+	await page.keyboard.press('Enter');
+	await page.keyboard.type('milk');
+	await expect
+		.poll(() => fileText(page, 'Shopping_list.md'), { timeout: 1500 })
+		.toBe('# Shopping list\nmilk');
+	await ctx.close();
+});
+
 test('desktop tabs: a draft closed while its file is being created is created once', async ({
 	browser
 }) => {

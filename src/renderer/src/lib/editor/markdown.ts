@@ -80,6 +80,15 @@ export function titleFromContent(text: string): string | null {
 	return fallback;
 }
 
+/** Only the title is there so far, and the caret's line is still that one: it may not be finished. */
+export function isTitleOnly(text: string): boolean {
+	if (titleFromContent(text) === null) return false;
+	const lines = markdownBody(text)
+		.split('\n')
+		.filter((l) => !/^<!--.*-->$/.test(l.trim()));
+	return lines.findIndex((l) => l.trim() !== '') === lines.length - 1;
+}
+
 // --- per-file directionality ------------------------------------------------
 
 export type Direction = 'ltr' | 'rtl';

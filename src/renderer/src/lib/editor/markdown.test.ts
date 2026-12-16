@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { splitFrontmatter } from '../../../../shared/frontmatter';
 import {
 	textToDoc,
+	isTitleOnly,
 	titleFromContent,
 	detectDir,
 	setDir,
@@ -52,6 +53,21 @@ describe('textToDoc', () => {
 	it('represents an empty file as a single empty paragraph', () => {
 		const doc = textToDoc('');
 		expect(doc.content).toEqual([{ type: 'paragraph' }]);
+	});
+});
+
+describe('isTitleOnly (a draft whose name may not be finished)', () => {
+	it('while the title is the last line', () => {
+		expect(isTitleOnly('# Shop')).toBe(true);
+		expect(isTitleOnly('just some text')).toBe(true);
+		expect(isTitleOnly('<!-- dir: rtl -->\n# مرحبا')).toBe(true);
+	});
+
+	it('not once a line follows it, nor while blank', () => {
+		expect(isTitleOnly('# Shopping\n')).toBe(false);
+		expect(isTitleOnly('# Shopping\n\nmilk')).toBe(false);
+		expect(isTitleOnly('# ')).toBe(false);
+		expect(isTitleOnly('')).toBe(false);
 	});
 });
 
