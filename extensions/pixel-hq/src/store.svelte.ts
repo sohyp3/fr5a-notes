@@ -5,17 +5,17 @@ import {
 	parseCompanyMarkdown,
 	serializeCompanyMarkdown
 } from './office/engine';
+import {
+	agentProfileFileName,
+	parseAgentProfileMarkdown,
+	sanitizeBlueprintPatch,
+	serializeAgentProfileMarkdown
+} from './office/profile';
 import { playOfficeSfx } from './office/sfx';
-import type {
-	AgentRole,
-	CustomEmployee,
-	HairStyle,
-	OfficeTheme,
-	PixelAgent,
-	SkyMode
-} from './office/types';
+import type { AgentBlueprintPatch, OfficeTheme, PixelAgent, SkyMode } from './office/types';
 
 export const ROOT_FOLDER = 'PixelHQ';
+export const AGENTS_FOLDER = `${ROOT_FOLDER}/agents`;
 export const COMPANY_FILE = 'company.md';
 export const COMPANY_PATH = `${ROOT_FOLDER}/${COMPANY_FILE}`;
 
@@ -35,6 +35,8 @@ export class PixelHqStore {
 	selectedId = $state<string | null>(null);
 	hoveredId = $state<string | null>(null);
 	studioOpen = $state(false);
+	activityOpen = $state(false);
+	inspectorTab = $state<'visual' | 'code'>('visual');
 	activityFilter = $state<'all' | 'selected'>('all');
 	sfxEnabled = $state(false);
 	locked = $state(false);
@@ -59,7 +61,7 @@ export class PixelHqStore {
 	}
 
 	private init(): void {
-		// 1. Live host agent roster + events.
+		// 1. Live host agent roster + events (ONLY real agents!).
 		if (this.host.agents) {
 			this.engine.syncRoster(this.host.agents.list());
 			const savedShipped = this.engine.config.shipped;
@@ -72,6 +74,10 @@ export class PixelHqStore {
 			this.cleanups.push(
 				this.host.agents.onRoster((roster) => {
 					this.engine.syncRoster(roster);
+					if (this.selectedId && !this.engine.agents.some((a) => a.id === this.selectedId)) {
+						this.selectedId = null;
+						this.activityFilter = 'all';
+					}
 					this.bump();
 				})
 			);
@@ -99,15 +105,19 @@ export class PixelHqStore {
 			);
 		}
 
-		// 2. Sync company note across devices/edits (never clobbering pending local saves).
+		// 2. Sync company note + per-agent self-written blueprint files across edits/devices.
 		this.cleanups.push(
 			this.host.notes.onChanged(() => {
-				if (!this.saving && !this.saveTimer) void this.loadConfig();
+				if (!this.saving && !this.saveTimer) {
+					void this.loadConfig();
+					void this.loadAgentProfiles();
+				}
 			})
 		);
 
 		void this.loadPrefs();
 		void this.loadConfig();
+		void this.loadAgentProfiles();
 		this.bump();
 	}
 
@@ -124,7 +134,8 @@ export class PixelHqStore {
 	private fingerprint(): string {
 		const c = this.engine.config;
 		const parts = this.engine.agents.map(
-			(a) => `${a.id}:${a.name}:${a.mood}:${a.bubbleText ?? ''}:${a.runsDone}:${a.toolsUsed}`
+			(a) =>
+				`${a.id}:${a.name}:${a.blueprint.archetype}:${a.blueprint.badge}:${a.blueprint.accent}:${a.blueprint.outfitColor}:${a.blueprint.monitors}:${a.mood}:${a.bubbleText ?? ''}:${a.runsDone}:${a.toolsUsed}`
 		);
 		return `${c.name}|${c.theme}|${c.skyMode}|${c.shipped}|${this.engine.activity.length}|${parts.join(',')}`;
 	}
@@ -155,6 +166,45 @@ export class PixelHqStore {
 	/** Reset frame delta clock when returning from hidden/backgrounded state. */
 	resetFrameClock(): void {
 		this.lastFrameMs = 0;
+	}
+
+	/** Load any per-agent blueprint notes (`PixelHQ/agents/<slug>.md`) written by user or agents. */
+	async loadAgentProfiles(): Promise<void> {
+		const prefix = `${AGENTS_FOLDER}/`;
+		const notes = this.host.notes
+			.list()
+			.filter((n) => n.id.startsWith(prefix) && n.id.endsWith('.md'));
+		if (notes.length === 0) {
+			this.engine.setFileProfiles({});
+			this.bump();
+			return;
+		}
+		const loaded: Record<string, AgentBlueprintPatch> = {};
+		const bySlug: Record<string, string> = {};
+		for (const a of this.engine.agents) {
+			bySlug[agentProfileFileName(a.id).toLowerCase()] = a.id;
+		}
+		await Promise.all(
+			notes.map(async (note) => {
+				try {
+					const text = await this.host.notes.read(note.id);
+					if (this.disposed) return;
+					const patch = parseAgentProfileMarkdown(text);
+					if (!patch) return;
+					const fileName = note.id.slice(prefix.length).toLowerCase();
+					const rawSlug = fileName.replace(/\.md$/i, '');
+					// Match either exact agent id (mapped from slug) or the raw slug itself.
+					const matchedId = bySlug[fileName] ?? rawSlug;
+					loaded[matchedId] = patch;
+					if (rawSlug !== matchedId) loaded[rawSlug] = patch;
+				} catch {
+					/* skip locked/unreadable profile notes */
+				}
+			})
+		);
+		if (this.disposed) return;
+		this.engine.setFileProfiles(loaded);
+		this.bump();
 	}
 
 	async loadConfig(): Promise<void> {
@@ -236,9 +286,48 @@ export class PixelHqStore {
 		}
 	}
 
+	/** Persist a full JSON blueprint into `PixelHQ/agents/<slug>.md` (and apply immediately). */
+	async saveAgentBlueprintFile(
+		agentId: string,
+		agentName: string,
+		patch: AgentBlueprintPatch
+	): Promise<boolean> {
+		const clean = sanitizeBlueprintPatch(patch);
+		if (Object.keys(clean).length === 0) return false;
+		const fileName = agentProfileFileName(agentId);
+		const path = `${AGENTS_FOLDER}/${fileName}`;
+		const md = serializeAgentProfileMarkdown(agentId, agentName, clean);
+		this.saving = true;
+		try {
+			const exists = this.host.notes.list().some((n) => n.id === path);
+			if (exists) {
+				await this.host.notes.write(path, md);
+			} else {
+				await this.host.notes.createFolder(AGENTS_FOLDER);
+				await this.host.notes.create(AGENTS_FOLDER, fileName, md);
+			}
+			// Clear company.md manual override so the agent blueprint file is the single source of truth.
+			this.engine.resetAgentOverride(agentId);
+			await this.loadAgentProfiles();
+			this.scheduleSave();
+			return true;
+		} catch (err) {
+			if (!this.disposed) {
+				if (isVaultLocked(err)) this.locked = true;
+				else this.error = err instanceof Error ? err.message : String(err);
+			}
+			return false;
+		} finally {
+			this.saving = false;
+		}
+	}
+
 	async unlock(): Promise<void> {
 		const ok = await this.host.privacy.unlock();
-		if (ok) await this.loadConfig();
+		if (ok) {
+			await this.loadConfig();
+			await this.loadAgentProfiles();
+		}
 	}
 
 	clearError(): void {
@@ -247,12 +336,17 @@ export class PixelHqStore {
 
 	selectAgent(id: string | null): void {
 		this.selectedId = this.selectedId === id ? null : id;
-		if (!this.selectedId) this.activityFilter = 'all';
+		if (!this.selectedId) {
+			this.activityFilter = 'all';
+		} else {
+			this.studioOpen = false;
+		}
 	}
 
 	focusAgent(id: string): void {
 		if (!this.engine.agents.some((a) => a.id === id)) return;
 		this.selectedId = id;
+		this.studioOpen = false;
 	}
 
 	selectedAgent(): PixelAgent | null {
@@ -287,33 +381,14 @@ export class PixelHqStore {
 		if (this.sfxEnabled) playOfficeSfx('purr');
 	}
 
-	addEmployee(name: string, role: AgentRole): boolean {
-		const emp = this.engine.addCustomEmployee(name, role);
-		if (!emp) {
-			this.host.ui.notify('error', 'All 8 office desks are full');
-			return false;
-		}
-		this.selectedId = emp.id;
-		this.bump();
-		this.scheduleSave();
-		return true;
-	}
-
-	removeEmployee(id: string): void {
-		this.engine.removeCustomEmployee(id);
-		if (this.selectedId === id) {
-			this.selectedId = null;
-			this.activityFilter = 'all';
-		}
+	customizeAgent(id: string, patch: AgentBlueprintPatch, replace = false): void {
+		this.engine.customizeAgent(id, patch, replace);
 		this.bump();
 		this.scheduleSave();
 	}
 
-	customizeAgent(
-		id: string,
-		patch: Partial<Pick<CustomEmployee, 'name' | 'role' | 'hair' | 'shirt' | 'skin' | 'glasses'>>
-	): void {
-		this.engine.customizeAgent(id, patch);
+	resetAgentLook(id: string): void {
+		this.engine.resetAgentOverride(id);
 		this.bump();
 		this.scheduleSave();
 	}
@@ -323,7 +398,7 @@ export class PixelHqStore {
 		if (who) {
 			this.bump();
 		} else {
-			this.host.ui.notify('ok', 'Everyone is already busy or on break');
+			this.host.ui.notify('ok', 'No idle agent available for coffee');
 		}
 	}
 
@@ -347,7 +422,7 @@ export class PixelHqStore {
 		this.bump();
 	}
 
-	resetDefaults(): void {
+	resetCompany(): void {
 		const shipped = this.engine.config.shipped;
 		const fresh = defaultConfig();
 		fresh.shipped = shipped;
@@ -359,6 +434,7 @@ export class PixelHqStore {
 	}
 
 	runDemo(kind: 'sprint' | 'spawn' | 'approval' | 'party'): void {
+		if (this.engine.agents.length === 0) return;
 		this.engine.scheduleDemo(kind, (fn, ms) => {
 			const t = setTimeout(() => {
 				this.demoTimers.delete(t);
@@ -373,11 +449,6 @@ export class PixelHqStore {
 			else if (kind === 'party') playOfficeSfx('ship');
 		}
 		this.bump();
-	}
-
-	cycleHair(agent: PixelAgent): void {
-		const next = ((agent.hair + 1) % 6) as HairStyle;
-		this.customizeAgent(agent.id, { hair: next });
 	}
 
 	dispose(): void {

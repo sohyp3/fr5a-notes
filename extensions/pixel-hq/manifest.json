@@ -1,10 +1,10 @@
 {
 	"id": "pixel-hq",
 	"name": "Pixel HQ",
-	"version": "1.0.1",
+	"version": "2.0.0",
 	"api": 1,
 	"main": "main.js",
-	"description": "Living pixel-art AI company office that reacts live as your agents think, code, spawn teammates, and ship work",
+	"description": "Full-screen live pixel-art headquarters displaying only your real agents, styled automatically or by code to reflect what each agent does",
 	"entries": {
 		"main.js": "src/main.ts",
 		"app.js": "src/app.ts"
@@ -12,6 +12,6 @@
 	"agent": {
 		"folders": ["PixelHQ"],
 		"marker": "<!-- fr5a-pixel-hq: 1 -->",
-		"doc": "# Pixel HQ\n\nStores the virtual pixel-art AI company configuration and milestone count in `PixelHQ/company.md`.\n\n## Format\nThe file starts with `<!-- fr5a-pixel-hq: 1 -->`, followed by a human-readable summary and a fenced `json` block containing `{ name, tagline, theme, skyMode, shipped, customEmployees, overrides }`.\n- `theme`: `'loft' | 'studio' | 'cyber' | 'bunker'`\n- `skyMode`: `'auto' | 'day' | 'night'`\n- `shipped`: non-negative integer count of completed top-level agent runs\n- `customEmployees`: up to 8 custom crew entries `{ id, name, role, hair, shirt, skin, glasses }`\n- `overrides`: map of agent id to visual overrides `{ role, hair, shirt, skin, glasses }`\n\nAlways preserve the marker and valid JSON block when updating this file."
+		"doc": "# Pixel HQ\n\nDisplays only the user's real configured agents in a full-screen pixel-art HQ. Each agent's sprite, outfit, headwear, desk, monitors, and props reflect what it does.\n\n## How an agent can design its own Pixel HQ look & station\n\nWrite either:\n1. A per-agent blueprint note at `PixelHQ/agents/<agent-id>.md` starting with `<!-- fr5a-pixel-hq-agent: 1 -->` and a fenced `pixel-hq` JSON block, OR\n2. An inline directive inside the agent's own `AGENT.md` instructions: `<!-- pixel-hq: { ... } -->` or a fenced `pixel-hq` JSON block.\n\n## Supported Blueprint JSON fields\n- `archetype`: `'security' | 'coder' | 'researcher' | 'data' | 'designer' | 'writer' | 'ops' | 'lead' | 'science' | 'support'`\n- `badge`: short uppercase station tag (<= 14 chars, e.g. `'CYBER SEC'`, `'RED TEAM'`, `'QUANT'`)\n- `outfit`: `'hoodie' | 'blazer' | 'vest' | 'coat' | 'cardigan' | 'tee'`\n- `outfitColor`: hex color (e.g. `'#151c28'`)\n- `headwear`: `'hood' | 'visor' | 'headset' | 'cap' | 'beanie' | 'beret' | 'crown' | 'spiky' | 'bob' | 'bun'`\n- `visor`: boolean (glowing cyber visor)\n- `glasses`: boolean\n- `skin`: hex color\n- `accent`: hex LED/glow accent color (e.g. `'#00e676'`, `'#ff4d6d'`, `'#22d3ee'`)\n- `desk`: `'stealth' | 'tech' | 'wood' | 'studio' | 'industrial' | 'lab'`\n- `monitors`: `'triple' | 'dual' | 'ultrawide' | 'single'`\n- `screen`: `'matrix' | 'code' | 'radar' | 'charts' | 'canvas' | 'docs' | 'telemetry' | 'globe'`\n- `props`: up to 3 items from `['shield','radar','skull','lock','terminal','duck','books','ticker','rack','palette','camera','notepad','flask','trophy','lamp','plant']`\n- `aura`: `'none' | 'matrix' | 'cyber' | 'crimson' | 'warm' | 'violet' | 'emerald'`\n- `idleText`: short status line (<= 32 chars)\n- `emblem`: optional custom 8x8 pixel-art icon array of 8 strings (8 chars each: `.` transparent, `#` accent, `1` white, `2` dark, `3` red, `4` cyan, `5` amber, `6` green)\n\n## Company file\n`PixelHQ/company.md` starts with `<!-- fr5a-pixel-hq: 1 -->` and a fenced `json` block containing `{ name, tagline, theme, skyMode, shipped, overrides }` (`theme`: `'loft' | 'studio' | 'cyber' | 'bunker'`, `skyMode`: `'auto' | 'day' | 'night'`). Always preserve markers and valid JSON."
 	}
 }

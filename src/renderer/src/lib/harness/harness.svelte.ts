@@ -803,18 +803,27 @@ class HarnessState {
 	}
 
 	/** Publish usable local/BYOK providers to the extension agent feed. */
-	private publishLocalRoster(): void {
+	private publishLocalRoster(activeProviderId?: string, activeSkill?: Skill | null): void {
 		const ai = getAiSettings();
 		const usable = ai.config.providers.filter((p) => ai.usable(p));
 		agentFeed.setRoster(
 			'local',
-			usable.map((p) => ({
-				id: `local:${p.id}`,
-				name: p.name,
-				role: p.local ? 'Local hardware model' : 'BYOK assistant',
-				model: p.model,
-				source: 'local' as const
-			}))
+			usable.map((p) => {
+				const skill = p.id === activeProviderId ? activeSkill : null;
+				return {
+					id: `local:${p.id}`,
+					name: skill ? `${p.name} (/${skill.name})` : p.name,
+					role: skill
+						? skill.description || skill.name
+						: p.local
+							? 'Local hardware model'
+							: 'BYOK assistant',
+					instructions: skill?.prompt || undefined,
+					tools: skill?.tools ? [...skill.tools] : undefined,
+					model: p.model,
+					source: 'local' as const
+				};
+			})
 		);
 	}
 
@@ -829,8 +838,8 @@ class HarnessState {
 		run: RunContext
 	): Promise<void> {
 		const ai = getAiSettings();
-		this.publishLocalRoster();
 		const skill = this.skill(tab.skill);
+		this.publishLocalRoster(profile.id, skill);
 		const runStart = tab.entries.length;
 		/** Entries up to here are in the model history (see `resumeAt`). */
 		let settled = runStart;

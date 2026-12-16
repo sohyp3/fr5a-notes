@@ -187,14 +187,20 @@ export interface ExtAgentInfo {
 	name: string;
 	/** Optional short role or description. */
 	role?: string;
+	/** Optional full instructions/system prompt (`AGENT.md` or skill body), may include inline `pixel-hq` config. */
+	instructions?: string;
 	/** Optional model name. */
 	model?: string;
+	/** Optional permission level (`'read'` or `'write'`). */
+	access?: 'read' | 'write';
 	/** Optional list of enabled tool names. */
 	tools?: string[];
 	/** Optional connected app names. */
 	apps?: string[];
 	/** Optional company/group label. */
 	company?: string;
+	/** Optional company summary (`about`). */
+	companyAbout?: string;
 	/** Where this agent runs: `'cloud'` (server teammate) or `'local'` (on-device harness). */
 	source: 'cloud' | 'local';
 }
