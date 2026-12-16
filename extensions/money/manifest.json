@@ -1,7 +1,7 @@
 {
 	"id": "money",
 	"name": "Money",
-	"version": "0.1.0",
+	"version": "0.1.1",
 	"api": 1,
 	"main": "main.js",
 	"description": "Personal accounting ledger stored in your notes",
