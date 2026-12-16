@@ -132,10 +132,22 @@
 		void store.destroy();
 	});
 
+	let narrowContainer = $state(false);
+	function watchWidth(node: HTMLElement): () => void {
+		if (typeof ResizeObserver === 'undefined') return () => {};
+		const ro = new ResizeObserver(() => {
+			narrowContainer = node.clientWidth > 0 && node.clientWidth < 680;
+		});
+		ro.observe(node);
+		return () => ro.disconnect();
+	}
+
 	const effectiveEncrypted = $derived(formEncrypted || formHiddenFromAi);
 	const isFirstBook = $derived(store.books.length === 0);
 	const showCreateForm = $derived(store.ready && (isFirstBook || creatingExtra));
-	const isSheetLayout = $derived(store.layout === 'phone' || store.layout === 'tablet');
+	const isSheetLayout = $derived(
+		store.layout === 'phone' || store.layout === 'tablet' || narrowContainer
+	);
 	const isPhone = $derived(store.layout === 'phone');
 
 	function switchTab(next: Tab): void {
@@ -231,6 +243,7 @@
 	class={['money', { 'sheet-layout': isSheetLayout }]}
 	data-ext={extHost.extId}
 	data-layout={store.layout}
+	{@attach watchWidth}
 >
 	{#if !store.ready}
 		<div class="center-shell">

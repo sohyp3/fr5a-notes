@@ -143,6 +143,26 @@
 		menu = { ext, at: { x: r.right - 190, y: r.bottom + 4 } };
 	}
 
+	function primaryViewOf(id: string): string | null {
+		const prefix = `ext.${id}.`;
+		return app.primaryViews.find((v) => v.id.startsWith(prefix))?.id ?? null;
+	}
+
+	function sidePanelOf(id: string): string | null {
+		const prefix = `ext.${id}.`;
+		return app.sidePanels.find((p) => p.id.startsWith(prefix))?.id ?? null;
+	}
+
+	function openExtView(viewId: string): void {
+		app.setPrimaryView(viewId);
+		app.setView('editor');
+	}
+
+	function toggleExtSide(panelId: string): void {
+		app.toggleSidePanel(panelId);
+		if (app.activeSidePanel?.id === panelId) app.setView('editor');
+	}
+
 	function menuItems(ext: InstalledExt): MenuItem[] {
 		return [
 			{
@@ -168,11 +188,16 @@
 		<div class="list">
 			{#each installed as ext (ext.manifest.id)}
 				{@const err = loadErrors[ext.manifest.id]}
+				{@const viewId = primaryViewOf(ext.manifest.id)}
+				{@const panelId = sidePanelOf(ext.manifest.id)}
 				<div class="row">
 					<div class="label">
 						<span class="head">
 							<span class="name">{ext.manifest.name}</span>
 							<span class="ver">{ext.manifest.version}</span>
+							{#if panelId}
+								<span class="tag">Side tab</span>
+							{/if}
 						</span>
 						{#if ext.manifest.description}
 							<span class="desc">{ext.manifest.description}</span>
@@ -181,17 +206,43 @@
 							<span class="err" role="alert">{err}</span>
 						{/if}
 					</div>
-					<button
-						type="button"
-						class="more"
-						disabled={busy}
-						aria-label={`Actions for ${ext.manifest.name}`}
-						aria-haspopup="menu"
-						aria-expanded={menu?.ext.manifest.id === ext.manifest.id}
-						onclick={(e) => openMenu(e, ext)}
-					>
-						<Icon name="more" size={16} />
-					</button>
+					<div class="row-actions">
+						{#if !err && panelId}
+							<button
+								type="button"
+								class={['btn quiet', { on: app.activeSidePanel?.id === panelId }]}
+								disabled={busy}
+								title="Toggle side tab"
+								aria-label={`Open ${ext.manifest.name} in side tab`}
+								onclick={() => toggleExtSide(panelId)}
+							>
+								<Icon name="panelRight" size={14} />
+								<span>Side</span>
+							</button>
+						{/if}
+						{#if !err && viewId}
+							<button
+								type="button"
+								class="btn quiet"
+								disabled={busy}
+								aria-label={`Open ${ext.manifest.name}`}
+								onclick={() => openExtView(viewId)}
+							>
+								Open
+							</button>
+						{/if}
+						<button
+							type="button"
+							class="more"
+							disabled={busy}
+							aria-label={`Actions for ${ext.manifest.name}`}
+							aria-haspopup="menu"
+							aria-expanded={menu?.ext.manifest.id === ext.manifest.id}
+							onclick={(e) => openMenu(e, ext)}
+						>
+							<Icon name="more" size={16} />
+						</button>
+					</div>
 				</div>
 			{/each}
 		</div>
@@ -273,6 +324,29 @@
 		font-size: 12px;
 		color: var(--text-faint);
 		font-variant-numeric: tabular-nums;
+	}
+	.tag {
+		font-size: 10.5px;
+		font-weight: 600;
+		padding: 1px 6px;
+		border-radius: 999px;
+		background: var(--accent-soft);
+		color: var(--accent-ink);
+	}
+	.row-actions {
+		flex: 0 0 auto;
+		display: flex;
+		align-items: center;
+		gap: 6px;
+	}
+	.btn.quiet {
+		gap: 5px;
+		padding: 0 10px;
+		font-size: 12.5px;
+	}
+	.btn.quiet.on {
+		background: var(--accent-soft);
+		color: var(--accent-ink);
 	}
 	.desc {
 		font-size: 12px;

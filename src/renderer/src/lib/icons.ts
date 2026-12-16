@@ -101,6 +101,11 @@ import UsersRound from '@lucide/svelte/icons/users-round';
 import FilePlus from '@lucide/svelte/icons/file-plus';
 import Blocks from '@lucide/svelte/icons/blocks';
 import LogOut from '@lucide/svelte/icons/log-out';
+import Building2 from '@lucide/svelte/icons/building-2';
+import Flame from '@lucide/svelte/icons/flame';
+import Gamepad2 from '@lucide/svelte/icons/gamepad-2';
+import PanelRight from '@lucide/svelte/icons/panel-right';
+import Swords from '@lucide/svelte/icons/swords';
 import Volume2 from '@lucide/svelte/icons/volume-2';
 
 export const ICONS = {
@@ -214,7 +219,12 @@ export const ICONS = {
 	bot: Bot,
 	apps: Blocks,
 	signOut: LogOut,
-	volume: Volume2
+	volume: Volume2,
+	panelRight: PanelRight,
+	building: Building2,
+	flame: Flame,
+	swords: Swords,
+	gamepad: Gamepad2
 } as const satisfies Record<string, Component>;
 
 export type IconName = keyof typeof ICONS;

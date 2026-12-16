@@ -1,6 +1,7 @@
 <script lang="ts">
 	import ExtensionViews from './lib/extensions/ExtensionViews.svelte';
 	import PrimaryViews from './lib/extensions/PrimaryViews.svelte';
+	import SidePanel from './lib/extensions/SidePanel.svelte';
 	import { fade, fly } from 'svelte/transition';
 	import { untrack } from 'svelte';
 	import { Spring } from 'svelte/motion';
@@ -136,8 +137,28 @@
 	/** Least width a screen beside the sidebar keeps before the sidebar folds. */
 	const VIEW_MIN = 560;
 
-	/** The width the panes share: the window's, less a navigation bar at the side. */
-	const bodyW = $derived(winW - (navShown && !phone ? (unified ? RAIL : navW) : 0));
+	const sideDockShown = $derived(app.booted && app.sidePanels.length > 0 && !app.zen);
+	let sideDockW = $state(0);
+	function sideDockWidth(node: HTMLElement): () => void {
+		const seen = new ResizeObserver(() => {
+			sideDockW = node.offsetWidth;
+		});
+		seen.observe(node);
+		return () => {
+			seen.disconnect();
+			sideDockW = 0;
+		};
+	}
+
+	/** The width the panes share: the window's, less any left nav bar or right side-panel dock. */
+	const leftNavW = $derived(navShown && !phone ? (unified ? RAIL : navW) : 0);
+	const bodyW = $derived(winW - leftNavW - (sideDockShown && !phone ? sideDockW : 0));
+	const sideMaxW = $derived(
+		Math.max(
+			PANE_WIDTHS.sidePanel.min,
+			Math.min(PANE_WIDTHS.sidePanel.max, winW - leftNavW - EDITOR_MIN - 60)
+		)
+	);
 
 	/**
 	 * Desktop widths actually used. On a narrow window (a landscape tablet, a
@@ -885,6 +906,11 @@
 		{:else}
 			<div class="body"></div>
 		{/if}
+		{#if sideDockShown}
+			<div class="side-dock-wrap" {@attach sideDockWidth}>
+				<SidePanel maxWidth={sideMaxW} />
+			</div>
+		{/if}
 	</div>
 
 	{#if app.cheatSheetOpen}
@@ -954,6 +980,16 @@
 	.shell-nav[hidden] {
 		display: none;
 	}
+	.side-dock-wrap {
+		flex: 0 0 auto;
+		display: flex;
+		min-height: 0;
+	}
+	.nav-bottom > .side-dock-wrap {
+		flex: 0 0 0;
+		width: 0;
+		height: 0;
+	}
 	.body {
 		flex: 1;
 		min-width: 0;
@@ -975,6 +1011,14 @@
 	.views-front .content > :global(.resizer),
 	.views-front .content > :not(.view-overlay) {
 		visibility: hidden !important;
+	}
+	/* Take hidden side panes out of flow while a primary view is in front so
+	   Settings / Changes overlays cover the full body instead of leaving a side gap. */
+	.layout-desktop.views-front > .sidebar-wrap,
+	.layout-desktop.views-front > .harness-wrap,
+	.layout-desktop.views-front > :global(.resizer) {
+		position: absolute;
+		pointer-events: none;
 	}
 	.sidebar-wrap {
 		flex: 0 0 auto;

@@ -58,6 +58,8 @@ defineExtension({
 			id: 'money',
 			label: 'Money',
 			icon: 'wallet',
+			side: true,
+			sideWidth: 390,
 			mount: mountMoney
 		}
 	],

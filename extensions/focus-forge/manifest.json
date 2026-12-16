@@ -1,0 +1,17 @@
+{
+	"id": "focus-forge",
+	"name": "Focus Forge",
+	"version": "1.0.0",
+	"api": 1,
+	"main": "main.js",
+	"description": "Cozy pixel-art focus RPG: battle distraction bosses with sprints and real Markdown tasks, temper relics at the anvil, and upgrade your camp.",
+	"entries": {
+		"main.js": "src/main.ts",
+		"app.js": "src/app.ts"
+	},
+	"agent": {
+		"folders": ["FocusForge"],
+		"marker": "<!-- fr5a-focus-forge: 1 -->",
+		"doc": "# Focus Forge\n\nStores Focus Forge RPG progress, micro-quests, camp upgrades, and forged relics in `FocusForge/chronicle.md`.\n\n## Format\nThe file starts with `<!-- fr5a-focus-forge: 1 -->`, followed by a readable chronicle summary, micro-quest checklist, and a fenced `json` block containing `{ xp, sparks, ore, streakDays, lastActiveDay, sprintsCompleted, bossesDefeated, tasksCompleted, bossHp, upgrades, relics, customQuests }`.\n- `upgrades`: unlocked camp upgrade ids (`campfire`, `cat`, `bonsai`, `espresso`, `bookshelf`, `telescope`)\n- `relics`: forged relics `{ id, templateId, name, perk, rarity, forgedAt }` (higher rarity scales perk power)\n- `customQuests`: `{ id, text, done, rewarded, createdAt }`\n\nAlways preserve the marker and valid JSON block when updating this file."
+	}
+}

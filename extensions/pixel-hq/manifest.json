@@ -1,0 +1,17 @@
+{
+	"id": "pixel-hq",
+	"name": "Pixel HQ",
+	"version": "1.0.0",
+	"api": 1,
+	"main": "main.js",
+	"description": "Living pixel-art AI company office that reacts live as your agents think, code, spawn teammates, and ship work",
+	"entries": {
+		"main.js": "src/main.ts",
+		"app.js": "src/app.ts"
+	},
+	"agent": {
+		"folders": ["PixelHQ"],
+		"marker": "<!-- fr5a-pixel-hq: 1 -->",
+		"doc": "# Pixel HQ\n\nStores the virtual pixel-art AI company configuration and milestone count in `PixelHQ/company.md`.\n\n## Format\nThe file starts with `<!-- fr5a-pixel-hq: 1 -->`, followed by a human-readable summary and a fenced `json` block containing `{ name, tagline, theme, skyMode, shipped, customEmployees, overrides }`.\n- `theme`: `'loft' | 'studio' | 'cyber' | 'bunker'`\n- `skyMode`: `'auto' | 'day' | 'night'`\n- `shipped`: non-negative integer count of completed top-level agent runs\n- `customEmployees`: up to 8 custom crew entries `{ id, name, role, hair, shirt, skin, glasses }`\n- `overrides`: map of agent id to visual overrides `{ role, hair, shirt, skin, glasses }`\n\nAlways preserve the marker and valid JSON block when updating this file."
+	}
+}

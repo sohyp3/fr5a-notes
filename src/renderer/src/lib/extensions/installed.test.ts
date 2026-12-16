@@ -37,7 +37,7 @@ const mocks = vi.hoisted(() => {
 		readMeta: vi.fn<(rel: string) => Promise<string | null>>(async () => null),
 		writeMeta: vi.fn<(rel: string, content: string) => Promise<void>>(async () => {}),
 		deleteMeta: vi.fn<(rel: string) => Promise<void>>(async () => {}),
-		listExtensions: vi.fn(async () => []),
+		listExtensions: vi.fn<() => Promise<unknown[]>>(async () => []),
 		installExtension: vi.fn(),
 		removeExtension: vi.fn(async () => {}),
 		extensionFileUrl: vi.fn(async (id: string, file: string) => `fr5a://ext/${id}/${file}`)
@@ -60,6 +60,12 @@ const mocks = vi.hoisted(() => {
 		view: 'editor' as 'editor' | 'settings' | 'changes' | 'graph',
 		primaryView: 'notes',
 		activeView: undefined as { id: string } | undefined,
+		sidePanelId: null as string | null,
+		get activeSidePanel(): { id: string } | undefined {
+			return this.sidePanelId ? { id: this.sidePanelId } : undefined;
+		},
+		sidePanels: [] as { id: string }[],
+		labs: true,
 		settings: { encryption: false },
 		vault: null as null | {
 			hasKey: boolean;
@@ -79,6 +85,12 @@ const mocks = vi.hoisted(() => {
 		confirm: vi.fn(async () => true),
 		prompt: vi.fn(async () => 'typed'),
 		setPrimaryView: vi.fn(),
+		openSidePanel: vi.fn((id: string) => {
+			app.sidePanelId = id;
+		}),
+		closeSidePanel: vi.fn(() => {
+			app.sidePanelId = null;
+		}),
 		onRefreshed: vi.fn(() => () => {}),
 		onDismiss: vi.fn((cb: () => boolean | void) => {
 			dismissers.push(cb);
@@ -95,7 +107,7 @@ const mocks = vi.hoisted(() => {
 });
 
 vi.mock('../icons', () => ({
-	ICONS: { ai: {}, settings: {}, puzzle: {}, folder: {} }
+	ICONS: { ai: {}, settings: {}, puzzle: {}, folder: {}, building: {}, flame: {} }
 }));
 vi.mock('../platform', () => ({
 	platform: mocks.platform,
@@ -119,6 +131,7 @@ import {
 import { reviewProposal, type Approval, type ChangeHost } from '../harness/approval';
 import { parseFrontmatter } from '../harness/frontmatter';
 import { ExtensionRegistry, extensions, type ExtensionToolRuntime } from './registry';
+import { agentFeed } from './agentFeed';
 import {
 	createHost,
 	formatAgentDocFile,
@@ -128,6 +141,7 @@ import {
 	loadAllInstalled,
 	loadErrors,
 	onInstalledChanged,
+	reload,
 	resolveExtIcon,
 	runScript,
 	toAppExtension,
@@ -1133,6 +1147,139 @@ describe('agent doc sync, installed snapshots, and onInstalledChanged', () => {
 			await uninstall('good-ai');
 			expect(extensions.agentDocs()).toEqual([]);
 			expect(extensions.modes().map((m) => m.name)).not.toContain('good-mode');
+		}
+	});
+
+	it('maps view.side and sidePanels, bridges host.ui side panel helpers + host.agents, busts cache on reload, and closes side panel on uninstall', async () => {
+		const sideManifest: ExtManifest = {
+			id: 'side-demo',
+			name: 'Side Demo',
+			version: '1.0.0',
+			api: EXT_API,
+			main: 'main.js'
+		};
+		const viewMount = vi.fn(() => () => {});
+		const sideMount = vi.fn(() => () => {});
+		const extraMount = vi.fn(() => () => {});
+		const disposers: (() => void)[] = [];
+		const dispose = () => {
+			for (const fn of disposers.splice(0)) fn();
+		};
+		const host = createHost(sideManifest, { onDispose: (fn) => disposers.push(fn) });
+
+		const appExt = toAppExtension(
+			sideManifest,
+			{
+				views: [
+					{
+						id: 'board',
+						label: 'Board',
+						icon: 'building',
+						side: true,
+						sideWidth: 400,
+						mount: viewMount,
+						sideMount
+					}
+				],
+				sidePanels: [
+					{
+						id: 'mini',
+						label: 'Mini',
+						icon: 'flame',
+						width: 300,
+						mount: extraMount
+					}
+				]
+			},
+			host,
+			() => [],
+			dispose
+		);
+
+		expect(appExt.views?.[0]).toMatchObject({
+			id: 'ext.side-demo.board',
+			sidePanelId: 'ext.side-demo.board'
+		});
+		expect(appExt.sidePanels?.map((p) => p.id)).toEqual([
+			'ext.side-demo.board',
+			'ext.side-demo.mini'
+		]);
+		expect(appExt.sidePanels?.[0]).toMatchObject({
+			viewId: 'ext.side-demo.board',
+			width: 400
+		});
+
+		const fakeEl = {} as HTMLElement;
+		appExt.sidePanels![0].mount!(fakeEl);
+		expect(sideMount).toHaveBeenCalledWith(fakeEl, host);
+		expect(viewMount).not.toHaveBeenCalled();
+
+		// host.ui side panel helpers
+		host.ui.openSidePanel!('board');
+		expect(mocks.app.sidePanelId).toBe('ext.side-demo.board');
+		expect(host.ui.isSidePanelOpen!('board')).toBe(true);
+		host.ui.closeSidePanel!();
+		expect(mocks.app.sidePanelId).toBeNull();
+		expect(host.ui.isSidePanelOpen!()).toBe(false);
+
+		// host.agents delivers roster & events and cleans up on dispose().
+		const seenEvents: string[] = [];
+		host.agents!.onEvent((ev) => seenEvents.push(ev.kind));
+		agentFeed.setRoster('local', [{ id: 'local:test', name: 'Test AI', source: 'local' }]);
+		expect(host.agents!.list().some((a) => a.id === 'local:test')).toBe(true);
+		agentFeed.emit({ kind: 'run.started', runId: 'r1', agentId: 'local:test', at: 10 });
+		expect(seenEvents).toEqual(['run.started']);
+		dispose();
+		agentFeed.emit({ kind: 'run.finished', runId: 'r1', agentId: 'local:test', at: 20 });
+		expect(seenEvents).toEqual(['run.started']);
+		agentFeed.clearRoster('local');
+
+		// Reload uses cache-busting query and uninstall closes open side panel.
+		const loadedSrcs: string[] = [];
+		mockDocument((el) => {
+			loadedSrcs.push(el.src);
+			queueMicrotask(() => {
+				(globalThis as { __fr5a?: { define(v: unknown): void } }).__fr5a!.define({
+					views: [
+						{
+							id: 'board',
+							label: 'Board',
+							icon: 'building',
+							side: true,
+							mount: () => () => {}
+						}
+					]
+				});
+				el.onload!();
+			});
+		});
+
+		const sideRecord: InstalledExt = {
+			manifest: sideManifest,
+			files: ['main.js'],
+			installedAt: 100
+		};
+		mocks.platform.installExtension.mockResolvedValueOnce(sideRecord);
+		mocks.platform.listExtensions.mockResolvedValueOnce([sideRecord]);
+
+		try {
+			await installNow({
+				format: 'fr5a-extension',
+				manifest: sideManifest,
+				files: { 'main.js': 'globalThis.__fr5a.define({});' }
+			});
+			mocks.app.openSidePanel('ext.side-demo.board');
+			expect(mocks.app.sidePanelId).toBe('ext.side-demo.board');
+
+			await reload('side-demo');
+			expect(loadedSrcs).toHaveLength(2);
+			expect(loadedSrcs[1]).not.toBe(loadedSrcs[0]);
+
+			mocks.app.openSidePanel('ext.side-demo.board');
+			await uninstall('side-demo');
+			expect(mocks.app.sidePanelId).toBeNull();
+		} finally {
+			await uninstall('side-demo');
 		}
 	});
 });

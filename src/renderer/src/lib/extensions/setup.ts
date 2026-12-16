@@ -1,4 +1,5 @@
 import { extensions, type AppExtension } from './registry';
+import { agentFeed } from './agentFeed';
 import { csvExtension, marpExtension } from '../office';
 
 /**
@@ -15,9 +16,13 @@ export function setupExtensions(): void {
 	extensions.register(marpExtension);
 	extensions.register(csvExtension);
 	for (const mod of Object.values(pro)) extensions.register(mod.default);
-	// e2e (Vite dev server only; dropped from builds): specs register test extensions.
+	// e2e (Vite dev server only; dropped from builds): specs register test extensions & feed events.
 	if (import.meta.env.DEV) {
-		const test = (window as { __fr5aTestExtensions?: AppExtension[] }).__fr5aTestExtensions;
-		for (const extension of test ?? []) extensions.register(extension);
+		const win = window as {
+			__fr5aTestExtensions?: AppExtension[];
+			__fr5aAgentFeed?: typeof agentFeed;
+		};
+		win.__fr5aAgentFeed = agentFeed;
+		for (const extension of win.__fr5aTestExtensions ?? []) extensions.register(extension);
 	}
 }

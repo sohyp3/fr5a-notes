@@ -1,4 +1,5 @@
 import { extensions, runExtensionHarness, type ExtensionToolRuntime } from '../extensions/registry';
+import { agentFeed } from '../extensions/agentFeed';
 import { platform } from '../platform';
 import { SvelteSet } from 'svelte/reactivity';
 import { getAppState } from '../stores/app.svelte';
@@ -385,6 +386,7 @@ class HarnessState {
 			}
 		});
 		await getAiSettings().load();
+		this.publishLocalRoster();
 		// Prices for providers that don't report a cost (models.dev, cached).
 		void getAiSettings().loadPrices();
 		extensions.subscribe(() => this.syncSkills());
@@ -800,6 +802,22 @@ class HarnessState {
 		await this.run(tab, profile, userText, run);
 	}
 
+	/** Publish usable local/BYOK providers to the extension agent feed. */
+	private publishLocalRoster(): void {
+		const ai = getAiSettings();
+		const usable = ai.config.providers.filter((p) => ai.usable(p));
+		agentFeed.setRoster(
+			'local',
+			usable.map((p) => ({
+				id: `local:${p.id}`,
+				name: p.name,
+				role: p.local ? 'Local hardware model' : 'BYOK assistant',
+				model: p.model,
+				source: 'local' as const
+			}))
+		);
+	}
+
 	/**
 	 * One run of the agent loop. With `userText` it starts a new turn; with
 	 * null it carries on one that broke off, from its last finished tool call.
@@ -811,6 +829,7 @@ class HarnessState {
 		run: RunContext
 	): Promise<void> {
 		const ai = getAiSettings();
+		this.publishLocalRoster();
 		const skill = this.skill(tab.skill);
 		const runStart = tab.entries.length;
 		/** Entries up to here are in the model history (see `resumeAt`). */
@@ -825,6 +844,18 @@ class HarnessState {
 		const signal = tab.ctl.signal;
 		// Stable per chat and opaque (OpenCode routes and caches by it).
 		const chatId = `fr5a-${hashText(tab.session.created || tab.session.file)}`;
+		const feedAgentId = `local:${profile.id}`;
+		const feedAgentName = skill ? `${profile.name} (/${skill.name})` : profile.name;
+		let feedRunStatus = 'done';
+		let lastDeltaEmit = 0;
+		agentFeed.emit({
+			kind: 'run.started',
+			runId: chatId,
+			agentId: feedAgentId,
+			agentName: feedAgentName,
+			text: (userText ?? tab.session.title ?? '').slice(0, 120),
+			at: Date.now()
+		});
 
 		// Stream batching: one DOM update per frame, not per token.
 		let current: Extract<Entry, { kind: 'ai' }> | null = null;
@@ -939,7 +970,27 @@ class HarnessState {
 						? Promise.resolve(run.current.content)
 						: platform.readNote(id);
 				},
-				ask: (items) => tab.ask({ items }),
+				ask: async (items) => {
+					agentFeed.emit({
+						kind: 'question.asked',
+						runId: chatId,
+						agentId: feedAgentId,
+						agentName: feedAgentName,
+						text: items[0]?.question?.slice(0, 120),
+						at: Date.now()
+					});
+					try {
+						return await tab.ask({ items });
+					} finally {
+						agentFeed.emit({
+							kind: 'question.answered',
+							runId: chatId,
+							agentId: feedAgentId,
+							agentName: feedAgentName,
+							at: Date.now()
+						});
+					}
+				},
 				proposeWrite: (p) =>
 					p.target === 'current' && !canWriteCurrent(tab.useCurrent, run.current)
 						? Promise.resolve('Cannot change the current note: it was not attached to this chat.')
@@ -1040,6 +1091,18 @@ class HarnessState {
 					endThinking();
 					pending += t;
 					if (!frame) frame = requestAnimationFrame(flush);
+					const now = Date.now();
+					if (now - lastDeltaEmit >= 250) {
+						lastDeltaEmit = now;
+						agentFeed.emit({
+							kind: 'text.delta',
+							runId: chatId,
+							agentId: feedAgentId,
+							agentName: feedAgentName,
+							text: t.slice(0, 60),
+							at: now
+						});
+					}
 				},
 				onReasoning: (t) => {
 					if (signal.aborted) return;
@@ -1071,6 +1134,14 @@ class HarnessState {
 						args: call.arguments,
 						result: null
 					});
+					agentFeed.emit({
+						kind: 'tool.started',
+						runId: chatId,
+						agentId: feedAgentId,
+						agentName: feedAgentName,
+						tool: call.name,
+						at: Date.now()
+					});
 				},
 				onToolResult: (call, result) => {
 					for (let i = tab.entries.length - 1; i >= 0; i--) {
@@ -1082,6 +1153,15 @@ class HarnessState {
 					}
 					settled = tab.entries.length;
 					tab.scheduleSave();
+					agentFeed.emit({
+						kind: 'tool.finished',
+						runId: chatId,
+						agentId: feedAgentId,
+						agentName: feedAgentName,
+						tool: call.name,
+						text: result.slice(0, 120),
+						at: Date.now()
+					});
 				}
 			});
 			tab.history = messages.slice(1);
@@ -1100,14 +1180,26 @@ class HarnessState {
 			// Keep what finished (answers, tool results) so Retry carries on from there.
 			if (messages) tab.history = messages.slice(1);
 			if (messages || userText === null) tab.resumeAt = Math.min(settled, tab.entries.length);
-			if (err instanceof AbortError) tab.entries.push({ kind: 'info', text: 'Stopped.' });
-			else
+			if (err instanceof AbortError) {
+				feedRunStatus = 'cancelled';
+				tab.entries.push({ kind: 'info', text: 'Stopped.' });
+			} else {
+				feedRunStatus = 'failed';
 				tab.entries.push({
 					kind: 'error',
 					text: err instanceof Error ? err.message : String(err),
 					...(err instanceof ProviderError && err.status ? { status: err.status } : {})
 				});
+			}
 		} finally {
+			agentFeed.emit({
+				kind: 'run.finished',
+				runId: chatId,
+				agentId: feedAgentId,
+				agentName: feedAgentName,
+				status: feedRunStatus,
+				at: Date.now()
+			});
 			for (const e of tab.entries)
 				if (e.kind === 'tool' && e.result === null) e.result = '(cancelled)';
 			tab.running = false;
@@ -1237,7 +1329,29 @@ class HarnessState {
 		prepare: () => Promise<PreparedWrite>,
 		signal?: AbortSignal
 	): Promise<string> {
-		return reviewProposal(tab, name, mode, prepare, signal);
+		const profile = this.providerFor(tab);
+		const chatId = `fr5a-${hashText(tab.session.created || tab.session.file)}`;
+		const agentId = profile ? `local:${profile.id}` : 'local:ai';
+		agentFeed.emit({
+			kind: 'approval.requested',
+			runId: chatId,
+			agentId,
+			agentName: profile?.name,
+			tool: name,
+			at: Date.now()
+		});
+		try {
+			return await reviewProposal(tab, name, mode, prepare, signal);
+		} finally {
+			agentFeed.emit({
+				kind: 'approval.decided',
+				runId: chatId,
+				agentId,
+				agentName: profile?.name,
+				tool: name,
+				at: Date.now()
+			});
+		}
 	}
 
 	/** Manual action on an AI reply (user clicked, so no approval card). */
