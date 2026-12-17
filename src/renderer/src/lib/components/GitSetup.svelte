@@ -97,7 +97,7 @@
 					<button class="btn" onclick={forget} disabled={working}>Forget token</button>
 				{/if}
 				<button class="btn primary" onclick={connect} disabled={working || !url.trim()}>
-					{working ? 'Connecting…' : remote ? 'Save & pull' : 'Connect'}
+					{working ? 'Connecting…' : remote ? 'Save' : 'Connect'}
 				</button>
 			</div>
 			{@render result()}

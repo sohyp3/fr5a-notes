@@ -156,13 +156,13 @@ test('desktop: placement, title bar contents, and Labs off', async ({ browser },
 	await expectPlacement(page, 'side');
 	await expect(page.getByRole('group', { name: 'Views' })).toHaveCount(0);
 	await expect(barButton(page, 'Settings')).toHaveCount(0);
-	for (const name of ['Pull', 'Push', 'Changes']) await expect(barButton(page, name)).toBeVisible();
+	for (const name of ['Sync', 'Changes']) await expect(barButton(page, name)).toBeVisible();
 	const centre = bar(page).locator('.workspace');
 	const folder = await centre.innerText();
 
 	await go(page, 'agent');
 	await expect(centre).toHaveText('Agent');
-	for (const name of ['Pull', 'Push', 'Changes', 'Settings'])
+	for (const name of ['Sync', 'Changes', 'Settings'])
 		await expect(barButton(page, name)).toHaveCount(0);
 	await expect(barButton(page, 'Toggle theme')).toBeVisible();
 
@@ -230,7 +230,7 @@ test('phone: hidden in the note editor and under the keyboard; More follows the 
 		await expect(items).toHaveCount(0);
 		return names;
 	};
-	expect(await more()).toMatch(/Pull.*Push.*Changes.*Settings/s);
+	expect(await more()).toMatch(/Sync.*Changes.*Settings/s);
 	await expect(page.getByRole('group', { name: 'Views' })).toHaveCount(0);
 
 	await page.getByRole('button', { name: /^All Notes/ }).click();
@@ -247,7 +247,7 @@ test('phone: hidden in the note editor and under the keyboard; More follows the 
 	await go(page, 'agent');
 	await expect(bar(page).locator('.screen-title')).toHaveText('Agent');
 	const names = await more();
-	expect(names).not.toMatch(/Pull|Push|Changes/);
+	expect(names).not.toMatch(/Sync|Changes/);
 
 	// The keyboard shrinks a WebView that resizes for it.
 	await page.getByLabel('Agent input').focus();
@@ -277,7 +277,7 @@ test('without a nav the title bar is the usual one; Settings shows over a view',
 
 	await views.getByRole('button', { name: 'Agent' }).click();
 	await expect(bar(page).locator('.workspace')).toHaveText(folder);
-	for (const name of ['Pull', 'Push', 'Changes']) await expect(barButton(page, name)).toBeVisible();
+	for (const name of ['Sync', 'Changes']) await expect(barButton(page, name)).toBeVisible();
 	await barButton(page, 'Settings').click();
 	await expect(page.locator('.view-overlay .settings')).toBeVisible();
 });

@@ -22,8 +22,9 @@ async function boot(page: Page) {
 	await expect(page.locator('.body[data-layout]')).toBeVisible();
 }
 
-/** A title-bar sync action; phones keep them in the More menu. */
-async function syncAction(page: Page, name: 'Pull' | 'Push') {
+/** The title bar's Sync; phones keep it in the More menu. */
+async function syncNow(page: Page) {
+	const name = 'Sync';
 	if (await isPhone(page)) {
 		await page.getByRole('button', { name: 'More', exact: true }).click();
 		await page.getByRole('menuitem', { name, exact: true }).click();
@@ -86,21 +87,21 @@ test('git sync: connect, push, pull against a real remote', async ({ page }, inf
 	await boot(page);
 	await connect(page);
 
-	// Push: an edit leaves the browser as a new commit on the remote.
+	// An edit leaves the browser as a new commit on the remote.
 	const before = lastCommit(root());
 	await openNote(page, 'Welcome');
 	await pm(page).locator('p').last().click();
 	await page.keyboard.press('End');
 	await page.keyboard.type(` ${mark}`);
-	await syncAction(page, 'Push');
+	await syncNow(page);
 	await expect.poll(() => lastCommit(root())).not.toBe(before);
 	expect(remoteFile(root(), 'welcome.md')).toContain(mark);
 
-	// Pull: a commit made elsewhere shows up after a sync.
+	// With nothing to send, a commit made elsewhere shows up after a sync.
 	const pulled = `pulled on ${info.project.name}`;
 	commitToRemote(root(), 'From elsewhere', (dir) =>
 		fs.appendFileSync(path.join(dir, 'welcome.md'), `\n${pulled}\n`)
 	);
-	await syncAction(page, 'Pull');
+	await syncNow(page);
 	await expect(pm(page)).toContainText(pulled);
 });

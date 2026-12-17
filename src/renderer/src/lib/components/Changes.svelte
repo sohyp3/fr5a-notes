@@ -345,7 +345,7 @@
 			<EmptyState
 				src={mascotClean}
 				title="All caught up"
-				body="No note or map differs from the last commit. Edits show up here until the next push or pull."
+				body="No note or map differs from the last commit. Edits show up here until the next sync."
 			/>
 		</div>
 	{:else}

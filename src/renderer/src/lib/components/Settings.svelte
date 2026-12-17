@@ -560,8 +560,8 @@
 								<section class="group">
 									<h3>How sync works</h3>
 									<p class="prose">
-										Pull and Push in the top bar run the system <code>git</code> in your notes folder:
-										local edits are committed, then merged with the remote (never force-pushed). The folder
+										Sync in the top bar runs the system <code>git</code> in your notes folder: local edits
+										are committed, merged with the remote, then sent (never force-pushed). The folder
 										needs to be a git repository with a remote you can push to.
 									</p>
 								</section>

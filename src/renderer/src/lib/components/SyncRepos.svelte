@@ -38,7 +38,7 @@
 				text:
 					res.result.status === 'conflict'
 						? `Connected ${name}. Its notes and the remote's overlap: resolve the conflicts to finish.`
-						: `Connected ${name}. Push to upload its notes; the root stops syncing them from its next commit.`
+						: `Connected ${name}. Sync to upload its notes; the root stops syncing them from its next commit.`
 			};
 			adding = false;
 			folder = url = '';

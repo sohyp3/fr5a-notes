@@ -129,6 +129,18 @@ describe('sync IPC handlers', () => {
 		expect(ipc.events.map((e) => e.channel)).toEqual([Channels.syncDone]);
 	});
 
+	it('a push with nothing to send still brings changes in and emits sync:done', async () => {
+		write(a, 'note.md', '# Note\n\nfrom A\n');
+		await setup(a).invoke(Channels.syncPush);
+		const ipc = setup(b);
+		expect(await ipc.invoke(Channels.syncPush)).toMatchObject({
+			ok: false,
+			error: { code: 'nothing-to-push' }
+		});
+		expect(read(b, 'note.md')).toBe('# Note\n\nfrom A\n');
+		expect(ipc.events.map((e) => e.channel)).toEqual([Channels.syncDone]);
+	});
+
 	it('clean pull updates files on disk and emits sync:done (renderer reloads notes)', async () => {
 		write(a, 'note.md', '# Note\n\nchanged by A\n');
 		await setup(a).invoke(Channels.syncPush);

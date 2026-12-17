@@ -125,13 +125,13 @@ test('layout matches the device', async ({ page }, info) => {
 			: 'desktop';
 	expect(await layoutOf(page)).toBe(expected);
 	await expect(page.locator('html')).toHaveAttribute('data-touch', '');
-	// Push / Pull sit in the top bar (phones: its overflow menu), at finger size.
+	// Sync sits in the top bar (phones: its overflow menu), at finger size.
 	if (expected === 'phone') {
-		await expect(page.getByRole('button', { name: 'Pull', exact: true })).toHaveCount(0);
+		await expect(page.getByRole('button', { name: 'Sync', exact: true })).toHaveCount(0);
 		await page.getByRole('button', { name: 'More', exact: true }).tap();
 		await expect(page.locator('.sheet-root')).toBeVisible();
 	}
-	for (const name of ['Pull', 'Push']) {
+	for (const name of ['Sync']) {
 		const btn = page.getByRole(expected === 'phone' ? 'menuitem' : 'button', { name, exact: true });
 		await expect(btn).toBeVisible();
 		expect((await btn.boundingBox())!.height).toBeGreaterThanOrEqual(44);
@@ -2545,7 +2545,7 @@ test('a new note is named after its whole title, despite a pause or a sync mid-t
 	await page.keyboard.type('Sho');
 	await page.waitForTimeout(900);
 	// What a sync on a timer calls.
-	await page.getByRole('button', { name: 'Push', exact: true }).first().dispatchEvent('click');
+	await page.getByRole('button', { name: 'Sync', exact: true }).first().dispatchEvent('click');
 	await page.waitForTimeout(300);
 	expect(await creates(page)).toEqual([]);
 	await page.keyboard.type('pping list');

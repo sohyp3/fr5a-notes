@@ -35,7 +35,7 @@
 	]);
 	/** An extension's own navigation bar takes over the switcher and Settings. */
 	const hasNav = $derived(!!app.shellNav);
-	/** Pull, Push and Changes are about the notes: with a nav, never over an extension view. */
+	/** Sync and Changes are about the notes: with a nav, never over an extension view. */
 	const showSync = $derived(!hasNav || !app.viewFront);
 	const currentView = $derived(app.activeView?.id ?? 'notes');
 
@@ -88,14 +88,8 @@
 
 	const syncItems = $derived<MenuItem[]>([
 		{
-			label: app.syncing === 'pull' ? 'Pulling…' : 'Pull',
-			icon: 'pull',
-			disabled: app.syncing !== null || !app.workspace,
-			action: () => void app.sync('pull')
-		},
-		{
-			label: app.syncing === 'push' ? 'Pushing…' : 'Push',
-			icon: 'push',
+			label: app.syncing ? 'Syncing…' : 'Sync',
+			icon: 'sync',
 			disabled: app.syncing !== null || !app.workspace,
 			action: () => void app.sync('push')
 		},
@@ -234,7 +228,7 @@
 		     instead of popping in and out with every typing burst. -->
 		<span class={['saving', { on: app.saving }]} aria-hidden={!app.saving}>saving…</span>
 		{#if app.syncing}
-			<span class="sync-msg" role="status">{app.syncing === 'pull' ? 'pulling…' : 'pushing…'}</span>
+			<span class="sync-msg" role="status">syncing…</span>
 		{:else if app.syncMessage}
 			<span
 				class={[
@@ -292,24 +286,14 @@
 				{/if}
 			{:else if app.workspace && showSync}
 				<button
-					class={['icon-btn', { busy: app.syncing === 'pull' }]}
-					title="Pull (git)"
-					aria-label="Pull"
-					aria-busy={app.syncing === 'pull'}
-					disabled={app.syncing !== null}
-					onclick={() => app.sync('pull')}
-				>
-					<Icon name="pull" size={16} />
-				</button>
-				<button
-					class={['icon-btn', { busy: app.syncing === 'push' }]}
-					title="Push (git)"
-					aria-label="Push"
-					aria-busy={app.syncing === 'push'}
+					class={['icon-btn', { busy: app.syncing !== null }]}
+					title="Sync: get changes and send yours"
+					aria-label="Sync"
+					aria-busy={app.syncing !== null}
 					disabled={app.syncing !== null}
 					onclick={() => app.sync('push')}
 				>
-					<Icon name="push" size={16} />
+					<Icon name="sync" size={16} />
 				</button>
 				{#if app.changes !== null}
 					<button

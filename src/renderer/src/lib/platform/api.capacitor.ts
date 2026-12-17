@@ -713,6 +713,11 @@ export function createCapacitorPlatform(): PlatformApi {
 			return { ok: true, result };
 		} catch (err) {
 			const e = classify(err);
+			if (e.code === 'nothing-to-push') {
+				// Nothing of ours to send, but the pull before it may have changed files.
+				await rebuild();
+				for (const cb of doneListeners) cb();
+			}
 			return { ok: false, error: { code: e.code, message: e.message } };
 		} finally {
 			busy = false;

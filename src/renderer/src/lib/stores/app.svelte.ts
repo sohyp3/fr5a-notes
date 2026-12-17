@@ -2690,7 +2690,8 @@ class AppState {
 
 	// --- git sync ---------------------------------------------------------
 
-	/** Run a pull/push in main. Pending edits are flushed first so git sees them. */
+	/** Sync with the remote: `push` gets changes and sends this device's (the Sync button),
+	 * `pull` only gets them (background checks). Pending edits are flushed first so git sees them. */
 	async sync(op: 'pull' | 'push'): Promise<void> {
 		if (this.syncing) return;
 		this.syncing = op;
@@ -2709,9 +2710,11 @@ class AppState {
 			}
 			const res = await (op === 'pull' ? platform.syncPull() : platform.syncPush());
 			if (!res.ok) {
-				this.showSyncMessage('error', syncErrorMessage(res.error));
+				// Nothing of ours to send: changes from elsewhere still came in.
+				const fine = res.error.code === 'nothing-to-push';
+				this.showSyncMessage(fine ? 'ok' : 'error', syncErrorMessage(res.error));
 			} else if (res.result.status === 'ok') {
-				this.showSyncMessage('ok', op === 'pull' ? 'Pulled' : 'Pushed');
+				this.showSyncMessage('ok', 'Synced');
 			}
 			// 'conflict' is reported through the onSyncConflict event.
 		} catch (err) {

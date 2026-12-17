@@ -226,8 +226,8 @@ test('Push waits for a closed map save', async ({ browser }, info) => {
 		.getByRole('region', { name: 'Mind map Atlas' })
 		.getByRole('button', { name: 'Close mind maps' })
 		.click();
-	await page.getByRole('button', { name: 'Push', exact: true }).click();
-	await expect(page.getByRole('status').filter({ hasText: 'pushing…' })).toBeVisible();
+	await page.getByRole('button', { name: 'Sync', exact: true }).click();
+	await expect(page.getByRole('status').filter({ hasText: 'syncing…' })).toBeVisible();
 	expect(
 		await page.evaluate(
 			(rel) =>

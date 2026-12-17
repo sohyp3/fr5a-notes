@@ -15,7 +15,7 @@ export function syncErrorMessage(error: Extract<SyncResponse, { ok: false }>['er
 		case 'network':
 			return 'Could not reach the remote. Check your connection.';
 		case 'nothing-to-push':
-			return 'Nothing to push, already up to date.';
+			return 'Up to date';
 		case 'busy':
 			return 'A sync is already running.';
 		case 'no-workspace':

@@ -72,8 +72,11 @@ export function registerSyncHandlers(ipc: IpcLike, deps: SyncIpcDeps) {
 			}
 			return { ok: true, result };
 		} catch (err) {
-			if (err instanceof GitSyncError)
+			if (err instanceof GitSyncError) {
+				// Nothing of ours to send, but the pull before it may have changed files.
+				if (err.code === 'nothing-to-push') deps.emit(Channels.syncDone);
 				return { ok: false, error: { code: err.code, message: err.message } };
+			}
 			return {
 				ok: false,
 				error: { code: 'git', message: err instanceof Error ? err.message : String(err) }
