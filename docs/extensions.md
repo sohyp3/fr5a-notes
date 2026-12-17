@@ -3,7 +3,7 @@
 fr5a has two kinds of extensions, both going through the one registry below:
 
 - **Bundled** `AppExtension`s: trusted TypeScript/Svelte code compiled into the app and registered before it mounts in `src/renderer/src/lib/extensions/setup.ts` (the Labs office formats in `lib/office/`: Marp slides, the CSV grid). Everything from "Document views and flags" to "Storage and publication invariants" describes them.
-- **Installed** extensions: a `.fr5ax` package file installed per device from Settings → Extensions, loaded at startup and turned into an `AppExtension` by the host (see "Installable extensions"). First-party examples include Money (`extensions/money/`, user guide in its `README.md`), Pixel HQ (`extensions/pixel-hq/`), and Focus Forge (`extensions/focus-forge/`).
+- **Installed** extensions: a `.fr5ax` package file installed per device from Settings → Extensions, loaded at startup and turned into an `AppExtension` by the host (see "Installable extensions"). First-party examples include Money (`extensions/money/`, user guide in its `README.md`), Pixel HQ (`extensions/pixel-hq/`), Focus Forge (`extensions/focus-forge/`), and 2du (`extensions/twodu/`).
 
 Neither is a marketplace, executable Markdown loader or sandbox.
 
@@ -150,7 +150,7 @@ An installed extension is its own isolated bundle with its own copy of the Svelt
 | `api`         | must equal `EXT_API` (1): newer asks to update fr5a, older is refused               |
 | `main`        | a file name in `files`                                                              |
 | `description` | optional text, shown on the install screen and in Settings                          |
-| `permissions` | optional; only `'widget'` exists                                                    |
+| `permissions` | optional; `'widget'` and `'network'`                                                |
 
 Files: at most 32 (`MAX_EXT_FILES`), 8 MiB of UTF-8 in all (`MAX_EXT_BYTES`), flat names matching `/^[a-z0-9][a-z0-9._-]*\.js$/` without `..`, text only. Unknown manifest keys are dropped.
 
@@ -178,7 +178,9 @@ Files: at most 32 (`MAX_EXT_FILES`), 8 MiB of UTF-8 in all (`MAX_EXT_BYTES`), fl
 | `ui.openSidePanel(id?)`                              | `app.openSidePanel('ext.<id>.<panel>')` (omitting `id` opens the extension's first side panel)                                                    |
 | `ui.closeSidePanel()`                                | `app.closeSidePanel()` when one of this extension's side panels is currently open                                                                 |
 | `ui.isSidePanelOpen(id?)`                            | true when the named side panel (or any of this extension's side panels) is currently docked open                                                  |
-| `agents`                                             | read-only live feed (`list()`, `recentEvents()`, `onRoster(cb)`, `onEvent(cb)`) backed by `lib/extensions/agentFeed.ts`                           |
+| `agents`                                             | live feed (`list()`, `recentEvents()`, `onRoster(cb)`, `onEvent(cb)`) backed by `lib/extensions/agentFeed.ts`; `ask(text, agentId?)` (below)      |
+| `http?`                                              | `platform.httpFetch`, GET / POST (manifest `'network'`; below)                                                                                    |
+| `secrets`                                            | `platform.getSecret` / `setSecret` under `ext.<id>.<name>`                                                                                        |
 | `files.save(name, text, mime)`, `files.pick(accept)` | `platform.saveFile` / a download, a hidden file input (details below)                                                                             |
 | `widget?`                                            | `platform.setWidget` / `onWidgetAction` (Android, manifest `'widget'`; below)                                                                     |
 | `load(file)`                                         | `platform.extensionFileUrl` + a classic `<script>`                                                                                                |
@@ -192,6 +194,10 @@ Listeners and timers a host hands out are released when the extension unloads (u
 **Official extensions.** The first-party packages live in their own repo, `fr5a-extensions` (`../fr5a-extensions`), which builds them and the list `index.json`. A build with `FR5A_EXTENSIONS_URL=https://<host>/<folder>` shows them in Settings → Extensions with Install / Update (`lib/extensions/official.ts`): the list is fetched only when that page opens, each download must match the list's `sha256`, id and version, and there's no trust question, since they come from whoever built the app. Unset, only Install from file… is there. The URL's origin joins the CSP's `connect-src` (the web build fetches from the page).
 
 **Owned folders.** `AppExtension.ownedFolders()` (read reactively; installed extensions fill it through `host.notes.own(folders)`) lists workspace folders an extension manages itself. The store keeps them out of the sidebar tree, the note list, tags and search (`app.ownedFolders`), but they stay ordinary notes: they sync, encrypt and are read by the AI unless hidden from it (`app.aiNotes` reads `app.notes`). Claim them in `activate` so they're hidden before the view first opens.
+
+**Network.** Only an extension whose manifest lists `'network'` gets `host.http.request(req)`: GET or POST to `https://` (or `http://localhost`), 20 s by default, every status returned as data. Desktop and phones have no CORS. The browser build reaches only the origins in `FR5A_CONNECT_SRC`, and says so otherwise. Keep tokens in `host.secrets`, not in `state`. Older hosts refuse to install a package with a permission they don't know.
+
+**Messaging the AI.** `host.agents.ask(text, agentId?)` opens the user's chat and sends `text` as their message. An extension that brings its own assistant takes it through `AppExtension.ask` (undefined = not now); otherwise the app's AI pane does. False means nothing was sent. Call it only for something the user just asked for.
 
 **Widget.** Only an extension whose manifest lists `'widget'` gets `host.widget`, and only on a host with a widget (Android); one extension owns the widget at a time (details below).
 

@@ -282,7 +282,7 @@ function fakeApi(): void {
 		api: 1;
 		main: string;
 		description?: string;
-		permissions?: 'widget'[];
+		permissions?: ('widget' | 'network')[];
 		agent?: FakeExtAgent;
 	};
 	type FakeExtEntry = {
@@ -342,13 +342,13 @@ function fakeApi(): void {
 		if (m.api < 1) throw new Error('Built for an older fr5a.');
 		if (m.description !== undefined && typeof m.description !== 'string')
 			throw new Error('Extension description must be text.');
-		let permissions: 'widget'[] | undefined;
+		let permissions: ('widget' | 'network')[] | undefined;
 		if (m.permissions !== undefined) {
 			if (!Array.isArray(m.permissions)) throw new Error('Extension permissions must be a list.');
-			const seen = new Set<'widget'>();
+			const seen = new Set<'widget' | 'network'>();
 			for (const p of m.permissions) {
-				if (p !== 'widget') throw new Error(`Unknown permission: ${String(p)}.`);
-				seen.add('widget');
+				if (p !== 'widget' && p !== 'network') throw new Error(`Unknown permission: ${String(p)}.`);
+				seen.add(p);
 			}
 			permissions = [...seen];
 		}
