@@ -1,5 +1,6 @@
 import { list, parseFrontmatter, str, stringifyFrontmatter } from './frontmatter';
 import { formatRecord, parseRecord, type UsageRecord } from './usage';
+import type { ToolView } from './tools';
 import type { ChatMessage } from './types';
 
 /**
@@ -40,6 +41,8 @@ export interface Turn {
 	text: string;
 	/** Tool name, for `tool` turns. */
 	tool?: string;
+	/** What an extension tool drew in the chat (`tool` turns). */
+	view?: ToolView;
 }
 
 export interface Session {
@@ -67,6 +70,21 @@ export interface Session {
 }
 
 const MARK_RE = /^<!-- turn: (you|ai|tool)(?: ([\w.-]+))? -->$/;
+const VIEW_RE = /^<!-- view: (\{.*\}) -->$/;
+
+/** A tool turn's view as one comment line; `--` is escaped so the JSON can't end the comment. */
+function viewLine(view: ToolView): string {
+	return `<!-- view: ${JSON.stringify(view).replace(/--/g, '-\\u002d')} -->\n`;
+}
+
+function parseView(json: string): ToolView | undefined {
+	try {
+		const v = JSON.parse(json) as Partial<ToolView>;
+		return typeof v?.kind === 'string' ? { kind: v.kind, data: v.data } : undefined;
+	} catch {
+		return undefined;
+	}
+}
 const TOOL_KEEP = 4000;
 
 export function slugify(s: string): string {
@@ -103,7 +121,8 @@ export function serializeSession(s: Session): string {
 	const parts = s.turns.map((t) => {
 		const text =
 			t.role === 'tool' && t.text.length > TOOL_KEEP ? `${t.text.slice(0, TOOL_KEEP)}\n…` : t.text;
-		return `<!-- turn: ${t.role}${t.tool ? ` ${t.tool}` : ''} -->\n\n${text.trim()}\n`;
+		const view = t.role === 'tool' && t.view ? viewLine(t.view) : '';
+		return `<!-- turn: ${t.role}${t.tool ? ` ${t.tool}` : ''} -->\n${view}\n${text.trim()}\n`;
 	});
 	return `${head}\n# ${s.title}\n\n${parts.join('\n')}`;
 }
@@ -122,6 +141,13 @@ export function parseSession(file: string, text: string): Session {
 		if (m) {
 			close();
 			cur = { role: m[1] as TurnRole, text: '', ...(m[2] ? { tool: m[2] } : {}) };
+			continue;
+		}
+		const v =
+			cur?.role === 'tool' && !cur.view && !lines.some((l) => l.trim()) && VIEW_RE.exec(line);
+		if (v && cur) {
+			const view = parseView(v[1]);
+			if (view) cur.view = view;
 		} else if (cur) lines.push(line);
 	}
 	close();

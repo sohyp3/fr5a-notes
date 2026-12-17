@@ -2,6 +2,7 @@
 	import EyeOff from '@lucide/svelte/icons/eye-off';
 	import Lock from '@lucide/svelte/icons/lock';
 	import House from '@lucide/svelte/icons/house';
+	import PiggyBank from '@lucide/svelte/icons/piggy-bank';
 	import List from '@lucide/svelte/icons/list';
 	import Plus from '@lucide/svelte/icons/plus';
 	import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
@@ -12,7 +13,8 @@
 	import type { ExtensionHost } from './host';
 	import { DEFAULT_CURRENCY } from './ledger/amount';
 	import type { Tx } from './ledger/state';
-	import { createMoney } from './store.svelte';
+	import { acquireMoney, releaseMoney } from './store.svelte';
+	import Budgets from './ui/Budgets.svelte';
 	import Export from './ui/Export.svelte';
 	import Home from './ui/Home.svelte';
 	import Import from './ui/Import.svelte';
@@ -26,7 +28,7 @@
 	let { host, widget }: { host: ExtensionHost; widget?: WidgetRelay } = $props();
 
 	const extHost = untrack(() => host);
-	const store = createMoney(extHost);
+	const store = acquireMoney(extHost);
 
 	// --- home-screen widget (Android) ---------------------------------------
 
@@ -87,10 +89,11 @@
 	let submitting = $state(false);
 	let unlocking = $state(false);
 
-	type Tab = 'home' | 'transactions' | 'manage';
+	type Tab = 'home' | 'transactions' | 'budgets' | 'manage';
 	const TABS: { id: Tab; label: string }[] = [
 		{ id: 'home', label: 'Home' },
 		{ id: 'transactions', label: 'Transactions' },
+		{ id: 'budgets', label: 'Budgets' },
 		{ id: 'manage', label: 'Manage' }
 	];
 	let tab = $state<Tab>('home');
@@ -129,7 +132,7 @@
 		offBack();
 		offWidget?.();
 		pusher?.stop();
-		void store.destroy();
+		void releaseMoney(store);
 	});
 
 	let narrowContainer = $state(false);
@@ -428,6 +431,8 @@
 						</button>
 					</section>
 				</div>
+			{:else if tab === 'budgets'}
+				<Budgets {store} host={extHost} onShowTransactions={() => switchTab('transactions')} />
 			{:else if tab === 'manage'}
 				<Manage {store} host={extHost} onImport={() => void startImport()} />
 			{:else if tab === 'transactions'}
@@ -540,6 +545,8 @@
 						<House size={20} strokeWidth={1.8} />
 					{:else if t.id === 'transactions'}
 						<List size={20} strokeWidth={1.8} />
+					{:else if t.id === 'budgets'}
+						<PiggyBank size={20} strokeWidth={1.8} />
 					{:else}
 						<SlidersHorizontal size={20} strokeWidth={1.8} />
 					{/if}

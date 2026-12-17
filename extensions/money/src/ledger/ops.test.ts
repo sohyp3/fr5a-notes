@@ -147,13 +147,13 @@ describe('opLine and parseLog', () => {
 	});
 
 	it('preserves unknown op kinds as opaque ops and round-trips them', () => {
-		const line = '- 2026-12-06T11:00:00.000Z budget b-dev-1 {"limit":"500.00","month":"2026-12"}';
+		const line = '- 2026-12-06T11:00:00.000Z goal g-dev-1 {"limit":"500.00","month":"2026-12"}';
 		const parsed = parseLog(line, 'log-future.md');
 		expect(parsed).toEqual([
 			{
 				ts: '2026-12-06T11:00:00.000Z',
-				kind: 'budget',
-				id: 'b-dev-1',
+				kind: 'goal',
+				id: 'g-dev-1',
 				data: { limit: '500.00', month: '2026-12' },
 				file: 'log-future.md',
 				opaque: true

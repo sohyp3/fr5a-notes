@@ -11,7 +11,7 @@ import {
 	type ExtensionToolRuntime,
 	type MountFn
 } from './registry';
-import type { ExtToolContext } from '../../../../shared/extApi';
+import type { ExtRunContext } from '../../../../shared/extApi';
 import type { LoopOptions } from '../harness/loop';
 import { toolsForRun, type Tool, type ToolDeps } from '../harness/tools';
 
@@ -258,7 +258,7 @@ describe('trusted extension registry', () => {
 		const registry = new ExtensionRegistry();
 		const seen: string[] = [];
 		const makeRuntime = (): ExtensionToolRuntime => ({
-			forTool: (name: string): ExtToolContext => {
+			forTool: (name: string): ExtRunContext => {
 				seen.push(name);
 				return {
 					localProvider: true,

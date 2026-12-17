@@ -127,7 +127,7 @@ export interface ExtToolProposal {
 }
 
 /** Per-run privacy and approval context handed by the host to an extension AI tool. */
-export interface ExtToolContext {
+export interface ExtRunContext {
 	/** True when the active AI provider runs locally on the user's hardware. */
 	localProvider: boolean;
 	/** True when the user allows AI to read unlocked encrypted notes in this session. */
@@ -144,15 +144,6 @@ export interface ExtToolContext {
 	propose(proposal: ExtToolProposal): Promise<string>;
 }
 
-/** AI tool contributed by an installed extension. */
-export interface ExtToolDef {
-	/** Tool name matching `/^[a-z][a-z0-9_-]{1,63}$/`, prefixed with `<extId>_` (hyphens as `_`). */
-	name: string;
-	description: string;
-	parameters: Record<string, unknown>;
-	run(args: Record<string, unknown>, ctx: ExtToolContext, host: ExtensionHost): Promise<string>;
-}
-
 /** Slash-command mode contributed by an installed extension. */
 export interface ExtModeDef {
 	/** Slash-command name (without leading `/`). */
@@ -163,6 +154,9 @@ export interface ExtModeDef {
 	prompt: string;
 }
 
+/** Everything an extension AI tool gets about the run: what it may read, and how to ask first. */
+export type ExtToolContext = ExtRunContext & ExtAiContext;
+
 /** Value that `main.js` passes to `globalThis.__fr5a.define(...)`. */
 export interface ExtDefinition {
 	/** Optional primary views added to the title bar switcher / side nav. */
@@ -171,12 +165,78 @@ export interface ExtDefinition {
 	sidePanels?: ExtSidePanelDef[];
 	/** Optional Settings sections listed after built-in sections. */
 	settings?: ExtSettingsDef[];
-	/** Optional AI tools registered into the harness (prefixed `<extId>_`). */
-	tools?: ExtToolDef[];
 	/** Optional slash-command modes registered into the harness skill picker. */
 	modes?: ExtModeDef[];
 	/** Optional startup hook; may return a cleanup function run on uninstall/unload. */
 	activate?(host: ExtensionHost): void | (() => void);
+	/** Optional AI tools offered to the chat's model (when the provider takes tools). */
+	tools?: ExtToolDef[];
+	/**
+	 * What the AI should know about this extension's data: where it lives, what it means, what
+	 * it may and may not do. The host offers it as an `<id>_docs` tool next to `tools`. Called
+	 * per request, so it can describe live state (which books exist, which are read-only).
+	 */
+	docs?(ai: ExtAiContext): string | Promise<string>;
+	/**
+	 * Views a tool can draw in the chat: a tool returns `{ text, view: { kind, data } }` and the
+	 * transcript calls `chatViews[kind](el, data, host)`. The text is all the model sees; `data` is
+	 * kept with the chat on this device. Return a teardown function.
+	 */
+	chatViews?: Record<string, ExtChatViewMount>;
+}
+
+/** Draw a tool's view into `el` (in the chat transcript); return a teardown function. */
+export type ExtChatViewMount = (el: HTMLElement, data: unknown, host: ExtensionHost) => () => void;
+
+/** What a tool may do, for the user's per-extension AI access setting. */
+export type ExtToolAccess = 'read' | 'write';
+
+/** The user's choice of what an extension's AI tools may do (Settings → Extensions). */
+export type ExtAiAccess = 'all' | 'read' | 'none';
+
+/** A tool's answer: text for the model, and optionally a view drawn in the chat. */
+export interface ExtToolResult {
+	text: string;
+	view?: { kind: string; data: unknown };
+}
+
+/**
+ * An AI tool contributed by an installed extension. The host hands it to the model next to its
+ * own tools; the text `run` resolves with goes back to the model. A tool that changes data asks
+ * the user first: `ctx.propose` shows the host's approval card, or use `host.ui.confirm`.
+ */
+export interface ExtToolDef {
+	/** `<extension id>_<name>` (dashes in the id as `_`), lowercase letters, digits and `_`. */
+	name: string;
+	/** What the tool does and when to use it, for the model. */
+	description: string;
+	/** JSON Schema of the arguments object (`{ type: 'object', properties, required }`). */
+	parameters: Record<string, unknown>;
+	/**
+	 * `read` tools only look; anything else counts as `write`. With the user's AI access set to
+	 * "Read only" the host offers only `read` tools, with "Off" none at all.
+	 */
+	access?: ExtToolAccess;
+	/** Run one call with the model's arguments. */
+	run(
+		args: Record<string, unknown>,
+		ctx: ExtToolContext,
+		host: ExtensionHost
+	): Promise<string | ExtToolResult>;
+}
+
+/**
+ * What this chat may read, for an extension tool. Both go through the host's own guarded
+ * `list_notes` / `read_note`, so "hidden from cloud AI", encrypted-note rules and the chat's
+ * mentions apply, and reading an encrypted note keeps the chat on the device.
+ */
+export interface ExtAiContext {
+	/** Ids of the notes under `folder` this chat may read. */
+	readable(folder: string): Promise<string[]>;
+	/** A readable note's text, or `null` when this chat may not read it. */
+	read(id: string): Promise<string | null>;
+	/** What the user lets this extension's tools do: `all` or `read` (with `none` no tool runs). */
+	access: ExtAiAccess;
 }
 
 /** Live metadata describing an AI agent known to the host. */
@@ -431,6 +491,18 @@ export interface ExtensionHost {
 		set(content: WidgetContent | null): Promise<void>;
 		/** Subscribe to widget button actions; returns unsubscribe. */
 		onAction(cb: (action: string) => void): () => void;
+	};
+	/** AI boundaries the extension sets on its own data. */
+	ai: {
+		/**
+		 * Keep these workspace folders out of every AI chat, local models included: no listing,
+		 * reading, mentioning or attaching. Replaces the previous list. Unlike "hidden from AI" it
+		 * doesn't encrypt; the data stays plain on disk and in sync. The extension's own tools
+		 * can't read them through the AI context either.
+		 */
+		block(folders: string[]): void;
+		/** The user's AI access setting for this extension. */
+		access(): ExtAiAccess;
 	};
 	/** Run another JS file from this package; resolves with the value passed to `define()`. Cached. */
 	load<T = unknown>(file: string): Promise<T>;

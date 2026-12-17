@@ -54,6 +54,7 @@ async function current(host: ExtensionHost, conn: Connection, action: string, id
 export const tools: ExtToolDef[] = [
 	{
 		name: 'twodu_read',
+		access: 'read',
 		description:
 			'Look something up in 2du, the user’s tasks, goals and focus timer. get_agenda {date?, days?}; list_tasks {date?, days?, status?, query?}; list_goals; list_calendars; get_focus; list_changes {limit?, entity?}; pick_task {minutes?}. Dates are YYYY-MM-DD in local time.',
 		parameters: {

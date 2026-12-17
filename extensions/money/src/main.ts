@@ -3,8 +3,10 @@
  * Money folder; the UI itself lives in `app.js`, loaded when the view first opens.
  */
 import type { MoneyApp } from './app';
+import { moneyDocs, moneyTools } from './aiTools';
+import { mountBars } from './chatViews';
 import { defineExtension, type ExtensionHost } from './host';
-import { cleanRootPath, DEFAULT_ROOT } from './root';
+import { blockedFolders, cleanBookNames, cleanRootPath, DEFAULT_ROOT } from './root';
 import type { WidgetRelay } from './widget';
 
 // Home-screen widget presses wait here until the app mounts (a cold start lands before it).
@@ -52,7 +54,12 @@ function mountMoney(el: HTMLElement, host: ExtensionHost): () => void {
 	};
 }
 
+let activeHost: ExtensionHost | null = null;
+
 defineExtension({
+	tools: moneyTools(() => activeHost),
+	docs: (ai) => moneyDocs(activeHost, ai),
+	chatViews: { bars: mountBars },
 	views: [
 		{
 			id: 'money',
@@ -65,6 +72,7 @@ defineExtension({
 	],
 	activate(host) {
 		let alive = true;
+		activeHost = host;
 		// Claim the root folder at startup so Money logs stay hidden from Notes before the view opens.
 		host.notes.own([DEFAULT_ROOT]);
 		const offWidget = host.widget?.onAction((action) => {
@@ -73,11 +81,13 @@ defineExtension({
 			host.ui.showView('money');
 		});
 		void host.state
-			.load<{ root?: unknown }>()
+			.load<{ root?: unknown; aiBlocked?: unknown }>()
 			.then((saved) => {
 				if (!alive) return;
 				const root = cleanRootPath(saved?.root);
 				if (root !== DEFAULT_ROOT) host.notes.own([root]);
+				// Books kept from the AI stay out of chats before the view ever opens.
+				host.ai?.block(blockedFolders(root, cleanBookNames(saved?.aiBlocked)));
 			})
 			.catch(() => {
 				// Keep default root ownership if device state fails to load.
@@ -85,6 +95,7 @@ defineExtension({
 		return () => {
 			alive = false;
 			offWidget?.();
+			if (activeHost === host) activeHost = null;
 		};
 	}
 });

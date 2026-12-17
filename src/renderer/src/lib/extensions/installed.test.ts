@@ -127,7 +127,7 @@ vi.mock('../harness/config.svelte', () => ({
 import {
 	EXT_API,
 	type ExtManifest,
-	type ExtToolContext,
+	type ExtRunContext,
 	type ExtensionHost,
 	type InstalledExt
 } from '../../../../shared/extApi';
@@ -344,7 +344,7 @@ describe('toAppExtension', () => {
 				},
 				host
 			)
-		).toThrow(/must start with "my_ledger_"/);
+		).toThrow(/must be named my_ledger_<name>/);
 
 		expect(() =>
 			toAppExtension(
@@ -361,7 +361,7 @@ describe('toAppExtension', () => {
 				},
 				host
 			)
-		).toThrow(/must start with "my_ledger_"/);
+		).toThrow(/must be named my_ledger_<name>/);
 
 		expect(() =>
 			toAppExtension(
@@ -474,7 +474,7 @@ describe('toAppExtension', () => {
 			}
 		};
 		const runtime: ExtensionToolRuntime = {
-			forTool: (toolName: string): ExtToolContext => ({
+			forTool: (toolName: string): ExtRunContext => ({
 				localProvider: false,
 				aiReadsEncrypted: false,
 				canAccessFolder: (folder) =>

@@ -166,7 +166,22 @@
 				<span class="toggle-sub">Keep this book out of cloud AI</span>
 			</span>
 		</label>
-		<p class="hint">Hiding from AI also encrypts the book.</p>
+		<p class="hint">Hiding from AI also encrypts the book. Local AI models can still read it.</p>
+
+		<label class="toggle-row">
+			<input
+				type="checkbox"
+				checked={store.activeBook ? store.isAiBlocked(store.activeBook) : false}
+				disabled={busy || !store.activeBook}
+				onchange={(e) => {
+					if (store.activeBook) void store.setAiBlocked(store.activeBook, e.currentTarget.checked);
+				}}
+			/>
+			<span class="toggle-text">
+				<span class="toggle-title">Keep out of all AI chats</span>
+				<span class="toggle-sub">On this device, no AI (local ones too) sees this book</span>
+			</span>
+		</label>
 		{#if !store.encryptionReady}
 			<p class="hint">
 				Encryption isn't set up on this device yet. Turning either on first asks you to set it up.

@@ -1,4 +1,9 @@
-import type { ExtensionHost, ExtNote, FolderPrivacy } from '../../../src/shared/extApi';
+import type {
+	ExtAiAccess,
+	ExtensionHost,
+	ExtNote,
+	FolderPrivacy
+} from '../../../src/shared/extApi';
 
 export interface TestNote {
 	id: string;
@@ -42,6 +47,10 @@ export interface TestHost extends ExtensionHost {
 	encryptionReady: boolean;
 	isLocked: boolean;
 	unlockResult: boolean;
+	/** Folders the extension last kept from the AI (`host.ai.block`). */
+	aiBlocked: string[];
+	/** What `host.ai.access()` answers. */
+	aiAccess: ExtAiAccess;
 	forceReadLockedError: boolean;
 	writeEmitsChanged: boolean;
 	onUnlock: (() => boolean | Promise<boolean>) | null;
@@ -193,6 +202,8 @@ export function createTestHost(opts: TestHostOptions = {}): TestHost {
 		encryptionReady: opts.encryptionReady ?? true,
 		isLocked: opts.locked ?? false,
 		unlockResult: true,
+		aiBlocked: [],
+		aiAccess: 'all',
 		forceReadLockedError: false,
 		writeEmitsChanged: opts.writeEmitsChanged ?? true,
 		onUnlock: null,
@@ -364,6 +375,15 @@ export function createTestHost(opts: TestHostOptions = {}): TestHost {
 				const copy = value === null ? null : cloneJson(value);
 				testHost.savedState = copy;
 				testHost.stateSaves.push(copy);
+			}
+		},
+
+		ai: {
+			block(folders: string[]): void {
+				testHost.aiBlocked = [...folders];
+			},
+			access() {
+				return testHost.aiAccess;
 			}
 		},
 

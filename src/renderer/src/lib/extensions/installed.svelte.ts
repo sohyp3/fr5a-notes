@@ -1,5 +1,6 @@
 import {
 	EXT_API,
+	type ExtAiAccess,
 	type ExtDefinition,
 	type ExtHttpRequest,
 	type ExtHttpResponse,
@@ -24,6 +25,7 @@ import { platform } from '../platform';
 import { canFetchDirect } from '../platform/connect';
 import { getAppState } from '../stores/app.svelte';
 import { agentFeed } from './agentFeed';
+import { bridgeExtTools, toolPrefix, validateExtTools } from './extTools';
 import {
 	extensions,
 	loadExtState,
@@ -76,6 +78,36 @@ async function setTurnedOff(id: string, off: boolean): Promise<void> {
 	else delete turnedOff[id];
 	const ids = Object.keys(turnedOff).sort();
 	await saveExtState(OFF_STATE, ids.length ? ids : null);
+}
+
+/** What each loaded extension offers the AI (`manifest.id` -> counts), for Settings. */
+export const aiOffers = $state<Record<string, { tools: number; docs: boolean }>>({});
+
+const AI_ACCESS_STATE = 'host.aiAccess';
+/** The user's AI access per extension id (per device; unset = `all`). */
+const aiAccess = $state<Record<string, ExtAiAccess>>({});
+let aiAccessLoaded: Promise<void> | null = null;
+
+function loadAiAccess(): Promise<void> {
+	aiAccessLoaded ??= loadExtState<Record<string, unknown>>(AI_ACCESS_STATE)
+		.then((saved) => {
+			for (const [id, v] of Object.entries(saved ?? {}))
+				if (v === 'read' || v === 'none') aiAccess[id] = v;
+		})
+		.catch(() => {});
+	return aiAccessLoaded;
+}
+
+/** What this extension's AI tools may do. */
+export function getAiAccess(id: string): ExtAiAccess {
+	return aiAccess[id] ?? 'all';
+}
+
+/** Change (and remember on this device) what an extension's AI tools may do. */
+export async function setAiAccess(id: string, level: ExtAiAccess): Promise<void> {
+	if (level === 'all') delete aiAccess[id];
+	else aiAccess[id] = level;
+	await saveExtState(AI_ACCESS_STATE, { ...aiAccess });
 }
 
 // eslint-disable-next-line svelte/prefer-svelte-reactivity -- internal registry handle map, not reactive
@@ -390,13 +422,11 @@ export function resolveExtIcon(name: string): IconName {
 	return Object.prototype.hasOwnProperty.call(ICONS, name) ? (name as IconName) : 'puzzle';
 }
 
-const EXT_TOOL_NAME_RE = /^[a-z][a-z0-9_-]{1,63}$/;
-
 function isPlainObject(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function validateDefinition(raw: unknown): ExtDefinition {
+function validateDefinition(raw: unknown, extId: string): ExtDefinition {
 	if (!isPlainObject(raw)) throw new Error('Extension entry must define an object.');
 	const def = raw;
 	if (def.views !== undefined) {
@@ -449,22 +479,6 @@ function validateDefinition(raw: unknown): ExtDefinition {
 			}
 		}
 	}
-	if (def.tools !== undefined) {
-		if (!Array.isArray(def.tools)) throw new Error('Extension tools must be an array.');
-		for (const t of def.tools) {
-			if (
-				!isPlainObject(t) ||
-				typeof t.name !== 'string' ||
-				!EXT_TOOL_NAME_RE.test(t.name) ||
-				typeof t.description !== 'string' ||
-				!t.description.trim() ||
-				!isPlainObject(t.parameters) ||
-				typeof t.run !== 'function'
-			) {
-				throw new Error('Invalid extension tool definition.');
-			}
-		}
-	}
 	if (def.modes !== undefined) {
 		if (!Array.isArray(def.modes)) throw new Error('Extension modes must be an array.');
 		for (const m of def.modes) {
@@ -491,6 +505,16 @@ function validateDefinition(raw: unknown): ExtDefinition {
 	}
 	if (def.activate !== undefined && typeof def.activate !== 'function')
 		throw new Error('Extension activate hook must be a function.');
+	if (def.tools !== undefined) validateExtTools(def.tools, extId);
+	if (def.docs !== undefined && typeof def.docs !== 'function')
+		throw new Error('Extension docs must be a function.');
+	if (def.chatViews !== undefined) {
+		if (typeof def.chatViews !== 'object' || def.chatViews === null)
+			throw new Error('Extension chat views must be an object.');
+		for (const [name, mount] of Object.entries(def.chatViews))
+			if (!/^[a-z][a-z0-9-]{0,39}$/.test(name) || typeof mount !== 'function')
+				throw new Error(`Invalid extension chat view "${name}".`);
+	}
 	return raw as ExtDefinition;
 }
 
@@ -500,20 +524,12 @@ export function toAppExtension(
 	def: ExtDefinition,
 	host: ExtensionHost,
 	ownedFolders: () => readonly string[] = () => [],
-	onDispose?: () => void
+	onDispose?: () => void,
+	ai: { blocked?: () => readonly string[]; access?: () => ExtAiAccess } = {}
 ): AppExtension {
 	const prefix = `ext.${manifest.id}`;
-	const toolPrefix = `${manifest.id.replace(/-/g, '_')}_`;
-	const extTools = def.tools ?? [];
-	const seenTools: string[] = [];
-	for (const t of extTools) {
-		if (typeof t.name !== 'string' || !EXT_TOOL_NAME_RE.test(t.name))
-			throw new Error(`Invalid extension tool name "${String(t.name)}".`);
-		if (!t.name.startsWith(toolPrefix))
-			throw new Error(`Extension tool "${t.name}" must start with "${toolPrefix}".`);
-		if (seenTools.includes(t.name)) throw new Error(`Duplicate extension tool "${t.name}".`);
-		seenTools.push(t.name);
-	}
+	const extTools = validateExtTools(def.tools ?? [], manifest.id);
+	const chatViews = def.chatViews ?? {};
 	const views: ExtensionView[] = [];
 	const sidePanels: ExtensionSidePanel[] = [];
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- local lookup set
@@ -578,22 +594,19 @@ export function toAppExtension(
 					}))
 				}
 			: {}),
-		...(extTools.length
+		...(extTools.length || def.docs
 			? {
-					tools: (_hostTools: readonly Tool[], runtime?: ExtensionToolRuntime): readonly Tool[] =>
-						extTools.map((t) => ({
-							def: {
-								name: t.name,
-								description: t.description.trim(),
-								parameters: t.parameters
-							},
-							run: async (args: Record<string, unknown>): Promise<string> => {
-								if (!runtime) return 'Extension tool runtime is unavailable.';
-								const ctx = runtime.forTool(t.name);
-								const out = await t.run(args, ctx, host);
-								return typeof out === 'string' ? out : String(out ?? '');
-							}
-						}))
+					tools: (hostTools: readonly Tool[], runtime?: ExtensionToolRuntime) =>
+						bridgeExtTools(extTools, hostTools, {
+							host,
+							runtime,
+							access: ai.access?.() ?? 'all',
+							docs: def.docs,
+							views: chatViews,
+							viewPrefix: prefix,
+							prefix: toolPrefix(manifest.id),
+							label: manifest.name
+						})
 				}
 			: {}),
 		ownedFolders,
@@ -609,6 +622,13 @@ export function toAppExtension(
 				doc: agent.doc.trim()
 			};
 		},
+		...(ai.blocked ? { aiBlockedFolders: ai.blocked } : {}),
+		chatViews: Object.fromEntries(
+			Object.entries(chatViews).map(([name, mount]) => [
+				name,
+				(el: HTMLElement, data: unknown) => mount(el, data, host)
+			])
+		),
 		activate: () => {
 			let clean: void | (() => void);
 			try {
@@ -744,6 +764,8 @@ async function askAssistant(text: string, agentId?: string): Promise<boolean> {
 export interface HostHooks {
 	/** Called when the extension updates its owned workspace folders via `host.notes.own(...)`. */
 	onOwn?(folders: string[]): void;
+	/** Called when the extension changes the folders it keeps from the AI (`host.ai.block`). */
+	onAiBlock?(folders: string[]): void;
 	/** Register a teardown callback to run when this extension is unloaded. */
 	onDispose?(fn: () => void): void;
 	/** Install timestamp used to cache-bust non-blob script URLs across hot updates. */
@@ -938,6 +960,22 @@ export function createHost(manifest: ExtManifest, hooks?: HostHooks): ExtensionH
 				return saveExtState(stateId, value);
 			}
 		},
+		ai: {
+			block(folders: string[]): void {
+				const clean = [
+					// eslint-disable-next-line svelte/prefer-svelte-reactivity -- dedupe only
+					...new Set(
+						folders
+							.map((f) => cleanFolder(typeof f === 'string' ? f : ''))
+							.filter((f): f is string => !!f)
+					)
+				];
+				hooks?.onAiBlock?.(clean);
+			},
+			access(): ExtAiAccess {
+				return getAiAccess(manifest.id);
+			}
+		},
 		ui: {
 			notify(kind: 'ok' | 'error', text: string): void {
 				app.notify(kind, text);
@@ -1062,6 +1100,7 @@ function unload(id: string): void {
 	active.delete(id);
 	loadedInstalled.delete(id);
 	delete loadErrors[id];
+	delete aiOffers[id];
 	if (off) off();
 }
 
@@ -1090,9 +1129,10 @@ async function loadOne(ext: InstalledExt): Promise<void> {
 		if (!platform.extensionFileUrl)
 			throw new Error('This host does not support loading extension files.');
 		const url = await platform.extensionFileUrl(id, ext.manifest.main);
-		const def = validateDefinition(await runScript(cacheBust(url, stamp)));
+		const def = validateDefinition(await runScript(cacheBust(url, stamp)), id);
 
 		let owned = $state.raw<string[]>([]);
+		let blocked = $state.raw<string[]>([]);
 		const host = createHost(ext.manifest, {
 			onOwn: (folders) => {
 				const prev = owned;
@@ -1105,16 +1145,23 @@ async function loadOne(ext: InstalledExt): Promise<void> {
 					void syncAgentDoc(ext.manifest, folders);
 				}
 			},
+			onAiBlock: (folders) => {
+				blocked = folders;
+			},
 			onDispose: (fn) => disposers.push(fn),
 			stamp
 		});
-		const appExt = toAppExtension(ext.manifest, def, host, () => owned, disposeHost);
+		const appExt = toAppExtension(ext.manifest, def, host, () => owned, disposeHost, {
+			blocked: () => blocked,
+			access: () => getAiAccess(id)
+		});
 		const unregister = extensions.register(appExt);
 		registered = true;
 		active.set(id, unregister);
 		loadedInstalled.set(id, { ext, ownedFolders: () => owned });
 		delete loadErrors[id];
 		if (ext.manifest.agent) void syncAgentDoc(ext.manifest, owned);
+		aiOffers[id] = { tools: def.tools?.length ?? 0, docs: !!def.docs };
 	} catch (err) {
 		disposeHost();
 		loadErrors[id] = err instanceof Error ? err.message : String(err);
@@ -1125,6 +1172,7 @@ async function loadOne(ext: InstalledExt): Promise<void> {
 export async function loadAllInstalled(list?: InstalledExt[]): Promise<void> {
 	const items = list ?? (await platform.listExtensions?.()) ?? [];
 	for (const ext of items) knownIds.add(ext.manifest.id);
+	await loadAiAccess();
 	for (const ext of items) await loadOne(ext);
 	if (items.some((e) => e.manifest.permissions?.includes('widget'))) startWidgetActions();
 }
@@ -1135,6 +1183,7 @@ export async function installNow(pkg: ExtPackageFile): Promise<InstalledExt> {
 		throw new Error('This host does not support installing extensions.');
 	const installed = await platform.installExtension(pkg);
 	knownIds.add(installed.manifest.id);
+	await loadAiAccess();
 	await loadOne(installed);
 	if (installed.manifest.permissions?.includes('widget')) {
 		startWidgetActions();

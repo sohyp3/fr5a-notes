@@ -36,6 +36,25 @@ describe('session files', () => {
 		expect(parseSession('x.md', text)).toEqual(session);
 	});
 
+	it('keeps what an extension tool drew, safely inside one comment', () => {
+		const view = { kind: 'ext.money.bars', data: { title: 'a --> b', rows: [{ label: '<!--' }] } };
+		const s: Session = {
+			...session,
+			turns: [{ role: 'tool', tool: 'money_chart', text: 'Drew it', view }, ...session.turns]
+		};
+		const text = serializeSession(s);
+		expect(text.split('\n').filter((l) => l.includes('-->')).length).toBe(
+			s.turns.length + 1 /* the view line */
+		);
+		expect(parseSession('x.md', text)).toEqual(s);
+		// A tool result that merely looks like a view line further down stays text.
+		const later = serializeSession({
+			...session,
+			turns: [{ role: 'tool', tool: 't', text: 'x\n<!-- view: {"kind":"k"} -->' }]
+		});
+		expect(parseSession('x.md', later).turns[0].view).toBeUndefined();
+	});
+
 	it('names files by timestamp + slug', () => {
 		expect(sessionFileName('Hello, World!', new Date(2026, 9, 1, 9, 5, 7))).toBe(
 			'2026-10-01-090507-hello-world.md'

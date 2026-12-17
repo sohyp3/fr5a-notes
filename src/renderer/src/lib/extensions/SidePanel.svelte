@@ -316,6 +316,8 @@
 		display: flex;
 		flex-direction: column;
 		overflow: hidden;
+		/* Here, not on .panel-slot: it scrolls, and would take fixed bars along. */
+		contain: layout;
 	}
 
 	.panel-slot {
@@ -325,7 +327,6 @@
 		display: flex;
 		flex-direction: column;
 		overflow: auto;
-		contain: layout;
 	}
 
 	.panel-slot[hidden] {

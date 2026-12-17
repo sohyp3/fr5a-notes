@@ -61,6 +61,9 @@
 		z-index: 5;
 		display: flex;
 		background: var(--bg-primary);
+		/* Keeps extensions' fixed bars / sheets off the host's nav. Not on .primary-view: it
+		   scrolls, and would take them along. */
+		contain: layout;
 	}
 	.primary-view {
 		flex: 1;
@@ -69,8 +72,6 @@
 		display: flex;
 		flex-direction: column;
 		overflow: auto;
-		/* Keep extension fixed bars/sheets inside the view so they never cover host nav. */
-		contain: layout;
 	}
 	.sheet {
 		padding: 0 10px 10px 4px;
