@@ -178,8 +178,8 @@
 				}}
 			/>
 			<span class="toggle-text">
-				<span class="toggle-title">Keep out of all AI chats</span>
-				<span class="toggle-sub">On this device, no AI (local ones too) sees this book</span>
+				<span class="toggle-title">Keep out of this device's AI chats</span>
+				<span class="toggle-sub">Local models included. An AI with its own copy of your notes still sees it: hide the book from cloud AI for that</span>
 			</span>
 		</label>
 		{#if !store.encryptionReady}

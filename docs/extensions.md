@@ -250,6 +250,6 @@ Money's tools (`extensions/money/src/aiTools.ts` declares them in `main.js`; `ai
 
 - **`money_chart`** (`budgets` or `spending`) returns a `bars` view: `chartData.ts` defines the data and checks it with `cleanBars`. The plain-DOM drawing is in `chatViews.ts` in `main.js`, so a saved chat draws before the Money view ever opens.
 - **`money_docs`** (`ai.ts` `docs`): covers the folder layout, the log line format, what accounts, categories, transactions and budgets mean, and the rules. It lists the books this chat may read and only counts the others.
-- **Book settings → "Keep out of all AI chats":** a per-device list in Money's state (`aiBlocked`). The store and `main.ts` `activate` pass it to `host.ai.block`, so it applies before the view first opens.
+- **Book settings → "Keep out of this device's AI chats":** a per-device list in Money's state (`aiBlocked`). The store and `main.ts` `activate` pass it to `host.ai.block`, so it applies before the view first opens.
 
 Writes go through the one shared store (`acquireMoney` / `releaseMoney`): each store appends to this device's log from its own cached copy, so a second store would write over the first. A write into a book other than the open one opens it for the write and switches back.
