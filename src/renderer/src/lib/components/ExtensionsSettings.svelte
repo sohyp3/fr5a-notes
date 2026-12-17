@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import type { InstalledExt } from '../../../../shared/extApi';
+	import type { ExtPackageFile, InstalledExt } from '../../../../shared/extApi';
 	import { compareVersions, parseExtPackage } from '../../../../shared/extPackage';
 	import {
 		installNow,
@@ -10,6 +10,13 @@
 		turnedOff,
 		uninstall
 	} from '../extensions/installed.svelte';
+	import {
+		downloadOfficial,
+		loadOfficial,
+		OFFICIAL_URL,
+		officialState,
+		type OfficialExt
+	} from '../extensions/official';
 	import { platform } from '../platform';
 	import { getAppState } from '../stores/app.svelte';
 	import ActionMenu, { type MenuItem } from './ActionMenu.svelte';
@@ -32,9 +39,55 @@
 		return list;
 	}
 
+	let official = $state.raw<OfficialExt[] | null>(null);
+	let officialError = $state('');
+	/** What can be installed or updated here; the rest is in the list above. */
+	const offers = $derived(
+		(official ?? [])
+			.map((ext) => ({ ext, state: officialState(ext, installed ?? []) }))
+			.filter((o) => o.state !== 'installed')
+	);
+	/** The official extension being fetched and installed. */
+	let getting = $state<string | null>(null);
+
+	async function refreshOfficial(): Promise<void> {
+		officialError = '';
+		try {
+			official = await loadOfficial(platform.httpFetch);
+		} catch (err) {
+			officialError = err instanceof Error ? err.message : String(err);
+		}
+	}
+
 	onMount(() => {
 		void refreshList();
+		if (OFFICIAL_URL) void refreshOfficial();
 	});
+
+	/** Put a checked package on this device and say how it went. */
+	async function install(pkg: ExtPackageFile): Promise<void> {
+		const { id, name } = pkg.manifest;
+		await installNow(pkg);
+		await refreshList();
+		if (loadErrors[id])
+			app.notify('error', `Installed ${name}, but it failed to load: ${loadErrors[id]}`);
+		else app.notify('ok', `Installed ${name}`);
+	}
+
+	/** One press: these are fr5a's own, so there's no "do you trust this file" to ask. */
+	async function getOfficial(ext: OfficialExt): Promise<void> {
+		if (busy) return;
+		busy = true;
+		getting = ext.id;
+		try {
+			await install(await downloadOfficial(platform.httpFetch, ext));
+		} catch (err) {
+			app.notify('error', err instanceof Error ? err.message : String(err));
+		} finally {
+			busy = false;
+			getting = null;
+		}
+	}
 
 	async function onFilePicked(): Promise<void> {
 		const file = fileInput?.files?.[0];
@@ -85,13 +138,7 @@
 
 			busy = true;
 			try {
-				await installNow(pkg);
-				await refreshList();
-				if (loadErrors[id]) {
-					app.notify('error', `Installed ${name}, but it failed to load: ${loadErrors[id]}`);
-				} else {
-					app.notify('ok', `Installed ${name}`);
-				}
+				await install(pkg);
 			} catch (err) {
 				app.notify('error', err instanceof Error ? err.message : String(err));
 			} finally {
@@ -288,6 +335,52 @@
 		<p class="empty">No extensions installed.</p>
 	{/if}
 
+	{#if OFFICIAL_URL}
+		<h3 id="official-exts">Official extensions</h3>
+		{#if officialError}
+			<p class="empty" role="status">{officialError}</p>
+			<div class="actions retry">
+				<button type="button" class="btn" onclick={() => void refreshOfficial()}>Try again</button>
+			</div>
+		{:else if !official || !installed}
+			<p class="empty" role="status">Loading…</p>
+		{:else if !offers.length}
+			<p class="empty">You have them all, up to date.</p>
+		{:else}
+			<p class="empty about">Made by fr5a. They can read and change your notes.</p>
+			<ul class="list" aria-labelledby="official-exts">
+				{#each offers as { ext, state } (ext.id)}
+					<li class="row">
+						<div class="label">
+							<span class="head">
+								<span class="name">{ext.name}</span>
+								<span class="ver">{ext.version}</span>
+							</span>
+							{#if ext.description}<span class="desc">{ext.description}</span>{/if}
+						</div>
+						<div class="row-actions">
+							{#if state === 'needsApp'}
+								<span class="have">Needs a newer fr5a</span>
+							{:else}
+								{@const verb = state === 'update' ? 'Update' : 'Install'}
+								<button
+									type="button"
+									class="btn"
+									disabled={busy}
+									aria-busy={getting === ext.id}
+									aria-label={`${verb} ${ext.name}`}
+									onclick={() => void getOfficial(ext)}
+								>
+									{getting === ext.id ? 'Installing…' : verb}
+								</button>
+							{/if}
+						</div>
+					</li>
+				{/each}
+			</ul>
+		{/if}
+	{/if}
+
 	<div class="actions">
 		<button type="button" class="btn" disabled={busy} onclick={() => fileInput?.click()}>
 			Install from file…
@@ -322,7 +415,25 @@
 		margin-bottom: 26px;
 	}
 	.list {
+		margin: 0 0 14px;
+		padding: 0;
+		list-style: none;
+	}
+	h3 {
+		margin: 22px 0 2px;
+		font-size: 13px;
+		font-weight: 600;
+		color: var(--text-muted);
+	}
+	.about {
+		margin-bottom: 2px;
+	}
+	.retry {
 		margin-bottom: 14px;
+	}
+	.have {
+		font-size: 12.5px;
+		color: var(--text-muted);
 	}
 	.row {
 		display: flex;

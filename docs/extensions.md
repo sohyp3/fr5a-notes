@@ -189,6 +189,8 @@ Listeners and timers a host hands out are released when the extension unloads (u
 
 **Trust.** Installing shows a screen saying the extension can read and change all notes, encrypted ones included while unlocked: it runs in the app's own page with the full host API. There's no signing yet. A package installs on one device only; each device installs its own copy.
 
+**Official extensions.** The first-party packages live in their own repo, `fr5a-extensions` (`../fr5a-extensions`), which builds them and the list `index.json`. A build with `FR5A_EXTENSIONS_URL=https://<host>/<folder>` shows them in Settings → Extensions with Install / Update (`lib/extensions/official.ts`): the list is fetched only when that page opens, each download must match the list's `sha256`, id and version, and there's no trust question, since they come from whoever built the app. Unset, only Install from file… is there. The URL's origin joins the CSP's `connect-src` (the web build fetches from the page).
+
 **Owned folders.** `AppExtension.ownedFolders()` (read reactively; installed extensions fill it through `host.notes.own(folders)`) lists workspace folders an extension manages itself. The store keeps them out of the sidebar tree, the note list, tags and search (`app.ownedFolders`), but they stay ordinary notes: they sync, encrypt and are read by the AI unless hidden from it (`app.aiNotes` reads `app.notes`). Claim them in `activate` so they're hidden before the view first opens.
 
 **Widget.** Only an extension whose manifest lists `'widget'` gets `host.widget`, and only on a host with a widget (Android); one extension owns the widget at a time (details below).
