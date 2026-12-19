@@ -535,7 +535,7 @@ class HarnessState {
 		// A chat that read encrypted notes is saved encrypted, as is one going into an encrypted folder.
 		const seal =
 			!!app.vault?.hasKey &&
-			(tab.sensitive || existing?.encrypted || (!existing && app.folderEncrypted(folder)));
+			(tab.sensitive || existing?.encrypted || (!existing && app.sealsNew(folder)));
 		if (tab.sensitive && !seal) {
 			const ok = await app.confirm({
 				title: 'Save as plain text?',

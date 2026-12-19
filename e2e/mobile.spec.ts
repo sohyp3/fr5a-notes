@@ -1866,6 +1866,58 @@ test('desktop: encrypting a folder encrypts its notes, new notes and notes moved
 	await ctx.close();
 });
 
+test('desktop: "Encrypt all notes" encrypts every note now and every new one', async ({
+	browser
+}) => {
+	const { ctx, page } = await desktopPage(browser);
+	const PGP = '-----BEGIN PGP MESSAGE-----';
+	await page.evaluate(() => {
+		const api = (window as unknown as { api: { writeNote(id: string, t: string): void } }).api;
+		api.writeNote('Work/table.csv', 'a,b\n1,2\n');
+	});
+	await sidebar(page).getByRole('button', { name: 'Settings', exact: true }).click();
+	await openSection(page, 'Encryption');
+	await page.getByRole('switch', { name: 'Encrypt notes' }).click();
+	await page.getByLabel('Passphrase', { exact: true }).fill('correct horse');
+	await page.getByLabel('Repeat passphrase').fill('correct horse');
+	await page.getByRole('button', { name: 'Create key' }).click();
+	await expect(page.getByText('Unlocked', { exact: true })).toBeVisible();
+
+	// Nothing happens until it's confirmed.
+	const all = page.getByRole('button', { name: 'Encrypt all…' });
+	const dialog = page.getByRole('alertdialog');
+	await all.click();
+	await expect(dialog).toContainText('copy the key somewhere safe first');
+	await dialog.getByRole('button', { name: 'Cancel' }).click();
+	expect(await readFake(page, 'hello.md')).toBe('# Hello\n\nworld');
+	const fresh = page.getByRole('switch', { name: 'Encrypt new notes' });
+	await expect(fresh).toHaveAttribute('aria-checked', 'false');
+
+	await all.click();
+	await dialog.getByRole('button', { name: 'Encrypt all' }).click();
+	await expect(all).toHaveCount(0);
+	await expect(fresh).toHaveAttribute('aria-checked', 'true');
+	for (const id of await noteIds(page))
+		if (id.endsWith('.csv')) expect(await readFake(page, id)).toContain('1,2');
+		else expect(await readFake(page, id), id).toContain(PGP);
+	await closeSettings(page);
+
+	// Still readable here, and a new note outside any folder starts encrypted.
+	await sidebar(page)
+		.getByRole('button', { name: /^All Notes/ })
+		.click();
+	await list(page).getByText('Hello', { exact: true }).click();
+	await expect(page.locator('.ProseMirror')).toContainText('world');
+	await list(page).getByRole('button', { name: 'New note' }).click();
+	await expect(page.locator('.editor-head')).toContainText('Encrypted');
+	await expect(page.locator('.ProseMirror')).toBeFocused();
+	await page.keyboard.type('Brand new');
+	const newId = async () => (await noteIds(page)).find((id) => id.startsWith('Brand'));
+	await expect.poll(newId).toBeTruthy();
+	expect(await readFake(page, (await newId())!)).toContain(PGP);
+	await ctx.close();
+});
+
 test('desktop: a remembered passphrase unlocks without asking; forgetting deletes it', async ({
 	browser
 }) => {
