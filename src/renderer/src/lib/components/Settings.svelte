@@ -560,9 +560,9 @@
 								<section class="group">
 									<h3>How sync works</h3>
 									<p class="prose">
-										Sync in the top bar runs the system <code>git</code> in your notes folder: local edits
-										are committed, merged with the remote, then sent (never force-pushed). The folder
-										needs to be a git repository with a remote you can push to.
+										Sync runs the system <code>git</code> in your notes folder: your edits are committed,
+										merged with the remote, then sent (never force-pushed). It uses your git credentials,
+										unless you saved a token here.
 									</p>
 								</section>
 							{/if}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createMultiSync, withNestedIgnored, type RepoSync } from './multiSync';
+import { connectRoot, createMultiSync, withNestedIgnored, type RepoSync } from './multiSync';
 import type { SyncErrorCode, SyncResult } from './types';
 
 class E extends Error {
@@ -33,12 +33,12 @@ describe('createMultiSync', () => {
 			],
 			(c, msg) => new E(c, msg)
 		);
-		expect(await m.push()).toEqual({ status: 'ok' });
+		expect(await m.sync()).toEqual({ status: 'ok', sent: false });
 		expect(log).toEqual(['push root', 'push private']);
 	});
 
 	it('skips repos without a remote, but fails when none synced', async () => {
-		const noRemote = repo({ pull: async () => Promise.reject(new E('no-remote', 'none')) });
+		const noRemote = repo({ push: async () => Promise.reject(new E('no-remote', 'none')) });
 		const m = createMultiSync(
 			[
 				{ rel: '', sync: noRemote },
@@ -46,9 +46,9 @@ describe('createMultiSync', () => {
 			],
 			(c, msg) => new E(c, msg)
 		);
-		expect(await m.pull()).toEqual({ status: 'ok' });
+		expect(await m.sync()).toEqual({ status: 'ok', sent: false });
 		const only = createMultiSync([{ rel: '', sync: noRemote }], (c, msg) => new E(c, msg));
-		await expect(only.pull()).rejects.toMatchObject({ code: 'no-remote' });
+		await expect(only.sync()).rejects.toMatchObject({ code: 'no-remote' });
 	});
 
 	it('names the repo in hard errors', async () => {
@@ -57,18 +57,18 @@ describe('createMultiSync', () => {
 				{ rel: '', sync: repo() },
 				{
 					rel: 'private',
-					sync: repo({ pull: async () => Promise.reject(new E('auth', 'denied')) })
+					sync: repo({ push: async () => Promise.reject(new E('auth', 'denied')) })
 				}
 			],
 			(c, msg) => new E(c, msg)
 		);
-		await expect(m.pull()).rejects.toMatchObject({ code: 'auth', message: 'private: denied' });
+		await expect(m.sync()).rejects.toMatchObject({ code: 'auth', message: 'private: denied' });
 	});
 
 	it('prefixes conflicts and routes resolve to the merging repo', async () => {
 		let resolved: unknown = null;
 		const conflicted = repo({
-			pull: async () => ({ status: 'conflict', files: [{ path: 'a.md', mine: '1', theirs: '2' }] }),
+			push: async () => ({ status: 'conflict', files: [{ path: 'a.md', mine: '1', theirs: '2' }] }),
 			inMerge: async () => true,
 			resolve: async (c) => ((resolved = c), { status: 'ok' })
 		});
@@ -80,13 +80,87 @@ describe('createMultiSync', () => {
 			],
 			(c, msg) => new E(c, msg)
 		);
-		expect(await m.pull()).toEqual({
+		expect(await m.sync()).toEqual({
 			status: 'conflict',
 			files: [{ path: 'private/a.md', mine: '1', theirs: '2' }]
 		});
 		expect(log).toEqual([]); // stopped at the conflict
 		await m.resolve([{ path: 'private/a.md', pick: 'mine' }]);
 		expect(resolved).toEqual([{ path: 'a.md', pick: 'mine' }]);
+	});
+
+	it('a background sync goes on past a conflict and names every one at the end', async () => {
+		const log: string[] = [];
+		const stuck = (path: string) =>
+			repo({
+				push: async (o) => (log.push(`quiet ${o?.quiet}`), { status: 'blocked', paths: [path] })
+			});
+		const m = createMultiSync(
+			[
+				{ rel: 'private', sync: stuck('a.md') },
+				{ rel: 'work', sync: repo({}, log, 'work') },
+				{ rel: '', sync: stuck('b.md') }
+			],
+			(c, msg) => new E(c, msg)
+		);
+		expect(await m.sync({ quiet: true })).toEqual({
+			status: 'blocked',
+			paths: ['private/a.md', 'b.md']
+		});
+		expect(log).toEqual(['quiet true', 'push work', 'quiet true']);
+	});
+
+	it('says so when any repo sent something', async () => {
+		const sent = repo({ push: async () => ({ status: 'ok', sent: true }) });
+		const m = createMultiSync(
+			[
+				{ rel: 'private', sync: sent },
+				{ rel: '', sync: repo() }
+			],
+			(c, msg) => new E(c, msg)
+		);
+		expect(await m.sync()).toEqual({ status: 'ok', sent: true });
+	});
+});
+
+describe('connectRoot', () => {
+	/** A root repo that syncs with `at`, whose servers take one token each. */
+	function root(at: string | null, saved: string | null) {
+		const tokens: Record<string, string> = { 'https://old': 'old', 'https://new': 'new' };
+		const state = { at, saved, seen: [] as string[] };
+		const git = (trial?: string | null) => ({
+			remoteUrl: async () => state.at,
+			async connect(url: string, replace?: boolean) {
+				const token = trial === undefined ? state.saved : trial;
+				state.seen.push(`${url} ${token}`);
+				if (state.at && state.at !== url && !replace) throw new Error('already syncs');
+				if (token !== tokens[url]) throw new Error('auth');
+				state.at = url;
+			}
+		});
+		const connect = (url: string, token: string, replace?: boolean) =>
+			connectRoot(git, (t) => void (state.saved = t), url, token, replace);
+		return { state, connect };
+	}
+
+	it('saves the token of a first server, and keeps it when none is given', async () => {
+		const { state, connect } = root(null, null);
+		await connect('https://old', 'old');
+		await connect('https://old', '');
+		expect(state).toMatchObject({ at: 'https://old', saved: 'old' });
+	});
+
+	it('moves with the new token; the old one never goes to the new server', async () => {
+		const { state, connect } = root('https://old', 'old');
+		await connect('https://new', 'new', true);
+		expect(state).toEqual({ at: 'https://new', saved: 'new', seen: ['https://new new'] });
+	});
+
+	it('keeps the old server and its token when the new one refuses', async () => {
+		const { state, connect } = root('https://old', 'old');
+		await expect(connect('https://new', 'wrong', true)).rejects.toThrow('auth');
+		await expect(connect('https://new', 'new')).rejects.toThrow('already syncs');
+		expect(state).toMatchObject({ at: 'https://old', saved: 'old' });
 	});
 });
 
@@ -126,7 +200,7 @@ describe('nested repo layout', () => {
 			[{ rel: '.fr5a/skills/p', sync: repo({}, log, 'pack'), readOnly: true }],
 			(c, msg) => new E(c, msg)
 		);
-		await m.push();
+		await m.sync();
 		expect(log).toEqual(['pull pack']);
 	});
 });

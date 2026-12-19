@@ -339,6 +339,7 @@
 		await writeMap(mapName, text);
 		diskText = text;
 		clearMapSaveFailure(mapName);
+		app.autoSync.edited();
 	}
 
 	async function saveRecovery(text: string): Promise<void> {

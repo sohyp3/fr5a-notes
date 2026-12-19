@@ -169,7 +169,10 @@
 		</p>
 	{/if}
 	<div class="scroll">
-		<div class="grid" {@attach grid}></div>
+		<!-- Starts over once edits came in from elsewhere: saving the old cells would undo them. -->
+		{#key app.takenIn}
+			<div class="grid" {@attach grid}></div>
+		{/key}
 	</div>
 </div>
 

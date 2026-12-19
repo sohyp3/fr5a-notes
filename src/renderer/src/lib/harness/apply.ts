@@ -1,6 +1,7 @@
 import { getAppState } from '../stores/app.svelte';
 import { platform } from '../platform';
 import { docToText, textToDoc, detectLocked } from '../editor/markdown';
+import { mergeText } from '../editor/mergeText';
 import { appendText, insertAfterLine, newNoteText, replaceText } from './edits';
 import type { EditProposal, WriteProposal } from './tools';
 import { AbortError } from './openai';
@@ -82,11 +83,7 @@ export async function prepareEdit(p: EditProposal): Promise<PreparedWrite> {
 			if (now !== before || (await platform.readNote(id)) !== diskBefore)
 				throw new Error('The note changed since review; nothing edited.');
 			if (signal?.aborted) throw new AbortError();
-			if (app.activeId === id && app.editor) setEditorText(after);
-			else {
-				await platform.writeNote(id, after);
-				await app.refresh();
-			}
+			await put(id, before, after);
 			return `Edited ${id}`;
 		}
 	};
@@ -149,10 +146,21 @@ function caretLine(): number | null {
 	return $from.index(0);
 }
 
-function setEditorText(text: string): void {
-	const ed = getAppState().editor;
-	// emitUpdate: the editor's onUpdate queues the debounced save as for typing.
-	ed?.commands.setContent(textToDoc(text), { emitUpdate: true });
+/**
+ * Turn `before` into `after` in note `id` (null: the open draft). What changed in the note since
+ * `before` was read (typing, a sync) stays.
+ */
+async function put(id: string | null, before: string, after: string): Promise<void> {
+	const app = getAppState();
+	const ed = app.editor;
+	if (ed && id === app.activeId) {
+		// emitUpdate: the editor's onUpdate queues the debounced save as for typing.
+		const text = mergeText(before, after, docToText(ed));
+		ed.commands.setContent(textToDoc(text), { emitUpdate: true });
+	} else if (id) {
+		await app.writeMerged(id, after, before);
+		await app.refresh();
+	}
 }
 
 export async function prepareWrite(
@@ -214,8 +222,7 @@ export async function prepareWrite(
 			async apply() {
 				// The user may have switched notes while the card was open.
 				if (app.activeId !== id) throw new Error('The open note changed; nothing written.');
-				if (app.editor) setEditorText(after);
-				else if (id) await platform.writeNote(id, after);
+				await put(id, before, after);
 				return `Applied to ${id ?? 'the open note'} (${p.mode})`;
 			}
 		};
@@ -233,11 +240,7 @@ export async function prepareWrite(
 		before,
 		after,
 		async apply() {
-			if (id === app.activeId && app.editor) setEditorText(after);
-			else {
-				await platform.writeNote(id, after);
-				await app.refresh();
-			}
+			await put(id, before, after);
 			return `Applied to ${id} (${p.mode === 'replace' ? 'replace' : 'append'})`;
 		}
 	};

@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
-import { classify, createGitSync, GitSyncError, type GitSyncOptions } from './gitSync';
+import { classify, createGitSync, GitSyncError, JOIN, type GitSyncOptions } from './gitSync';
 import {
 	createMultiSync,
 	isReadOnlyRepo,
@@ -65,13 +65,16 @@ export async function ignoreNested(root: string, nested: string[]): Promise<void
 	}
 }
 
-/** `rootAuth`: the sync token's header (`syncSetup`), for the root repo only. */
-export async function workspaceSync(root: string, rootAuth: GitSyncOptions = {}) {
+/** `getAuthHeader`: the sync token's header (`syncSetup`), for the root repo only. */
+export async function workspaceSync(root: string, opts: GitSyncOptions = {}) {
 	const nested = await findNestedRepos(root);
 	await ignoreNested(root, nested);
 	const repos = syncOrder(['', ...nested]).map((rel) => ({
 		rel,
-		sync: createGitSync(rel ? path.join(root, rel) : root, rel ? {} : rootAuth),
+		sync: createGitSync(
+			rel ? path.join(root, rel) : root,
+			rel ? { onReceive: opts.onReceive } : opts
+		),
 		readOnly: isReadOnlyRepo(rel)
 	}));
 	return createMultiSync(repos, (code, message) => new GitSyncError(code, message));
@@ -187,6 +190,7 @@ export async function addRepo(root: string, folder: string, url: string): Promis
 			'origin',
 			remote
 		]);
+		await setupGit(dest, ['config', JOIN, 'true']);
 	} else {
 		if (entries.length === 0) {
 			await fs.mkdir(dest, { recursive: true });
@@ -196,6 +200,7 @@ export async function addRepo(root: string, folder: string, url: string): Promis
 			await setupGit(dest, ['init', '--quiet']);
 			await setupGit(dest, ['symbolic-ref', 'HEAD', `refs/heads/${branch}`]);
 			await setupGit(dest, ['remote', 'add', 'origin', remote]);
+			await setupGit(dest, ['config', JOIN, 'true']);
 		}
 		for (const [k, v] of config) await setupGit(dest, ['config', '--add', k, v]);
 	}
@@ -216,7 +221,7 @@ export async function addRepo(root: string, folder: string, url: string): Promis
 			parent.rel
 		]);
 
-	const res = await createGitSync(dest).pull({ allowUnrelated: true });
+	const res = await createGitSync(dest).pull();
 	return res.status === 'conflict'
 		? { status: 'conflict', files: res.files.map((f) => ({ ...f, path: `${rel}/${f.path}` })) }
 		: res;

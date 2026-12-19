@@ -429,6 +429,30 @@ describe('capacitor platform (android + ios)', () => {
 		expect(changed).toHaveBeenCalledTimes(1);
 	});
 
+	it('a save never overwrites text it was not made from', async () => {
+		seed('a.md', '# A\n');
+		const api = createCapacitorPlatform();
+		expect(await api.writeNote('a.md', '# A\nmine\n', '# A\n')).toBeUndefined();
+		mem.files.get('notes/a.md')!.data = '# A\ntheirs\n'; // a sync meanwhile
+		expect(await api.writeNote('a.md', '# A\nmine 2\n', '# A\nmine\n')).toBe('# A\ntheirs\n');
+		expect(await api.readNote('a.md')).toBe('# A\ntheirs\n');
+		// Already there: nothing to do. Gone: written.
+		expect(await api.writeNote('a.md', '# A\ntheirs\n', 'other')).toBeUndefined();
+		mem.files.delete('notes/a.md');
+		expect(await api.writeNote('a.md', '# A\nback\n', '# A\n')).toBeUndefined();
+		expect(await api.readNote('a.md')).toBe('# A\nback\n');
+	});
+
+	it('two notes made at once with one title get two files', async () => {
+		const api = createCapacitorPlatform();
+		const made = await Promise.all([
+			api.createNote('Same', '', '# One'),
+			api.createNote('Same', '', '# Two')
+		]);
+		expect(made.map((n) => n.id)).toEqual(['Same.md', 'Same_2.md']);
+		expect(await api.readNote('Same.md')).toBe('# One');
+	});
+
 	it('creates notes with unique names inside a safe folder', async () => {
 		const api = createCapacitorPlatform();
 		const a = await api.createNote('My/Note', 'work');
@@ -535,6 +559,23 @@ describe('capacitor platform (android + ios)', () => {
 		expect(changed).toHaveBeenCalled();
 	});
 
+	it('lists every note while it rebuilds, and keeps what is saved meanwhile', async () => {
+		seed('a.md', '# A');
+		seed('b.md', '# B');
+		const api = createCapacitorPlatform();
+		expect(await api.listNotes()).toHaveLength(2);
+		seed('c.md', '# C');
+		mem.files.delete('notes/b.md');
+		mem.resume[0]();
+		expect((await api.listNotes()).map((n) => n.title).sort()).toEqual(['A', 'B']);
+		const made = api.createNote('New', '', '# New');
+		await api.writeNote('a.md', '# A, edited');
+		await made;
+		await vi.waitFor(async () =>
+			expect((await api.listNotes()).map((n) => n.title).sort()).toEqual(['A, edited', 'C', 'New'])
+		);
+	});
+
 	it('persists UI state as JSON in Preferences', async () => {
 		const api = createCapacitorPlatform();
 		expect(await api.getState('settings')).toBeNull();
@@ -557,12 +598,18 @@ describe('capacitor platform (android + ios)', () => {
 
 	it('reports sync as not set up until a remote is connected', async () => {
 		const api = createCapacitorPlatform();
-		expect(await api.syncStatus!()).toEqual({ remote: null, hasToken: false });
-		expect(await api.syncPull()).toEqual({
+		expect(await api.syncStatus!()).toEqual({ remote: null, hasToken: false, unsent: false });
+		expect(await api.syncNow()).toEqual({
 			ok: false,
 			error: { code: 'not-a-repo', message: 'The notes folder is not a git repository.' }
 		});
 		expect(await api.syncConflicts()).toEqual([]);
+	});
+
+	it('a second sync does not wait for the first', async () => {
+		const api = createCapacitorPlatform();
+		const both = await Promise.all([api.syncNow(), api.syncNow(true)]);
+		expect(both.map((r) => !r.ok && r.error.code)).toEqual(['not-a-repo', 'busy']);
 	});
 
 	it('rejects non-HTTPS remotes before storing anything', async () => {
@@ -583,7 +630,7 @@ describe('capacitor platform (android + ios)', () => {
 		const req = mem.http[0] as { url: string; headers: Record<string, string> };
 		expect(req.url).toBe('https://github.com/me/notes.git/info/refs?service=git-upload-pack');
 		expect(req.headers.Authorization).toBe(`Basic ${btoa('ghp_secret:x-oauth-basic')}`);
-		expect(await api.syncStatus!()).toEqual({ remote: null, hasToken: true });
+		expect(await api.syncStatus!()).toEqual({ remote: null, hasToken: true, unsent: false });
 		await api.syncForgetToken!();
 		expect(mem.secure.has(TOKEN_KEY)).toBe(false);
 	});
@@ -653,7 +700,7 @@ describe('capacitor platform (web build)', () => {
 		vi.stubGlobal('location', { reload });
 		const api = createCapacitorPlatform();
 		const id = (await api.createNote('Mine')).id;
-		api.onLeave!(() => api.writeNote(id, '# Late edit'));
+		api.onLeave!(async () => void (await api.writeNote(id, '# Late edit')));
 		storageEvent('fr5a:space', 'a');
 		await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
 		expect(mem.files.get('notes/Mine.md')!.data).toBe('# Late edit');
@@ -666,7 +713,7 @@ describe('capacitor platform (web build)', () => {
 		const api = createCapacitorPlatform();
 		const id = (await api.createNote('Mine')).id;
 		await api.setSecret('openai', 'sk-1');
-		api.onLeave!(() => api.writeNote(id, '# Late edit'));
+		api.onLeave!(async () => void (await api.writeNote(id, '# Late edit')));
 		mem.dirs.add('spaces/a/notes');
 		mem.files.set('spaces/a/notes/Mine.md', { data: '# Mine', mtime: 1 });
 		mem.files.delete('notes/Mine.md');
@@ -893,9 +940,9 @@ describe('capacitor platform spaces', () => {
 		expect(await api.getState('theme')).toBe('dark');
 		expect(await api.getSecret('openai')).toBeNull();
 		expect(await api.getSecret('login', { device: true })).toBe('dev');
-		expect(await api.syncStatus!()).toEqual({ remote: null, hasToken: false });
+		expect(await api.syncStatus!()).toEqual({ remote: null, hasToken: false, unsent: false });
 		expect(await api.syncRepos!()).toHaveLength(1);
-		expect(await api.syncPull()).toMatchObject({ ok: false, error: { code: 'not-a-repo' } });
+		expect(await api.syncNow()).toMatchObject({ ok: false, error: { code: 'not-a-repo' } });
 
 		await api.createNote('Theirs');
 		await api.setState('settings', { vim: false });
@@ -940,7 +987,7 @@ describe('capacitor platform spaces', () => {
 		api = await open(api, null);
 		expect(await api.listNotes()).toEqual([]);
 		expect(await api.getState('settings')).toBeNull();
-		expect(await api.syncStatus!()).toEqual({ remote: null, hasToken: false });
+		expect(await api.syncStatus!()).toEqual({ remote: null, hasToken: false, unsent: false });
 	});
 
 	it('adopt leaves the default space alone when the space exists', async () => {
@@ -995,7 +1042,7 @@ describe('capacitor platform spaces', () => {
 
 	it('saves queued edits before it switches', async () => {
 		const api = await fillDefault();
-		api.onLeave!(() => api.writeNote('Mine.md', '# Edited'));
+		api.onLeave!(async () => void (await api.writeNote('Mine.md', '# Edited')));
 		await open(api, 'a', { adopt: true });
 		expect(mem.files.get('spaces/a/notes/Mine.md')!.data).toBe('# Edited');
 	});

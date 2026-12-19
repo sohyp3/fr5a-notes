@@ -1,6 +1,7 @@
 import './bufferShim';
 import git, { Errors, type HttpClient, type PromiseFsClient } from 'isomorphic-git';
 import {
+	MARKERS,
 	isTrackedNote,
 	isTrackedChange,
 	type ChangeStatus,
@@ -10,6 +11,7 @@ import {
 	type SyncErrorCode,
 	type SyncResult
 } from '../../../../../shared/types';
+import type { SyncOptions } from '../../../../../shared/multiSync';
 
 /**
  * Git sync on top of isomorphic-git, for hosts without a git binary (Android).
@@ -38,6 +40,10 @@ export interface IsoGitDeps {
 	dir: string;
 	/** GitHub personal access token (HTTPS basic auth), if one is stored. */
 	getToken(): Promise<string | null>;
+	/** A pull wrote notes from the remote (whatever comes of the push after it). */
+	onReceive?(): void;
+	/** Run a step that rewrites notes while no save does: each waits for the other. */
+	alone?<T>(step: () => Promise<T>): Promise<T>;
 }
 
 const REMOTE = 'origin';
@@ -61,6 +67,8 @@ interface MergeState {
 	paths: string[];
 	/** File times from before the merge, put back as it's resolved or aborted. */
 	times?: FileTimes;
+	/** Its notes are still being written: found at the next sync, the merge starts over. */
+	half?: boolean;
 }
 
 /** `fs.promises.utimes` when the fs client has one (Node; a native plugin on Android). */
@@ -84,7 +92,14 @@ export function classify(err: unknown): GitSyncError {
 	return new GitSyncError('git', message);
 }
 
-export function createIsoGitSync({ fs, http, dir, getToken }: IsoGitDeps) {
+export function createIsoGitSync({
+	fs,
+	http,
+	dir,
+	getToken,
+	onReceive,
+	alone = (step) => step()
+}: IsoGitDeps) {
 	const gitdir = `${dir}/.git`;
 	const cache = {};
 	const base = { fs, dir, gitdir, cache };
@@ -203,10 +218,8 @@ export function createIsoGitSync({ fs, http, dir, getToken }: IsoGitDeps) {
 		}
 	}
 
-	/** Times of the files a merge of `theirs` into `ours` may rewrite. */
-	async function timesBefore(ours: string | null, theirs: string): Promise<FileTimes> {
+	async function timesOf(paths: string[]): Promise<FileTimes> {
 		if (!utimes) return {};
-		const paths = await changedFiles(ours, theirs);
 		const times = await Promise.all(paths.map(mtimeOf));
 		return Object.fromEntries(paths.map((p, i) => [p, times[i]]));
 	}
@@ -350,6 +363,28 @@ export function createIsoGitSync({ fs, http, dir, getToken }: IsoGitDeps) {
 		return state ? conflictsOf(state) : [];
 	}
 
+	/**
+	 * While a conflict waits, the notes read as they did on this device, without git's markers:
+	 * whoever goes on writing just does. `resolve` and `abort` keep what was written by then.
+	 */
+	async function keepOurs({ ours, theirs, paths }: MergeState): Promise<void> {
+		for (const p of paths) {
+			const disk = await readText(p);
+			const mine = await blobAt(ours, p);
+			if (mine === null) {
+				if (disk === (await blobAt(theirs, p))) await removeFiles([p]);
+			} else if (disk !== null && disk !== mine && MARKERS.test(disk)) await writeBlob(ours, p);
+		}
+	}
+
+	/** Put `filepath` on disk as commit `oid` has it. */
+	async function writeBlob(oid: string, filepath: string): Promise<void> {
+		const abs = `${dir}/${filepath}`;
+		const { blob } = await git.readBlob({ ...base, oid, filepath });
+		await mkdirp(abs.slice(0, abs.lastIndexOf('/')));
+		await fs.promises.writeFile(abs, blob);
+	}
+
 	// --- working tree -------------------------------------------------------
 
 	/** Stage everything (adds, edits, deletions) and commit; no-op on a clean tree. */
@@ -380,15 +415,43 @@ export function createIsoGitSync({ fs, http, dir, getToken }: IsoGitDeps) {
 	// --- operations ---------------------------------------------------------
 
 	/**
+	 * Sync with `url` from now on, on its `branch`. The old remote stays under another name with
+	 * what this device knows of it, so its history is never folded (`squashUnpushed`). The
+	 * notes themselves don't change here; the URL goes last, as the step that counts.
+	 */
+	async function moveTo(url: string, from: string, branch: string): Promise<void> {
+		if (await inMerge())
+			throw new GitSyncError('git', 'Settle the open conflict first: press Sync.');
+		const remotes = (await git.listRemotes({ ...base })).map((r) => r.remote);
+		let old = 'before';
+		for (let i = 2; remotes.includes(old); i++) old = `before-${i}`;
+		await git.addRemote({ ...base, remote: old, url: from });
+		for (const b of await git.listBranches({ ...base, remote: REMOTE })) {
+			const value = await resolveRef(`refs/remotes/${REMOTE}/${b}`);
+			if (value && b !== 'HEAD')
+				await git.writeRef({ ...base, ref: `refs/remotes/${old}/${b}`, value, force: true });
+			await git.deleteRef({ ...base, ref: `refs/remotes/${REMOTE}/${b}` });
+		}
+		if (branch !== (await currentBranch())) {
+			const value = await resolveRef('HEAD');
+			const ref = `refs/heads/${branch}`;
+			if (value) await git.writeRef({ ...base, ref, value, force: true });
+			await git.writeRef({ ...base, ref: 'HEAD', value: ref, force: true, symbolic: true });
+		}
+		await git.setConfig({ ...base, path: `remote.${REMOTE}.url`, value: url });
+	}
+
+	/**
 	 * First-run setup: clone `url` into the (empty) notes folder. If notes
 	 * already exist locally, or the remote is empty, init in place and point
-	 * `origin` at `url` instead — the next pull merges the two histories.
+	 * `origin` at `url` instead — the next pull merges the two histories. Notes that
+	 * sync elsewhere are refused, or move there (`replace`).
 	 */
-	async function connect(url: string): Promise<void> {
-		if (await isRepo()) {
-			await git.setConfig({ ...base, path: `remote.${REMOTE}.url`, value: url });
-			return;
-		}
+	async function connect(url: string, replace = false): Promise<void> {
+		const current = await remoteUrl();
+		if (current === url) return;
+		if (current && !replace)
+			throw new GitSyncError('git', `These notes already sync with ${current}.`);
 		// Refuse early (and without touching disk) when the URL or token is bad.
 		let info: Awaited<ReturnType<typeof git.getRemoteInfo>>;
 		try {
@@ -397,6 +460,13 @@ export function createIsoGitSync({ fs, http, dir, getToken }: IsoGitDeps) {
 			throw classify(err);
 		}
 		const remoteHead = info.HEAD?.replace(/^refs\/heads\//, '');
+		if (current) {
+			const local = await currentBranch();
+			// `refs.heads` nests branch names by folder: { feature: { x: oid } }.
+			const same = local.split('/').reduce((o, name) => o?.[name], info.refs?.heads);
+			const branch = typeof same === 'string' ? local : remoteHead || DEFAULT_BRANCH;
+			return moveTo(url, current, branch);
+		}
 		const remoteEmpty = !info.refs?.heads || Object.keys(info.refs.heads).length === 0;
 		const local = (await fs.promises.readdir(dir).catch(() => [])) as string[];
 		if (local.length === 0 && !remoteEmpty) {
@@ -431,11 +501,19 @@ export function createIsoGitSync({ fs, http, dir, getToken }: IsoGitDeps) {
 		} else await fs.promises.unlink(p);
 	}
 
-	/** Commit local edits, fetch, merge the upstream branch (never rebase). */
-	async function pull(): Promise<SyncResult> {
+	/**
+	 * Commit local edits, fetch, merge the upstream branch (never rebase). A `quiet` pull
+	 * gives up on a conflict before anything changes, so nothing waits half-merged.
+	 */
+	async function pull({ quiet = false }: SyncOptions = {}): Promise<SyncResult> {
 		await ensureRepo();
 		const pending = await readState();
-		if (pending) return { status: 'conflict', files: await conflictsOf(pending) };
+		if (pending?.half) await abort();
+		else if (pending) {
+			if (quiet) return { status: 'blocked', paths: pending.paths };
+			await alone(() => keepOurs(pending));
+			return { status: 'conflict', files: await conflictsOf(pending) };
+		}
 		await ensureRemote();
 		const branch = await currentBranch();
 		await commitAll();
@@ -448,66 +526,85 @@ export function createIsoGitSync({ fs, http, dir, getToken }: IsoGitDeps) {
 		}
 		const theirs = await resolveRef(`refs/remotes/${REMOTE}/${branch}`);
 		if (!theirs) return { status: 'ok' };
-		const before = await resolveRef('HEAD');
-		// Nothing new: leave the tree alone, notes may have been saved during the fetch.
-		if (before && (await contains(before, theirs))) return { status: 'ok' };
-		// Commit those too, so the merge has them.
-		if (before) await commitAll();
+		const head = await resolveRef('HEAD');
+		// Nothing new: leave the tree alone.
+		if (head && (await contains(head, theirs))) return { status: 'ok' };
+		return alone(() => mergeIn(branch, theirs, quiet));
+	}
+
+	/**
+	 * Merge the fetched `theirs`, and write the notes it changes. The branch moves last: cut off
+	 * before that (a phone stops an app in the background), the notes written so far are this
+	 * device's own edits at the next sync, which merges again.
+	 */
+	async function mergeIn(branch: string, theirs: string, quiet: boolean): Promise<SyncResult> {
+		// What was saved during the fetch goes in too.
+		await commitAll();
 		const ours = await resolveRef('HEAD');
-		const times = await timesBefore(ours, theirs);
-		if (!ours) {
-			// Unborn local branch (nothing written yet): adopt the remote branch.
-			await git.writeRef({ ...base, ref: `refs/heads/${branch}`, value: theirs, force: true });
-			await git.checkout({ ...base, ref: branch });
-			await restoreTimes(times, theirs);
-			await setUpstream(branch);
-			return { status: 'ok' };
-		}
-		try {
-			await git.merge({
+		const times = await timesOf(await changedFiles(ours, theirs));
+		const merge = async (abortOnConflict: boolean) =>
+			git.merge({
 				...base,
 				ours: branch,
 				theirs: `refs/remotes/${REMOTE}/${branch}`,
-				abortOnConflict: false,
+				abortOnConflict,
+				noUpdateBranch: true,
 				allowUnrelatedHistories: true,
 				author: await author(),
 				message: `Merge ${REMOTE}/${branch} into ${branch}`
 			});
-		} catch (err) {
-			if ((err as { code?: string }).code === Errors.MergeConflictError.code) {
-				const paths = (err as InstanceType<typeof Errors.MergeConflictError>).data.filepaths;
+		let merged = theirs; // nothing written here yet: the remote's branch as it is
+		if (ours) {
+			try {
+				merged = (await merge(true)).oid ?? ours;
+			} catch (err) {
+				const paths = conflictedPaths(err);
+				if (!paths) throw classify(err);
+				if (quiet) return { status: 'blocked', paths };
 				const state: MergeState = { branch, ours, theirs, paths, times };
+				await writeState({ ...state, half: true });
+				// This one writes every note again, the conflicted ones with markers.
+				const all = { ...(await timesOf(await git.listFiles({ ...base }))), ...times };
+				await merge(false).catch((e) => {
+					if (!conflictedPaths(e)) throw classify(e);
+				});
+				await takeTheirs(ours, theirs, new Set(paths));
+				await keepOurs(state);
+				await restoreTimes(all, theirs);
 				await writeState(state);
-				const conflicted = new Set(paths);
-				await takeTheirs(ours, theirs, conflicted);
-				// Conflicted files get their old time back as each one is resolved.
-				await restoreTimes(
-					times,
-					theirs,
-					Object.keys(times).filter((p) => !conflicted.has(p))
-				);
 				return { status: 'conflict', files: await conflictsOf(state) };
 			}
-			throw classify(err);
 		}
-		const head = await resolveRef('HEAD');
-		if (!head || head === ours) return { status: 'ok' };
-		// Local edits were committed above, so the files the merge changed match the
-		// old HEAD and a forced checkout only moves them to the result (merge may have
-		// updated the index already, which a plain checkout would take as current).
-		// Only those files: the rest may have been saved again since. One of them saved
-		// in that moment keeps the device's text too; the remote's stays in the history.
+		// Local edits were committed above, so the files the merge changed match the old HEAD
+		// and a forced checkout only moves them to the result. Only those files, and not one
+		// written since by something that doesn't wait (`alone`): it keeps the device's text.
 		const changed: string[] = [];
-		for (const p of await changedFiles(ours, head))
-			if (!(await editedSince(ours, p))) changed.push(p);
+		for (const p of await changedFiles(ours, merged))
+			if (!ours || !(await editedSince(ours, p))) changed.push(p);
 		if (changed.length)
-			await git.checkout({ ...base, ref: branch, force: true, filepaths: changed });
+			await git.checkout({
+				...base,
+				ref: merged,
+				noUpdateHead: true,
+				force: true,
+				filepaths: ours ? changed : undefined
+			});
 		// Checkout deletes what the remote deleted but leaves its folders (and
 		// a delete the fs failed silently): finish the job.
 		const rewritten = new Set(changed);
-		await removeFiles((await removedFiles(ours, head)).filter((p) => rewritten.has(p)));
+		if (ours) await removeFiles((await removedFiles(ours, merged)).filter((p) => rewritten.has(p)));
+		await git.writeRef({ ...base, ref: `refs/heads/${branch}`, value: merged, force: true });
+		if (!ours) await setUpstream(branch);
 		await restoreTimes(times, theirs, changed);
+		if (changed.length) onReceive?.();
 		return { status: 'ok' };
+	}
+
+	/** The files a merge stopped on; null when it failed for another reason. */
+	function conflictedPaths(err: unknown): string[] | null {
+		return (err as { code?: string }).code === Errors.MergeConflictError.code
+			? (err as InstanceType<typeof Errors.MergeConflictError>).data.filepaths
+			: null;
 	}
 
 	/** `oid` is `other` or has it in its history. */
@@ -529,36 +626,55 @@ export function createIsoGitSync({ fs, http, dir, getToken }: IsoGitDeps) {
 	 * Fold the unpushed commits (all the app's own here: sync commits, merges)
 	 * into one on top of the remote branch, so a push sends the notes as they
 	 * are now and an earlier state, like a note before it was encrypted, never
-	 * leaves the device. A soft reset: the branch moves, the index (the merged
-	 * tree after `pull`) is committed again.
+	 * leaves the device. What another remote has (the one these notes synced with
+	 * before) stays as it is, under the new commit.
 	 */
 	async function squashUnpushed(branch: string, remoteHead: string | null): Promise<void> {
 		const head = await resolveRef('HEAD');
 		if (!remoteHead || !head || head === remoteHead) return;
-		const { commit } = await git.readCommit({ ...base, oid: head });
-		if (commit.parent.length === 1 && commit.parent[0] === remoteHead) return; // already one
-		if (!(await git.isDescendent({ ...base, oid: head, ancestor: remoteHead, depth: -1 }))) return;
-		await git.writeRef({ ...base, ref: `refs/heads/${branch}`, value: remoteHead, force: true });
-		const rows = await git.statusMatrix({ ...base });
-		// Nothing staged differs from the remote: nothing to send.
-		if (rows.every(([, h, , s]) => (h === 1 && s === 1) || (h === 0 && s === 0))) return;
+		const parents = [remoteHead];
+		for (const ref of await otherRemoteRefs()) {
+			const theirs = await resolveRef(ref);
+			const [known] = theirs ? await git.findMergeBase({ ...base, oids: [head, theirs] }) : [];
+			if (known && !(await contains(remoteHead, known))) parents.push(known);
+		}
+		const { tree, parent } = (await git.readCommit({ ...base, oid: head })).commit;
+		if (parent.length === parents.length && parent.every((p) => parents.includes(p))) return; // already one
+		if (!(await contains(head, remoteHead))) return;
+		const there = (await git.readCommit({ ...base, oid: remoteHead })).commit.tree;
+		// Nothing differs from the remote: nothing to send.
+		if (parents.length === 1 && tree === there) {
+			await git.writeRef({ ...base, ref: `refs/heads/${branch}`, value: remoteHead, force: true });
+			return;
+		}
 		await git.commit({
 			...base,
 			message: `sync: ${new Date().toISOString()}`,
-			author: await author()
+			author: await author(),
+			tree,
+			parent: parents
 		});
 	}
 
+	/** What this device knows of the remotes it synced with before. */
+	async function otherRemoteRefs(): Promise<string[]> {
+		const refs: string[] = [];
+		for (const { remote } of await git.listRemotes({ ...base }))
+			if (remote !== REMOTE)
+				for (const b of await git.listBranches({ ...base, remote }))
+					refs.push(`refs/remotes/${remote}/${b}`);
+		return refs;
+	}
+
 	/** Pull (merge), fold the unpushed commits, then push. Stops at a conflict; never forces. */
-	async function push(): Promise<SyncResult> {
-		const pulled = await pull();
-		if (pulled.status === 'conflict') return pulled;
+	async function push(opts: SyncOptions = {}): Promise<SyncResult> {
+		const pulled = await pull(opts);
+		if (pulled.status !== 'ok') return pulled;
 		const branch = await currentBranch();
 		const remoteHead = await resolveRef(`refs/remotes/${REMOTE}/${branch}`);
 		await squashUnpushed(branch, remoteHead);
 		const head = await resolveRef('HEAD');
-		if (head === null || head === remoteHead)
-			throw new GitSyncError('nothing-to-push', 'Nothing to push — already up to date.');
+		if (head === null || head === remoteHead) return { status: 'ok', sent: false };
 		let res;
 		try {
 			res = await git.push({
@@ -574,7 +690,9 @@ export function createIsoGitSync({ fs, http, dir, getToken }: IsoGitDeps) {
 		}
 		if (!res.ok) throw new GitSyncError('git', res.error || 'Push was rejected.');
 		await setUpstream(branch);
-		return { status: 'ok' };
+		// This remote has their history now, so there's nothing left to keep from folding.
+		for (const ref of await otherRemoteRefs()) await git.deleteRef({ ...base, ref });
+		return { status: 'ok', sent: true };
 	}
 
 	function safePath(p: string): string {
@@ -595,25 +713,27 @@ export function createIsoGitSync({ fs, http, dir, getToken }: IsoGitDeps) {
 		await ensureRepo();
 		const state = await readState();
 		if (!state) throw new GitSyncError('git', 'No merge is in progress.');
+		return alone(() => settle(state, choices));
+	}
+
+	async function settle(state: MergeState, choices: ResolveChoice[]): Promise<SyncResult> {
 		const pending = new Set(state.paths);
 		for (const choice of choices) {
 			if (!pending.has(choice.path))
 				throw new GitSyncError('git', `${choice.path} is not a conflicted file.`);
 			const filepath = safePath(choice.path);
 			const abs = `${dir}/${filepath}`;
-			const content =
-				'content' in choice
-					? choice.content
-					: await blobAt(choice.pick === 'mine' ? state.ours : state.theirs, filepath);
-			if (content === null) {
-				await removeFiles([filepath]);
-				await git.remove({ ...base, filepath });
-			} else {
-				await mkdirp(abs.slice(0, abs.lastIndexOf('/')));
-				await fs.promises.writeFile(abs, content, 'utf8');
+			// 'mine' is the file as it is: this device's, with what was written since (`keepOurs`).
+			if ('content' in choice || choice.pick === 'theirs') {
+				if ('content' in choice) {
+					await mkdirp(abs.slice(0, abs.lastIndexOf('/')));
+					await fs.promises.writeFile(abs, choice.content, 'utf8');
+				} else if ((await blobAt(state.theirs, filepath)) === null) await removeFiles([filepath]);
+				else await writeBlob(state.theirs, filepath);
 				await restoreTimes(state.times ?? {}, state.theirs, [filepath]);
-				await git.add({ ...base, filepath });
 			}
+			if ((await mtimeOf(filepath)) === null) await git.remove({ ...base, filepath });
+			else await git.add({ ...base, filepath });
 			pending.delete(filepath);
 		}
 		if (pending.size > 0) {
@@ -636,6 +756,22 @@ export function createIsoGitSync({ fs, http, dir, getToken }: IsoGitDeps) {
 		await ensureRepo();
 		const state = await readState();
 		if (!state) throw new GitSyncError('git', 'No merge is in progress.');
+		return alone(() => undo(state));
+	}
+
+	async function undo(state: MergeState): Promise<void> {
+		// What was written since the merge began stays: it isn't the merge's.
+		const since = new Map<string, Uint8Array | null>();
+		const readBytes = (p: string) =>
+			fs.promises.readFile(`${dir}/${p}`).catch(() => null) as Promise<Uint8Array | null>;
+		for (const [p, , disk, staged] of await git.statusMatrix({ ...base }))
+			if (staged !== 0 && disk !== 1 && disk !== staged) since.set(p, await readBytes(p));
+		for (const p of state.paths) {
+			const disk = await readText(p);
+			if (disk === (await blobAt(state.ours, p)) || (disk && MARKERS.test(disk))) since.delete(p);
+			else since.set(p, await readBytes(p));
+			await git.resetIndex({ ...base, filepath: p, ref: state.ours });
+		}
 		// Files the merge brought in (in theirs, not ours) and left untouched since.
 		const ours = new Set(await git.listFiles({ ...base, ref: state.ours }));
 		const added: string[] = [];
@@ -652,6 +788,13 @@ export function createIsoGitSync({ fs, http, dir, getToken }: IsoGitDeps) {
 		// Back to the times from before the pull (files it brought in are gone).
 		const times = Object.entries(state.times ?? {}).filter(([, t]) => t !== null);
 		await restoreTimes(Object.fromEntries(times), state.theirs);
+		for (const [p, bytes] of since) {
+			const abs = `${dir}/${p}`;
+			if (bytes) {
+				await mkdirp(abs.slice(0, abs.lastIndexOf('/')));
+				await fs.promises.writeFile(abs, bytes);
+			} else await fs.promises.unlink(abs).catch(() => {});
+		}
 		await writeState(null);
 	}
 
@@ -659,6 +802,17 @@ export function createIsoGitSync({ fs, http, dir, getToken }: IsoGitDeps) {
 	async function remoteUrl(): Promise<string | null> {
 		if (!(await isRepo())) return null;
 		return (await git.getConfig({ ...base, path: `remote.${REMOTE}.url` })) ?? null;
+	}
+
+	/** This device has commits its remote didn't have when last seen. */
+	async function unsent(): Promise<boolean> {
+		if (!(await remoteUrl())) return false;
+		const head = await resolveRef('HEAD');
+		const theirs = await resolveRef(`refs/remotes/${REMOTE}/${await currentBranch()}`);
+		if (!head || head === theirs) return false;
+		// Ahead first: that's found at once, where looking for `head` reads the whole history.
+		if (!theirs || (await contains(head, theirs))) return true;
+		return !(await contains(theirs, head));
 	}
 
 	/** A merge is stopped awaiting resolve/abort. */
@@ -826,6 +980,7 @@ export function createIsoGitSync({ fs, http, dir, getToken }: IsoGitDeps) {
 		abort,
 		conflicts,
 		remoteUrl,
+		unsent,
 		inMerge,
 		changes,
 		untrack,

@@ -29,6 +29,8 @@ function setup(files: Record<string, string>) {
 	let unlocked = true;
 	let decrypts = 0;
 	const writes: string[] = [];
+	/** Runs before the host's next writes: a file changed at the last moment. */
+	const beforeWrite: (() => void)[] = [];
 	const plans: StoragePlan[] = [];
 	const meta = (id: string): NoteMeta => ({
 		id,
@@ -48,7 +50,27 @@ function setup(files: Record<string, string>) {
 			if (!(id in files)) throw new Error('ENOENT');
 			return files[id];
 		},
-		writeNote: async (id: string, content: string) => {
+		createNote: async (title: string, folder: string, content: string) => {
+			const id = `${folder}/${title}.md`;
+			files[id] = content;
+			return meta(id);
+		},
+		moveNote: async (id: string, to: string) => {
+			files[to] = files[id];
+			delete files[id];
+			return to;
+		},
+		moveFolder: async (path: string, to: string) => {
+			for (const id of Object.keys(files))
+				if (id.startsWith(`${path}/`)) {
+					files[to + id.slice(path.length)] = files[id];
+					delete files[id];
+				}
+			return to;
+		},
+		writeNote: async (id: string, content: string, expect?: string) => {
+			beforeWrite.shift()?.();
+			if (expect !== undefined && id in files && files[id] !== expect) return files[id];
 			writes.push(id);
 			files[id] = content;
 		},
@@ -80,6 +102,7 @@ function setup(files: Record<string, string>) {
 		clear: w.clear,
 		files,
 		writes,
+		beforeWrite,
 		plans,
 		lock: () => (unlocked = false),
 		decrypts: () => decrypts
@@ -129,6 +152,48 @@ describe('wrapNotes', () => {
 		await t.api.writeNote('s.md', '# Same\n');
 		expect(t.files['s.md']).toBe(before);
 		expect(t.writes).toEqual([]);
+	});
+
+	it('hands back text that came in meanwhile instead of writing over it', async () => {
+		const t = setup({ 's.md': enc('# S\n'), 'p.md': '# P\n' });
+		const theirs = enc('# S\ntheirs\n');
+		// Changed before the save, and changed while it encrypts.
+		t.files['s.md'] = theirs;
+		expect(await t.api.writeNote('s.md', '# S\nmine\n', '# S\n')).toBe('# S\ntheirs\n');
+		expect(t.files['s.md']).toBe(theirs);
+		t.beforeWrite.push(() => (t.files['s.md'] = enc('# S\nlater\n')));
+		expect(await t.api.writeNote('s.md', '# S\nmine\n', '# S\ntheirs\n')).toBe('# S\nlater\n');
+		expect(t.writes).toEqual([]);
+		// Encrypted again elsewhere, with the same text: nothing to hand back.
+		t.beforeWrite.push(() => (t.files['s.md'] = enc('# S\nlater\n')));
+		expect(await t.api.writeNote('s.md', '# S\nmine\n', '# S\nlater\n')).toBeUndefined();
+		expect(dec(t.files['s.md'])).toBe('# S\nmine\n');
+		expect(await t.api.writeNote('p.md', '# P\nmine\n', '# old\n')).toBe('# P\n');
+	});
+
+	it('never writes an encrypted note back as plain text', async () => {
+		const t = setup({
+			'read.md': enc('# R\n'),
+			'saved.md': enc('# S\n'),
+			'moved.md': enc('# M\n'),
+			'in/folder.md': enc('# F\n')
+		});
+		for (const id of ['read.md', 'moved.md', 'in/folder.md']) await t.api.readNote(id);
+		await t.api.writeNote('saved.md', '# S2\n');
+		t.files['plain.md'] = '# P\n';
+		await t.api.writeNote('plain.md', enc('# P\n'));
+		const ids = ['read.md', 'saved.md', 'plain.md'];
+		ids.push(await t.api.moveNote('moved.md', 'renamed.md'));
+		ids.push((await t.api.createNote('new', 'in', enc('# N\n'))).id);
+		ids[ids.length - 1] = `${await t.api.moveFolder('in', 'out')}/new.md`;
+		ids.push('out/folder.md');
+		for (const id of ids) {
+			delete t.files[id]; // deleted elsewhere, while an edit waited here
+			await t.api.writeNote(id, '# Edited\n', '# R\n');
+			expect(dec(t.files[id])).toBe('# Edited\n');
+		}
+		await t.api.writeNote('never-encrypted.md', '# Plain\n');
+		expect(t.files['never-encrypted.md']).toBe('# Plain\n');
 	});
 
 	it('refuses to read while locked but still encrypts writes', async () => {

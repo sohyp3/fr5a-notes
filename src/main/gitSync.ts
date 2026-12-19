@@ -1,7 +1,14 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import type { ConflictFile, ResolveChoice, SyncErrorCode, SyncResult } from '../shared/types';
+import type { SyncOptions } from '../shared/multiSync';
+import {
+	MARKERS,
+	type ConflictFile,
+	type ResolveChoice,
+	type SyncErrorCode,
+	type SyncResult
+} from '../shared/types';
 
 /**
  * Git sync for the workspace, driven through the system `git` CLI (no bundled
@@ -33,20 +40,32 @@ interface SavedTimes {
 }
 const TIMES_FILE = 'fr5a-mtimes.json';
 
+/**
+ * Git config: the app connected this repo and its history hasn't met the remote's yet, so the
+ * two may be unrelated. Any other repo whose remote turns out to be a different project is
+ * refused, as git does: a background sync must never send notes there.
+ */
+export const JOIN = 'fr5a.join';
+
 interface RunResult {
 	code: number;
 	stdout: string;
 	stderr: string;
 }
 
-// Never block on a prompt (credentials, merge message editor) — the app has no terminal.
+// Never block on a prompt (credentials, merge message editor) — the app has no terminal. Nor on
+// a connection that went dead (the laptop slept): a minute without a byte ends it.
 const GIT_ENV = {
 	GIT_TERMINAL_PROMPT: '0',
 	GIT_EDITOR: 'true',
 	GIT_MERGE_AUTOEDIT: 'no',
 	GIT_ASKPASS: '',
 	SSH_ASKPASS: '',
-	GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND ?? 'ssh -o BatchMode=yes',
+	GIT_SSH_COMMAND:
+		process.env.GIT_SSH_COMMAND ??
+		'ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=20',
+	GIT_HTTP_LOW_SPEED_LIMIT: '1',
+	GIT_HTTP_LOW_SPEED_TIME: '60',
 	LC_ALL: 'C'
 };
 
@@ -90,6 +109,8 @@ export function authEnv(header: string, env: NodeJS.ProcessEnv = process.env) {
 export interface GitSyncOptions {
 	/** `Authorization` header for remote commands (fetch, push, clone, ls-remote); null = system credentials. */
 	getAuthHeader?: () => string | null | Promise<string | null>;
+	/** A pull wrote notes from the remote (whatever comes of the push after it). */
+	onReceive?: () => void;
 }
 
 export function createGitSync(root: string, opts: GitSyncOptions = {}) {
@@ -187,6 +208,20 @@ export function createGitSync(root: string, opts: GitSyncOptions = {}) {
 			files.push({ path: p, mine: await stage(p, 2), theirs: await stage(p, 3) });
 		}
 		return files;
+	}
+
+	/**
+	 * While a conflict waits, the notes read as they did on this device, without git's markers:
+	 * whoever goes on writing just does. `resolve` and `abort` keep what was written by then.
+	 */
+	async function keepOurs(files: ConflictFile[]): Promise<void> {
+		for (const { path: p, mine, theirs } of files) {
+			const disk = await fs.readFile(absOf(p), 'utf8').catch(() => null);
+			if (mine === null) {
+				if (disk === theirs) await fs.rm(absOf(p), { force: true });
+			} else if (disk !== null && disk !== mine && MARKERS.test(disk))
+				await run(['--literal-pathspecs', 'checkout', '--ours', '--', p]);
+		}
 	}
 
 	// --- file times ---------------------------------------------------------
@@ -310,17 +345,34 @@ export function createGitSync(root: string, opts: GitSyncOptions = {}) {
 	}
 
 	/**
-	 * Commit local edits, fetch, and merge the upstream branch (never rebase).
-	 * A merge that stops on conflicts is left in progress for `resolve`/`abort`.
-	 * `allowUnrelated`: first sync of a folder that became a repo in place, whose
-	 * history starts apart from the remote's.
+	 * Files a merge of `theirs` would leave in conflict, found without touching the notes.
+	 * Empty when there are none, or when this git can't tell (before 2.38).
 	 */
-	async function pull({ allowUnrelated = false } = {}): Promise<SyncResult> {
+	async function wouldConflict(theirs: string, unrelated: string[]): Promise<string[]> {
+		const args = ['--write-tree', '--name-only', '--no-messages', '-z', ...unrelated];
+		const r = await run(['merge-tree', ...args, 'HEAD', theirs], true);
+		// Exit 1 = conflicts: the merged tree's id, then the files.
+		return r.code === 1 ? r.stdout.split('\0').slice(1).filter(Boolean) : [];
+	}
+
+	/**
+	 * Commit local edits, fetch, and merge the upstream branch (never rebase).
+	 * A merge that stops on conflicts is left in progress for `resolve`/`abort`; a `quiet`
+	 * one isn't started, so nothing half-merged waits under someone who is writing.
+	 */
+	async function pull({ quiet = false }: SyncOptions = {}): Promise<SyncResult> {
 		await ensureRepo();
 		if (await mergeInProgress()) {
 			const files = await conflicts();
-			if (files.length > 0) return { status: 'conflict', files };
-			throw new GitSyncError('git', 'A merge is already in progress.');
+			if (files.length > 0) {
+				if (quiet) return { status: 'blocked', paths: files.map((f) => f.path) };
+				await keepOurs(files);
+				return { status: 'conflict', files };
+			}
+			if (!(await pendingTimes())) throw new GitSyncError('git', 'A merge is already in progress.');
+			// The app's own merge, every file settled and only the commit missing: it closed then.
+			await run([...(await identityArgs()), 'commit', '--no-edit', '--no-verify']);
+			await saveTimes(null);
 		}
 		const { remote, branch } = await upstream();
 		await commitAll();
@@ -328,68 +380,92 @@ export function createGitSync(root: string, opts: GitSyncOptions = {}) {
 		const theirs = `refs/remotes/${remote}/${branch}`;
 		const theirsOid = await revParse(theirs);
 		if (theirsOid === null) return { status: 'ok' }; // remote branch not created yet
+		const joining = (await run(['config', JOIN], true)).stdout.trim() !== '';
+		const joined = async (): Promise<SyncResult> => {
+			if (joining) await run(['config', '--unset', JOIN], true);
+			return { status: 'ok' };
+		};
+		// Nothing new: the notes stay as they are.
+		if (await isAncestor(theirsOid, 'HEAD')) return joined();
+		// What was saved while it fetched: git doesn't merge over uncommitted edits.
+		await commitAll();
+		const unrelated = joining ? ['--allow-unrelated-histories'] : [];
+		if (quiet) {
+			const paths = await wouldConflict(theirsOid, unrelated);
+			if (paths.length > 0) return { status: 'blocked', paths };
+		}
 		const times = await timesBefore(await revParse('HEAD'), theirsOid);
 		const merge = await run(
-			[
-				...(await identityArgs()),
-				'merge',
-				'--no-edit',
-				'--no-verify',
-				...(allowUnrelated ? ['--allow-unrelated-histories'] : []),
-				theirs
-			],
+			[...(await identityArgs()), 'merge', '--no-edit', '--no-verify', ...unrelated, theirs],
 			true
 		);
 		if (merge.code === 0) {
 			await restoreTimes(times, theirsOid);
-			return { status: 'ok' };
+			opts.onReceive?.();
+			return joined();
 		}
 		const files = await conflicts();
 		if (files.length > 0) {
 			await saveTimes({ theirs: theirsOid, times });
-			// Conflicted files get their old time back as each one is resolved.
-			const conflicted = new Set(files.map((f) => f.path));
-			const merged = Object.keys(times).filter((p) => !conflicted.has(p));
-			await restoreTimes(times, theirsOid, merged);
-			return { status: 'conflict', files };
+			await keepOurs(files);
+			await restoreTimes(times, theirsOid);
+			if (!quiet) return { status: 'conflict', files };
+			// A git that couldn't tell beforehand: put the notes back.
+			await abort();
+			return { status: 'blocked', paths: files.map((f) => f.path) };
 		}
 		const msg = (merge.stderr || merge.stdout).trim();
 		throw new GitSyncError(classify(msg), msg || 'git merge failed');
 	}
 
+	/** Commit `a` is `b` or in its history. */
+	async function isAncestor(a: string, b: string): Promise<boolean> {
+		return (await run(['merge-base', '--is-ancestor', a, b], true)).code === 0;
+	}
+
 	/**
-	 * Fold the unpushed commits into one on top of the remote branch, when they
-	 * are all the app's own (`sync: …` commits and merges). Commits made by hand
-	 * keep their history. Nothing is committed when the result equals the remote.
+	 * Fold the commits no remote has into one, when they are all the app's own (`sync: …`
+	 * commits and merges); commits made by hand keep their history. It goes on top of what
+	 * they were made on: the remote branch and, after a move from another remote, what that
+	 * one has, so no history is flattened. Nothing is committed when the result equals the
+	 * remote.
 	 */
 	async function squashUnpushed(remoteHead: string | null): Promise<void> {
-		if (!remoteHead) return;
-		if ((await run(['merge-base', '--is-ancestor', remoteHead, 'HEAD'], true)).code !== 0) return;
-		const subjects = (await run(['log', '--format=%s', `${remoteHead}..HEAD`])).stdout
-			.split('\n')
-			.filter(Boolean);
-		if (subjects.length < 2 || !subjects.every((s) => /^(sync: |Merge )/.test(s))) return;
-		await run(['reset', '--soft', remoteHead]);
-		if ((await run(['diff', '--cached', '--quiet'], true)).code === 0) return;
-		await run([
+		if (!remoteHead || !(await isAncestor(remoteHead, 'HEAD'))) return;
+		const lines = async (...args: string[]) => (await run(args)).stdout.split('\n').filter(Boolean);
+		// `>` a commit no remote has, `-` one that a remote has and such a commit sits on.
+		const log = await lines('log', '--boundary', '--format=%m%H %s', 'HEAD', '--not', '--remotes');
+		const known = log.filter((l) => l[0] === '-').map((l) => l.slice(1, l.indexOf(' ')));
+		const mine = log.length - known.length;
+		if (mine < 2 || log.some((l) => !/^(-|>\w+ (sync: |Merge ))/.test(l))) return;
+		const parents = await lines('merge-base', '--independent', ...known);
+		const same = await run(['diff', '--quiet', parents[0], 'HEAD'], true);
+		if (parents.length === 1 && same.code === 0) {
+			await run(['reset', '--soft', parents[0]]);
+			return;
+		}
+		const sign = (await run(['config', '--bool', 'commit.gpgSign'], true)).stdout.trim();
+		const folded = await run([
 			...(await identityArgs()),
-			'commit',
-			'--no-verify',
+			'commit-tree',
+			...parents.flatMap((p) => ['-p', p]),
+			...(sign === 'true' ? ['-S'] : []),
 			'-m',
-			`sync: ${new Date().toISOString()}`
+			`sync: ${new Date().toISOString()}`,
+			'HEAD^{tree}'
 		]);
+		await run(['reset', '--soft', folded.stdout.trim()]);
 	}
 
 	/** Commit everything, pull (merge), fold the app's unpushed commits, then push. Stops at a conflict. */
-	async function push(): Promise<SyncResult> {
-		const pulled = await pull();
-		if (pulled.status === 'conflict') return pulled;
+	async function push(how: SyncOptions = {}): Promise<SyncResult> {
+		const pulled = await pull(how);
+		if (pulled.status !== 'ok') return pulled;
 		const { remote, branch } = await upstream();
 		const remoteHead = await revParse(`refs/remotes/${remote}/${branch}`);
 		await squashUnpushed(remoteHead);
 		const head = await revParse('HEAD');
-		if (head === null || head === remoteHead)
-			throw new GitSyncError('nothing-to-push', 'Nothing to push — already up to date.');
+		if (head === null || head === remoteHead) return { status: 'ok', sent: false };
 		const local = await currentBranch();
 		const hasUpstream = (await run(['config', `branch.${local}.merge`], true)).stdout.trim() !== '';
 		await run(
@@ -397,7 +473,7 @@ export function createGitSync(root: string, opts: GitSyncOptions = {}) {
 			false,
 			true
 		);
-		return { status: 'ok' };
+		return { status: 'ok', sent: true };
 	}
 
 	/** Write the chosen content for each conflicted file, stage it, and conclude the merge. */
@@ -413,18 +489,21 @@ export function createGitSync(root: string, opts: GitSyncOptions = {}) {
 			const abs = path.resolve(absRoot, choice.path);
 			if (!abs.startsWith(absRoot + path.sep))
 				throw new GitSyncError('git', `${choice.path} is outside the notes folder.`);
-			const content =
-				'content' in choice
-					? choice.content
-					: await stage(choice.path, choice.pick === 'mine' ? 2 : 3);
-			if (content === null) {
-				await run(['rm', '--quiet', '--cached', '--ignore-unmatch', '--', choice.path]);
-				await fs.rm(abs, { force: true });
-			} else {
+			// 'mine' is the file as it is: this device's, with what was written since (`keepOurs`).
+			const mine = !('content' in choice) && choice.pick === 'mine';
+			if ('content' in choice) {
 				await fs.mkdir(path.dirname(abs), { recursive: true });
-				await fs.writeFile(abs, content, 'utf8');
-				if (saved) await restoreTimes(saved.times, saved.theirs, [choice.path]);
-				await run(['add', '--', choice.path]);
+				await fs.writeFile(abs, choice.content, 'utf8');
+			} else if (!mine) {
+				if ((await stage(choice.path, 3)) === null) await fs.rm(abs, { force: true });
+				else await run(['--literal-pathspecs', 'checkout', '--theirs', '--', choice.path]);
+			}
+			if (await statOf(choice.path)) {
+				if (saved && !mine) await restoreTimes(saved.times, saved.theirs, [choice.path]);
+				await run(['--literal-pathspecs', 'add', '--', choice.path]);
+			} else {
+				const args = ['rm', '--quiet', '--cached', '--ignore-unmatch', '--', choice.path];
+				await run(['--literal-pathspecs', ...args]);
 			}
 		}
 		const left = await unmergedPaths();
@@ -438,11 +517,30 @@ export function createGitSync(root: string, opts: GitSyncOptions = {}) {
 	async function abort(): Promise<void> {
 		await ensureRepo();
 		const saved = await pendingTimes();
+		// What was written since the merge began stays. Git would drop it from a conflicted
+		// note, and refuse to abort over any other the merge changed.
+		const mine = new Map((await conflicts()).map((f) => [f.path, f.mine]));
+		const since = new Map<string, Buffer | null>();
+		const edited = (await run(['diff', '--name-only', '-z'])).stdout.split('\0').filter(Boolean);
+		for (const p of new Set(edited)) {
+			const disk = await fs.readFile(absOf(p)).catch(() => null);
+			const text = disk?.toString('utf8') ?? null;
+			if (mine.has(p) && (text === mine.get(p) || MARKERS.test(text ?? ''))) continue;
+			since.set(p, disk);
+		}
+		const merged = [...since.keys()].filter((p) => !mine.has(p));
+		if (merged.length) await run(['--literal-pathspecs', 'checkout', '--', ...merged]);
 		await run(['merge', '--abort']);
 		if (saved) {
 			// Back to the times from before the pull (files it brought in are gone).
 			const times = Object.entries(saved.times).filter(([, t]) => t !== null);
 			await restoreTimes(Object.fromEntries(times), saved.theirs);
+		}
+		for (const [p, disk] of since) {
+			if (disk) {
+				await fs.mkdir(path.dirname(absOf(p)), { recursive: true });
+				await fs.writeFile(absOf(p), disk);
+			} else await fs.rm(absOf(p), { force: true });
 		}
 		await saveTimes(null);
 	}
@@ -464,28 +562,71 @@ export function createGitSync(root: string, opts: GitSyncOptions = {}) {
 		}
 	}
 
+	/** This device has commits its remote didn't have when last seen. */
+	async function unsent(): Promise<boolean> {
+		try {
+			const { remote, branch } = await upstream();
+			const head = await revParse('HEAD');
+			const theirs = await revParse(`refs/remotes/${remote}/${branch}`);
+			return !!head && !(theirs && (await isAncestor(head, theirs)));
+		} catch {
+			return false;
+		}
+	}
+
+	/** The default branch in `git ls-remote --symref` output. */
+	const defaultBranch = (refs: string) => /^ref: refs\/heads\/(\S+)\s+HEAD$/m.exec(refs)?.[1];
+
+	/**
+	 * Sync this branch with `url` from now on. The remote it had stays in the repo under its
+	 * name, with all it has: only where this branch fetches from and pushes to changes.
+	 */
+	async function moveTo(url: string): Promise<void> {
+		if (await mergeInProgress())
+			throw new GitSyncError('git', 'Settle the open conflict first: press Sync.');
+		const local = await currentBranch();
+		// Asked before anything changes: a bad address or token leaves the folder as it was.
+		const refs = (await run(['ls-remote', '--symref', url], false, true)).stdout;
+		const branch = refs.includes(`\trefs/heads/${local}\n`)
+			? local
+			: (defaultBranch(refs) ?? 'main');
+		const remotes = (await run(['remote'])).stdout.split('\n').filter(Boolean);
+		let name: string | undefined;
+		for (const r of remotes)
+			if ((await run(['remote', 'get-url', r], true)).stdout.trim() === url) name = r;
+		if (!name) {
+			name = 'fr5a';
+			for (let i = 2; remotes.includes(name); i++) name = `fr5a-${i}`;
+			await run(['remote', 'add', name, url]);
+		}
+		await run(['config', JOIN, 'true']);
+		await run(['config', `branch.${local}.remote`, name]);
+		await run(['config', `branch.${local}.merge`, `refs/heads/${branch}`]);
+	}
+
 	/**
 	 * First-run setup (`syncSetup`): an empty folder clones `url`; a folder with
 	 * notes (or an empty remote) becomes a repo in place pointing at it, and the
-	 * first pull merges the two histories (`allowUnrelated`). A repo that already
-	 * syncs elsewhere is refused; one with no remote gets `url` as `origin`.
+	 * first pull merges the two histories (`JOIN`). A repo with no remote gets `url`
+	 * as `origin`; one that syncs elsewhere is refused, or moves there (`replace`).
 	 */
-	async function connect(url: string): Promise<void> {
+	async function connect(url: string, replace = false): Promise<void> {
 		const inRepo = await run(['rev-parse', '--is-inside-work-tree'], true);
 		if (inRepo.code === 0 && inRepo.stdout.trim() === 'true') {
 			const current = await remoteUrl();
-			if (current === url) return;
-			if (current)
-				throw new GitSyncError(
-					'git',
-					`This notes folder already syncs with ${current}. Remove that remote first to connect another one.`
-				);
-			await run(['remote', 'add', 'origin', url]);
+			if (current && current !== url) {
+				if (!replace)
+					throw new GitSyncError('git', `This notes folder already syncs with ${current}.`);
+				return moveTo(url);
+			}
+			if (!current) await run(['remote', 'add', 'origin', url]);
+			await run(['config', JOIN, 'true']);
 			return;
 		}
 		// Check the URL and credentials before touching disk; learn the default branch.
-		const head = (await run(['ls-remote', '--symref', url, 'HEAD'], false, true)).stdout;
-		const branch = /^ref: refs\/heads\/(\S+)\s+HEAD$/m.exec(head)?.[1];
+		const branch = defaultBranch(
+			(await run(['ls-remote', '--symref', url, 'HEAD'], false, true)).stdout
+		);
 		const local = (await fs.readdir(root).catch(() => [] as string[])).filter(
 			(n) => n !== '.DS_Store'
 		);
@@ -497,9 +638,10 @@ export function createGitSync(root: string, opts: GitSyncOptions = {}) {
 		await run(['init', '--quiet']);
 		await run(['symbolic-ref', 'HEAD', `refs/heads/${branch ?? 'main'}`]);
 		await run(['remote', 'add', 'origin', url]);
+		await run(['config', JOIN, 'true']);
 	}
 
-	return { push, pull, resolve, abort, inMerge, remoteUrl, commitTimesAfterClone, connect };
+	return { push, pull, resolve, abort, inMerge, remoteUrl, unsent, commitTimesAfterClone, connect };
 }
 
 export type GitSync = ReturnType<typeof createGitSync>;

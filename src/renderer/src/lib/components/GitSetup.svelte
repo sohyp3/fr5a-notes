@@ -1,53 +1,77 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { isMobile, platform } from '../platform';
+	import { getAppState } from '../stores/app.svelte';
+	import { platform } from '../platform';
+	import { isDesktop } from '../platform/desktop';
 	import { syncErrorMessage } from '../sync';
 	import EmptyState from './EmptyState.svelte';
+	import Toggle from './Toggle.svelte';
 	import mascotSynced from '$lib/assets/fr5a-synced.png';
 
-	// Connect the notes folder to a remote from a URL + token. Mobile hosts own
-	// the working copy and always offer it; desktop only while the folder has no
-	// remote (system git and its credentials handle the rest).
+	// Where the notes sync to: any git address, connected here with a token (or, on a computer,
+	// by git itself), and whether they do it by themselves.
+	const app = getAppState();
+	const remote = $derived(app.syncStatus?.remote ?? null);
+	const hasToken = $derived(app.syncStatus?.hasToken ?? false);
 	let loaded = $state(false);
-	let remote = $state<string | null>(null);
-	let hasToken = $state(false);
+	/** The form is open over a remote that works: another address, or a new token. */
+	let changing = $state(false);
 	let url = $state('');
 	let token = $state('');
 	let working = $state(false);
 	let message = $state<{ kind: 'ok' | 'error'; text: string } | null>(null);
 
-	async function loadStatus(): Promise<void> {
-		const status = await platform.syncStatus?.();
-		remote = status?.remote ?? null;
-		hasToken = status?.hasToken ?? false;
-		if (remote && !url) url = remote;
+	const moves = $derived(changing && url.trim() !== remote);
+	/** An empty token field keeps the saved one. Another address never gets it. */
+	const keepsToken = $derived(hasToken && !moves);
+
+	onMount(async () => {
+		await app.loadSyncStatus();
 		loaded = true;
+	});
+
+	const status = $derived.by(() => {
+		if (app.syncing) return 'Syncing…';
+		if (app.syncProblem) return app.syncProblem;
+		if (app.syncWaits) return 'Some changes aren’t sent yet.';
+		if (app.lastSync === null) return 'Nothing to send.';
+		const at = new Date(app.lastSync).toLocaleTimeString([], {
+			hour: 'numeric',
+			minute: '2-digit'
+		});
+		return `Up to date, last synced at ${at}.`;
+	});
+
+	function change(): void {
+		url = remote ?? '';
+		message = null;
+		changing = true;
 	}
-
-	const showForm = $derived(isMobile || (loaded && !remote));
-
-	onMount(loadStatus);
 
 	async function connect(): Promise<void> {
 		if (!platform.syncSetup) return;
 		working = true;
 		message = null;
-		const res = await platform.syncSetup(url, token);
+		const res = await platform.syncSetup(url, token, changing);
 		token = '';
 		working = false;
-		if (!res.ok) message = { kind: 'error', text: syncErrorMessage(res.error) };
-		else if (res.result.status === 'conflict')
-			message = {
-				kind: 'error',
-				text: 'Connected, but some notes conflict. Resolve them to finish.'
-			};
-		else message = { kind: 'ok', text: 'Connected and up to date.' };
-		await loadStatus();
+		await app.loadSyncStatus();
+		if (!res.ok) {
+			message = { kind: 'error', text: syncErrorMessage(res.error) };
+			return;
+		}
+		changing = false;
+		// Connected here, so fr5a looks after it.
+		app.setSyncsItself(true);
+		message =
+			res.result.status === 'conflict'
+				? { kind: 'error', text: 'Connected, but some notes conflict. Resolve them to finish.' }
+				: { kind: 'ok', text: 'Connected and up to date.' };
 	}
 
 	async function forget(): Promise<void> {
 		await platform.syncForgetToken?.();
-		await loadStatus();
+		await app.loadSyncStatus();
 	}
 </script>
 
@@ -55,20 +79,50 @@
 	<h2>Git sync</h2>
 	<div class="row">
 		<div class="label">
-			<span class="name">Remote</span>
-			<span class="desc">{remote ?? 'Not connected'}</span>
+			<span class="name">Address</span>
+			<!-- Without a login someone put in the URL. -->
+			<span class="desc">
+				{remote?.replace(/^(https?:\/\/)[^/]*@/, '$1') ?? 'Not connected'}
+			</span>
 		</div>
+		{#if remote && !changing}
+			<button class="btn" onclick={change}>Change…</button>
+		{/if}
 	</div>
-	{#if !showForm && hasToken}
+	{#if remote && !changing}
+		<div class="row">
+			<div class="label">
+				<span class="name">Status</span>
+				<span class={['desc', { error: app.syncProblem }]}>{status}</span>
+			</div>
+			<button class="btn" onclick={() => app.sync()} disabled={app.syncing === 'shown'}>
+				Sync now
+			</button>
+		</div>
+		<div class="row">
+			<div class="label">
+				<span class="name">Sync automatically</span>
+				<span class="desc">
+					Shortly after you stop typing, every few minutes, and when you leave the app
+				</span>
+			</div>
+			<Toggle
+				on={app.syncsItself}
+				label="Sync automatically"
+				onflip={() => app.setSyncsItself(!app.syncsItself)}
+			/>
+		</div>
+	{/if}
+	{#if hasToken && !changing}
 		<div class="row">
 			<div class="label">
 				<span class="name">Access token</span>
 				<span class="desc">Saved in secure storage</span>
 			</div>
-			<button class="btn" onclick={forget}>Forget token</button>
+			<button class="btn" onclick={forget} disabled={working}>Forget token</button>
 		</div>
 	{/if}
-	{#if showForm}
+	{#if loaded && (!remote || changing)}
 		<div class="row stack">
 			<label class="field">
 				<span class="name">HTTPS clone URL</span>
@@ -82,41 +136,38 @@
 				/>
 			</label>
 			<label class="field">
-				<span class="name"
-					>{isMobile ? 'GitHub personal access token' : 'Access token (optional)'}</span
-				>
+				<span class="name">Access token</span>
+				{#if isDesktop() && !keepsToken}
+					<span class="desc">Leave it empty to use this computer’s own git login.</span>
+				{/if}
 				<input
 					type="password"
 					autocomplete="off"
-					placeholder={hasToken ? 'Saved in secure storage' : 'ghp_…'}
+					placeholder={keepsToken ? 'Saved in secure storage' : 'ghp_…'}
 					bind:value={token}
 				/>
 			</label>
+			{#if moves}
+				<p class="msg">
+					Your notes and their history move to the new address. The old one keeps its copy.
+				</p>
+			{/if}
+			{#if message?.kind === 'error'}<p class="msg error" role="alert">{message.text}</p>{/if}
 			<div class="actions">
-				{#if hasToken}
-					<button class="btn" onclick={forget} disabled={working}>Forget token</button>
+				{#if changing}
+					<button class="btn" onclick={() => (changing = false)} disabled={working}>Cancel</button>
 				{/if}
 				<button class="btn primary" onclick={connect} disabled={working || !url.trim()}>
-					{working ? 'Connecting…' : remote ? 'Save' : 'Connect'}
+					{working ? 'Connecting…' : 'Connect'}
 				</button>
 			</div>
-			{@render result()}
 		</div>
+	{:else if message?.kind === 'ok'}
+		<EmptyState small src={mascotSynced} title={message.text} />
 	{:else if message}
-		<!-- Desktop: the form goes once connected; its result stays. -->
-		<div class="row stack">{@render result()}</div>
+		<p class="msg error" role="alert">{message.text}</p>
 	{/if}
 </section>
-
-{#snippet result()}
-	{#if message}
-		{#if message.kind === 'ok'}
-			<EmptyState small src={mascotSynced} title={message.text} />
-		{:else}
-			<p class="msg error">{message.text}</p>
-		{/if}
-	{/if}
-{/snippet}
 
 <style>
 	.group {
@@ -219,7 +270,8 @@
 		font-size: 13px;
 		color: var(--text-muted);
 	}
+	.error,
 	.msg.error {
-		color: var(--danger, #c0392b);
+		color: var(--danger);
 	}
 </style>

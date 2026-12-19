@@ -129,7 +129,7 @@ iOS 15 (Capacitor 8 minimum).
 
 - Launch empty → create a note → type → force-quit → reopen: note and UI state
   survive.
-- Git sync: Settings → Sync → HTTPS clone URL + GitHub PAT token → Pull/Push;
+- Git sync: Settings → Sync → HTTPS clone URL + GitHub PAT token → Sync;
   add a nested repo; "Changes" view; resolve a conflict; check pulled notes
   **keep their list position** (proves `FileTimes` works).
 - PDF export from the editor menu: print sheet opens on the rendered note;

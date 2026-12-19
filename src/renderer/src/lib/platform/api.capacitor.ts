@@ -20,8 +20,10 @@ import webHttp from 'isomorphic-git/http/web';
 import { createCapFs, isWeb, moveDir, setFileMtime } from './git/capFs';
 import { createCapHttp, toBase64 } from './git/capHttp';
 import { classify, createIsoGitSync, GitSyncError } from './git/isoGit';
+import { createLock, LOCK_WAIT } from '../../../../shared/lock';
 import {
 	byRepo,
+	connectRoot,
 	createMultiSync,
 	isReadOnlyRepo,
 	nestedIgnores,
@@ -562,13 +564,26 @@ export function createCapacitorPlatform(): PlatformApi {
 		}
 	}
 
-	/** Full rescan of the working copy into the in-memory index. */
-	async function rebuild(): Promise<void> {
-		const found: [string, number][] = [];
-		await walk('', false, (id, info) => found.push([id, info.mtime]));
-		index.clear();
-		await Promise.all(found.map(([id, mtime]) => reindexFile(id, mtime)));
+	/** Full rescan of the working copy into the in-memory index, whole while it runs. */
+	async function scan(): Promise<void> {
+		const before = new Map(index);
+		// Saved, moved or deleted meanwhile: its entry is newer than this scan.
+		const touched = (id: string) => index.get(id) !== before.get(id);
+		const found = new Map<string, number>();
+		await walk('', false, (id, info) => found.set(id, info.mtime));
+		await Promise.all(
+			[...found].map(async ([id, mtime]) => {
+				const meta = await metaFor(id, mtime).catch(() => null);
+				if (touched(id)) return;
+				if (meta) index.set(id, meta);
+				else index.delete(id);
+			})
+		);
+		for (const id of before.keys()) if (!found.has(id) && !touched(id)) index.delete(id);
 	}
+	let scanning: Promise<void> = Promise.resolve();
+	/** One scan after the other, so what's read last stays. */
+	const rebuild = (): Promise<void> => (scanning = scanning.catch(() => {}).then(scan));
 
 	/** Soft delete: move a note into the trash folder (locked notes refuse). */
 	async function trash(id: string): Promise<void> {
@@ -601,6 +616,14 @@ export function createCapacitorPlatform(): PlatformApi {
 		return candidate;
 	}
 
+	/** Saves and a sync that rewrites notes wait for each other: neither loses the other's text. */
+	let last: Promise<unknown> = Promise.resolve();
+	function alone<T>(step: () => Promise<T>): Promise<T> {
+		const run = last.then(step);
+		last = run.catch(() => {});
+		return run;
+	}
+
 	async function write(id: string, content: string): Promise<void> {
 		await Filesystem.writeFile({
 			path: rel(id),
@@ -626,18 +649,26 @@ export function createCapacitorPlatform(): PlatformApi {
 	// --- git sync (mirrors main/syncIpc.ts: one op at a time, pending conflicts) --
 
 	const getToken = async () => (await secrets.getItem(TOKEN_KEY)) || null;
-	/** The root working copy; set by `useSpace`, so only after `opened` (or `ready`). */
-	let git: ReturnType<typeof createIsoGitSync>;
-	function useSpace(id: string | null): void {
-		space = id;
-		root = notesRoot(id);
-		git = createIsoGitSync({
+	/** The running sync wrote notes from elsewhere; null = another operation, which always does. */
+	let received: boolean | null = null;
+	/** The working copy at workspace folder `path` ('' = the root). */
+	function engine(path: string, token: () => Promise<string | null>) {
+		return createIsoGitSync({
 			fs: createCapFs(),
 			// Web: the browser's fetch (CORS applies; the remote must allow it).
 			http: web ? webHttp : createCapHttp(),
-			dir: `/${root}`,
-			getToken
+			dir: `/${join(root, path)}`,
+			getToken: token,
+			onReceive: () => (received = true),
+			alone
 		});
+	}
+	/** The root working copy; set by `useSpace`, so only after `opened` (or `ready`). */
+	let git: ReturnType<typeof engine>;
+	function useSpace(id: string | null): void {
+		space = id;
+		root = notesRoot(id);
+		git = engine('', getToken);
 	}
 
 	// Nested repos (e.g. `private/` → your own server): each its own working
@@ -657,14 +688,8 @@ export function createCapacitorPlatform(): PlatformApi {
 		await opened;
 		await stateStore.setItem(stateName(REPOS_STATE), JSON.stringify([...new Set(paths)].sort()));
 	}
-	function repoGit(path: string) {
-		return createIsoGitSync({
-			fs: createCapFs(),
-			http: web ? webHttp : createCapHttp(),
-			dir: `/${root}/${path}`,
-			getToken: async () => (await secrets.getItem(repoTokenKey(path))) || null
-		});
-	}
+	const repoGit = (path: string) =>
+		engine(path, async () => (await secrets.getItem(repoTokenKey(path))) || null);
 	async function ignoreNested(paths: string[]): Promise<void> {
 		for (const { repo, entries } of nestedIgnores(paths)) {
 			if (!(await (repo ? repoGit(repo) : git).isRepo())) continue;
@@ -691,51 +716,58 @@ export function createCapacitorPlatform(): PlatformApi {
 		return createMultiSync(repos, (code, message) => new GitSyncError(code, message));
 	}
 
-	let busy = false;
+	const lock = createLock();
 	/** Files of the merge currently awaiting resolve/abort, if any. */
 	let pending: ConflictFile[] | null = null;
 
-	async function guarded(op: () => Promise<SyncResult | void>): Promise<SyncResponse> {
+	/** Notes on disk changed: read them again before anyone asks for them. */
+	async function done(): Promise<void> {
+		await rebuild();
+		for (const cb of doneListeners) cb();
+	}
+
+	async function guarded(
+		op: () => Promise<SyncResult | void>,
+		wait = LOCK_WAIT
+	): Promise<SyncResponse> {
 		await ready;
-		if (busy) return { ok: false, error: { code: 'busy', message: 'A sync is already running.' } };
-		busy = true;
+		if (!(await lock.take(wait)))
+			return { ok: false, error: { code: 'busy', message: 'A sync is already running.' } };
+		received = null;
 		try {
 			const result = (await op()) ?? { status: 'ok' };
-			// Files on disk may have changed: rebuild before anyone refetches.
-			await rebuild();
 			if (result.status === 'conflict') {
+				// The merge wrote the notes it could settle.
+				await rebuild();
 				pending = result.files;
 				for (const cb of conflictListeners) cb(result.files);
 			} else {
 				pending = null;
-				for (const cb of doneListeners) cb();
+				if (received !== false) await done();
 			}
 			return { ok: true, result };
 		} catch (err) {
+			// Sending failed, but notes from elsewhere came in before that.
+			if (received) await done();
 			const e = classify(err);
-			if (e.code === 'nothing-to-push') {
-				// Nothing of ours to send, but the pull before it may have changed files.
-				await rebuild();
-				for (const cb of doneListeners) cb();
-			}
 			return { ok: false, error: { code: e.code, message: e.message } };
 		} finally {
-			busy = false;
+			lock.release();
 		}
 	}
 
 	/** Stash / revert: shares the sync lock; the index is rebuilt afterwards. */
 	async function gitOp(op: (nested: string[]) => Promise<void>): Promise<GitOpResponse> {
 		await ready;
-		if (busy) return { ok: false, error: 'A sync is running — try again in a moment.' };
-		busy = true;
+		if (!(await lock.take(LOCK_WAIT)))
+			return { ok: false, error: 'A sync is running — try again in a moment.' };
 		try {
 			await op(await nestedRepos());
 			return { ok: true };
 		} catch (err) {
 			return { ok: false, error: err instanceof Error ? err.message : String(err) };
 		} finally {
-			busy = false;
+			lock.release();
 			await rebuild();
 			emitChange();
 		}
@@ -760,8 +792,7 @@ export function createCapacitorPlatform(): PlatformApi {
 		if (id === space && (await readSpaceKey(SPACE_KEY)) === id) return;
 		await ready;
 		// Let a running sync finish, then keep new ones out until the reload.
-		while (busy) await new Promise((r) => setTimeout(r, 50));
-		busy = true;
+		await lock.take();
 		try {
 			await leave?.();
 			await exclusive(async () => {
@@ -788,7 +819,7 @@ export function createCapacitorPlatform(): PlatformApi {
 				await widget.setWidget?.(null).catch(() => {});
 			});
 		} catch (err) {
-			busy = false;
+			lock.release();
 			throw err;
 		}
 		location.reload();
@@ -973,23 +1004,29 @@ export function createCapacitorPlatform(): PlatformApi {
 			noteSwitched(id);
 			return readRaw(id);
 		},
-		async writeNote(id, content) {
+		async writeNote(id, content, expect) {
 			await ready;
-			// Unchanged content: skip the write so the mtime (list order) stays put.
-			if ((await readRaw(id).catch(() => null)) === content) return;
-			await write(id, content);
+			return alone(async () => {
+				const disk = await readRaw(id).catch(() => null);
+				// Unchanged content: skip the write so the mtime (list order) stays put.
+				if (disk === content) return;
+				if (expect !== undefined && disk !== null && disk !== expect) return disk;
+				await write(id, content);
+			});
 		},
 		async createNote(title = 'Untitled', folder = '', content) {
 			await ready;
 			const base = noteFileStem(title);
 			const heading = title.trim().replace(/[/\\?%*:|"<>]/g, '-') || 'Untitled';
 			const dir = safeSubdir(folder);
-			let name = `${base}.md`;
-			let n = 1;
-			while (await exists(join(dir, name))) name = `${base}_${++n}.md`;
-			const id = join(dir, name);
-			await write(id, content ?? `# ${heading}\n\n`);
-			return index.get(id) ?? metaFor(id);
+			return alone(async () => {
+				let name = `${base}.md`;
+				let n = 1;
+				while (await exists(join(dir, name))) name = `${base}_${++n}.md`;
+				const id = join(dir, name);
+				await write(id, content ?? `# ${heading}\n\n`);
+				return index.get(id) ?? metaFor(id);
+			});
 		},
 		async deleteNote(id) {
 			await ready;
@@ -1348,8 +1385,16 @@ export function createCapacitorPlatform(): PlatformApi {
 			await Filesystem.deleteFile({ path: rel(metaId(path)), directory: DIR }).catch(() => {});
 		},
 
-		syncPull: () => guarded(async () => (await multi()).pull()),
-		syncPush: () => guarded(async () => (await multi()).push()),
+		// `quiet`: a background sync. It leaves a conflict for the user's own sync.
+		async syncNow(quiet) {
+			if (quiet && pending)
+				return { ok: true, result: { status: 'blocked', paths: pending.map((f) => f.path) } };
+			return guarded(async () => {
+				received = false;
+				const result = await (await multi()).sync({ quiet });
+				return result.status === 'ok' ? { ...result, received } : result;
+			}, 0);
+		},
 		syncResolve: (choices) => guarded(async () => (await multi()).resolve(choices)),
 		syncAbort: () => guarded(async () => (await multi()).abort()),
 
@@ -1386,7 +1431,7 @@ export function createCapacitorPlatform(): PlatformApi {
 				await ignoreNested(await nestedRepos());
 				await repoSync(parent.repo).untrack(parent.rel);
 				const repo = repoGit(path);
-				await repo.connect(url.trim());
+				await repo.connect(url.trim(), true);
 				const r = await repo.pull();
 				return r.status === 'conflict'
 					? { status: 'conflict', files: r.files.map((f) => ({ ...f, path: `${path}/${f.path}` })) }
@@ -1452,19 +1497,28 @@ export function createCapacitorPlatform(): PlatformApi {
 					for (const p of await repoSync(repo).revert(rels)) await trash(repo ? `${repo}/${p}` : p);
 			}),
 
-		async syncSetup(url, token) {
+		async syncSetup(url, token, replace) {
 			// HTTPS, or plain http to this machine (a local test / self-hosted remote).
 			if (!/^(https:\/\/|http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/)\S+$/i.test(url.trim()))
 				return { ok: false, error: { code: 'no-remote', message: 'Use an HTTPS clone URL.' } };
-			if (token.trim()) await secrets.setItem(TOKEN_KEY, token.trim());
 			return guarded(async () => {
-				await git.connect(url.trim());
+				await connectRoot(
+					(trial) => (trial === undefined ? git : engine('', async () => trial)),
+					(t) => (t ? secrets.setItem(TOKEN_KEY, t) : secrets.remove(TOKEN_KEY)),
+					url.trim(),
+					token.trim(),
+					replace
+				);
 				return git.pull();
 			});
 		},
 		async syncStatus() {
 			await ready;
-			return { remote: await git.remoteUrl(), hasToken: (await getToken()) !== null };
+			return {
+				remote: await git.remoteUrl(),
+				hasToken: (await getToken()) !== null,
+				unsent: await git.unsent()
+			};
 		},
 		async syncForgetToken() {
 			await secrets.remove(TOKEN_KEY);

@@ -65,6 +65,11 @@ function fakeApi(): void {
 	const metaFiles: Record<string, string> = {};
 	const syncDoneListeners = new Set<() => void>();
 	const syncHarness = {
+		/** The notes as they are now count as synced. */
+		commit: () => {
+			for (const id of Object.keys(committed)) delete committed[id];
+			Object.assign(committed, files);
+		},
 		done: () => {
 			for (const cb of syncDoneListeners) cb();
 		},
@@ -488,7 +493,10 @@ function fakeApi(): void {
 		listFolders: async () => [...folders].filter((f) => !/(^|\/)\./.test(f)).sort(),
 		listTrash: async () => Object.keys(trash).map(meta),
 		readNote: async (id: string) => files[id],
-		writeNote: async (id: string, content: string) => {
+		// Like the hosts: a file changed since `expect` is left alone, and its text comes back.
+		writeNote: async (id: string, content: string, expect?: string) => {
+			if (expect !== undefined && id in files && files[id] !== expect && files[id] !== content)
+				return files[id];
 			files[id] = content;
 			writes.push({ id, content });
 		},
@@ -706,11 +714,11 @@ function fakeApi(): void {
 		minimize: async () => {},
 		maximize: async () => {},
 		close: async () => {},
-		syncPull: ok,
-		syncPush: async () => {
+		syncNow: async () => {
 			syncHarness.pushSnapshot = { ...metaFiles };
+			syncHarness.commit();
 			syncHarness.done();
-			return { ok: true, result: { status: 'ok' } } as const;
+			return { ok: true, result: { status: 'ok', received: true, sent: true } } as const;
 		},
 		syncResolve: ok,
 		syncAbort: ok,

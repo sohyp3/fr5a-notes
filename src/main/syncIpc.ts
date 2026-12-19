@@ -7,13 +7,16 @@ import {
 	workspaceStashes
 } from './gitStash';
 import { addRepo, findNestedRepos, ignoreNested, listRepos, URL_RE, workspaceSync } from './repos';
+import { createLock, LOCK_WAIT } from '../shared/lock';
+import { connectRoot } from '../shared/multiSync';
 import { Channels } from '../shared/types';
 import type {
 	ConflictFile,
 	GitOpResponse,
 	ResolveChoice,
 	SyncResponse,
-	SyncResult
+	SyncResult,
+	SyncStatus
 } from '../shared/types';
 
 /**
@@ -48,16 +51,24 @@ export interface SyncIpcDeps {
 export const SYNC_TOKEN = 'sync:token';
 
 export function registerSyncHandlers(ipc: IpcLike, deps: SyncIpcDeps) {
-	let busy = false;
+	const lock = createLock();
 	/** Files of the merge currently awaiting resolve/abort, if any. */
 	let pending: ConflictFile[] | null = null;
+	/** The running sync wrote notes from elsewhere; null = another operation, which always does. */
+	let received: boolean | null = null;
+	const onReceive = () => {
+		received = true;
+	};
 
-	async function guarded(op: () => Promise<SyncResult | void>): Promise<SyncResponse> {
-		const root = deps.getRoot();
-		if (!root)
+	async function guarded(
+		op: () => Promise<SyncResult | void>,
+		wait = LOCK_WAIT
+	): Promise<SyncResponse> {
+		if (!deps.getRoot())
 			return { ok: false, error: { code: 'no-workspace', message: 'No notes folder is open.' } };
-		if (busy) return { ok: false, error: { code: 'busy', message: 'A sync is already running.' } };
-		busy = true;
+		if (!(await lock.take(wait)))
+			return { ok: false, error: { code: 'busy', message: 'A sync is already running.' } };
+		received = null;
 		try {
 			const result = (await op()) ?? { status: 'ok' };
 			if (result.status === 'conflict') {
@@ -68,41 +79,45 @@ export function registerSyncHandlers(ipc: IpcLike, deps: SyncIpcDeps) {
 				const hadConflicts = pending !== null;
 				pending = null;
 				if (hadConflicts) deps.closeConflicts();
-				deps.emit(Channels.syncDone);
+				if (received !== false) deps.emit(Channels.syncDone);
 			}
 			return { ok: true, result };
 		} catch (err) {
-			if (err instanceof GitSyncError) {
-				// Nothing of ours to send, but the pull before it may have changed files.
-				if (err.code === 'nothing-to-push') deps.emit(Channels.syncDone);
-				return { ok: false, error: { code: err.code, message: err.message } };
-			}
+			// Sending failed, but notes from elsewhere came in before that.
+			if (received) deps.emit(Channels.syncDone);
 			return {
 				ok: false,
-				error: { code: 'git', message: err instanceof Error ? err.message : String(err) }
+				error: {
+					code: err instanceof GitSyncError ? err.code : 'git',
+					message: err instanceof Error ? err.message : String(err)
+				}
 			};
 		} finally {
-			busy = false;
+			lock.release();
 		}
 	}
 
 	// The token goes to git per command as a header, never into `.git/config`.
-	const getAuthHeader = async () => {
-		const token = await deps.getToken();
-		return token ? basicAuth(token) : null;
-	};
+	const header = (token: string | null) => (token ? basicAuth(token) : null);
+	const getAuthHeader = async () => header(await deps.getToken());
 
 	// The root repo plus any nested repos (each with its own remote).
-	const sync = () => workspaceSync(deps.getRoot()!, { getAuthHeader });
+	const sync = () => workspaceSync(deps.getRoot()!, { getAuthHeader, onReceive });
 
-	const pull = () => guarded(async () => (await sync()).pull());
-	const push = () => guarded(async () => (await sync()).push());
 	const resolve = (choices: ResolveChoice[]) =>
 		guarded(async () => (await sync()).resolve(choices));
 	const abort = () => guarded(async () => (await sync()).abort());
 
-	ipc.handle(Channels.syncPull, pull);
-	ipc.handle(Channels.syncPush, push);
+	// `quiet`: a background sync. It leaves a conflict for the user's own sync.
+	ipc.handle(Channels.syncNow, (_e, quiet?: boolean) => {
+		if (quiet && pending)
+			return { ok: true, result: { status: 'blocked', paths: pending.map((f) => f.path) } };
+		return guarded(async () => {
+			received = false;
+			const result = await (await sync()).sync({ quiet });
+			return result.status === 'ok' ? { ...result, received } : result;
+		}, 0);
+	});
 	ipc.handle(Channels.syncResolve, (_e, choices: ResolveChoice[]) => resolve(choices));
 	ipc.handle(Channels.syncAbort, abort);
 	ipc.handle(Channels.syncConflicts, () => pending ?? []);
@@ -111,28 +126,33 @@ export function registerSyncHandlers(ipc: IpcLike, deps: SyncIpcDeps) {
 		guarded(() => addRepo(deps.getRoot()!, folder, url))
 	);
 	// First-run setup from a URL + token (the hosted vault): clone, or connect the
-	// folder in place, then pull. A repo that already syncs elsewhere is refused.
-	ipc.handle(Channels.syncSetup, async (_e, url: string, token: string) => {
+	// folder in place, then pull. A repo that already syncs elsewhere is refused, or
+	// moves there (`replace`).
+	ipc.handle(Channels.syncSetup, async (_e, url: string, token: string, replace?: boolean) => {
 		const remote = String(url ?? '').trim();
 		if (!URL_RE.test(remote))
 			return {
 				ok: false,
 				error: { code: 'no-remote', message: 'Use an https:// or SSH clone URL.' }
 			} satisfies SyncResponse;
-		if (deps.getRoot() && String(token ?? '').trim()) await deps.setToken(token.trim());
 		return guarded(async () => {
 			const root = deps.getRoot()!;
-			const git = createGitSync(root, { getAuthHeader });
-			await git.connect(remote);
+			const repo = (trial?: string | null) =>
+				createGitSync(root, {
+					getAuthHeader: trial === undefined ? getAuthHeader : () => header(trial)
+				});
+			await connectRoot(repo, deps.setToken, remote, String(token ?? '').trim(), replace);
 			await ignoreNested(root, await findNestedRepos(root));
-			return git.pull({ allowUnrelated: true });
+			return repo().pull();
 		});
 	});
-	ipc.handle(Channels.syncStatus, async () => {
+	ipc.handle(Channels.syncStatus, async (): Promise<SyncStatus> => {
 		const root = deps.getRoot();
+		const git = root ? createGitSync(root) : null;
 		return {
-			remote: root ? await createGitSync(root).remoteUrl() : null,
-			hasToken: !!(await deps.getToken())
+			remote: (await git?.remoteUrl()) ?? null,
+			hasToken: !!(await deps.getToken()),
+			unsent: (await git?.unsent()) ?? false
 		};
 	});
 	ipc.handle(Channels.syncForgetToken, () => deps.setToken(null));
@@ -142,15 +162,15 @@ export function registerSyncHandlers(ipc: IpcLike, deps: SyncIpcDeps) {
 	): Promise<GitOpResponse> {
 		const root = deps.getRoot();
 		if (!root) return { ok: false, error: 'No notes folder is open.' };
-		if (busy) return { ok: false, error: 'A sync is running — try again in a moment.' };
-		busy = true;
+		if (!(await lock.take(LOCK_WAIT)))
+			return { ok: false, error: 'A sync is running — try again in a moment.' };
 		try {
 			const conflicts = await op(root, await findNestedRepos(root));
 			return conflicts?.length ? { ok: true, conflicts } : { ok: true };
 		} catch (err) {
 			return { ok: false, error: err instanceof Error ? err.message : String(err) };
 		} finally {
-			busy = false;
+			lock.release();
 		}
 	}
 
@@ -179,6 +199,8 @@ export function registerSyncHandlers(ipc: IpcLike, deps: SyncIpcDeps) {
 	});
 
 	return {
+		/** One sync at a time: a quitting app waits on it for the last one. */
+		lock,
 		/** Abort the pending merge if one is still open (conflict window closed via its frame). */
 		async abortPending(): Promise<void> {
 			if (pending) await abort();
@@ -188,18 +210,15 @@ export function registerSyncHandlers(ipc: IpcLike, deps: SyncIpcDeps) {
 		 * answers (like Cancel), then keep syncs out until the returned function is called.
 		 */
 		async hold(): Promise<() => void> {
-			const idle = async () => {
-				while (busy) await new Promise((r) => setTimeout(r, 50));
-			};
-			await idle();
-			if (pending) await abort();
-			await idle();
-			busy = true;
+			await lock.take();
+			if (pending) {
+				lock.release();
+				await abort();
+				await lock.take();
+			}
 			if (pending) deps.closeConflicts();
 			pending = null;
-			return () => {
-				busy = false;
-			};
+			return () => lock.release();
 		}
 	};
 }

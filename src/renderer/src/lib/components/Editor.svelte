@@ -221,8 +221,10 @@
 			autofocus: false,
 			onUpdate: ({ editor }) => {
 				if (loading) return;
+				const text = docToText(editor);
+				dir = detectDir(text) ?? 'ltr';
 				// Filed under this instance's session: once another note has opened, it saves nothing.
-				app.queueSave(docToText(editor), session);
+				app.queueSave(text, session);
 			}
 		});
 	}

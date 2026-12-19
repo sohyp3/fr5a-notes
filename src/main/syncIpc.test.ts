@@ -97,11 +97,11 @@ beforeEach(() => {
 async function conflictOnB() {
 	write(a, 'note.md', '# Note\n\nline one\nline two FROM A\nline three\n');
 	write(a, 'other.md', '# Other\n\nalpha A\nbeta\n');
-	expect((await setup(a).invoke(Channels.syncPush)).ok).toBe(true);
+	expect((await setup(a).invoke(Channels.syncNow)).ok).toBe(true);
 	write(b, 'note.md', '# Note\n\nline one\nline two FROM B\nline three\n');
 	write(b, 'other.md', '# Other\n\nalpha B\nbeta\n');
 	const ipc = setup(b);
-	const res = await ipc.invoke(Channels.syncPull);
+	const res = await ipc.invoke(Channels.syncNow);
 	expect(res).toMatchObject({ ok: true, result: { status: 'conflict' } });
 	return ipc;
 }
@@ -113,39 +113,40 @@ describe('sync IPC handlers', () => {
 		write(a, '.fr5a/maps/Ideas.canvas', '{"nodes":[],"edges":[]}');
 		write(a, '.fr5a/assets/photo.png', 'image');
 		write(a, '.fr5a/chats/Talk.md', '# Talk');
-		await setup(a).invoke(Channels.syncPush);
+		await setup(a).invoke(Channels.syncNow);
 		const ipc = setup(b);
-		expect(await ipc.invoke(Channels.syncPull)).toEqual({ ok: true, result: { status: 'ok' } });
+		expect(await ipc.invoke(Channels.syncNow)).toEqual({
+			ok: true,
+			result: { status: 'ok', received: true, sent: false }
+		});
 		expect(ipc.events.map((e) => e.channel)).toEqual([Channels.syncDone]);
 		expect(read(b, '.fr5a/maps/Ideas.canvas')).toContain('nodes');
 		expect(read(b, '.fr5a/assets/photo.png')).toBe('image');
 		expect(read(b, '.fr5a/chats/Talk.md')).toBe('# Talk');
 	});
-	it('push commits and pushes, then emits sync:done', async () => {
+	it('sends what is new here, and reloads nothing when nothing came in', async () => {
 		write(a, 'new.md', '# New\n');
 		const ipc = setup(a);
-		expect(await ipc.invoke(Channels.syncPush)).toEqual({ ok: true, result: { status: 'ok' } });
-		expect(git(bare, 'show', 'main:new.md')).toBe('# New\n');
-		expect(ipc.events.map((e) => e.channel)).toEqual([Channels.syncDone]);
-	});
-
-	it('a push with nothing to send still brings changes in and emits sync:done', async () => {
-		write(a, 'note.md', '# Note\n\nfrom A\n');
-		await setup(a).invoke(Channels.syncPush);
-		const ipc = setup(b);
-		expect(await ipc.invoke(Channels.syncPush)).toMatchObject({
-			ok: false,
-			error: { code: 'nothing-to-push' }
+		expect(await ipc.invoke(Channels.syncNow)).toEqual({
+			ok: true,
+			result: { status: 'ok', received: false, sent: true }
 		});
-		expect(read(b, 'note.md')).toBe('# Note\n\nfrom A\n');
-		expect(ipc.events.map((e) => e.channel)).toEqual([Channels.syncDone]);
+		expect(git(bare, 'show', 'main:new.md')).toBe('# New\n');
+		expect(await ipc.invoke(Channels.syncNow)).toEqual({
+			ok: true,
+			result: { status: 'ok', received: false, sent: false }
+		});
+		expect(ipc.events).toEqual([]);
 	});
 
-	it('clean pull updates files on disk and emits sync:done (renderer reloads notes)', async () => {
+	it('updates files on disk and emits sync:done (renderer reloads notes)', async () => {
 		write(a, 'note.md', '# Note\n\nchanged by A\n');
-		await setup(a).invoke(Channels.syncPush);
+		await setup(a).invoke(Channels.syncNow);
 		const ipc = setup(b);
-		expect(await ipc.invoke(Channels.syncPull)).toEqual({ ok: true, result: { status: 'ok' } });
+		expect(await ipc.invoke(Channels.syncNow)).toEqual({
+			ok: true,
+			result: { status: 'ok', received: true, sent: false }
+		});
 		expect(read(b, 'note.md')).toBe('# Note\n\nchanged by A\n');
 		expect(ipc.events.map((e) => e.channel)).toEqual([Channels.syncDone]);
 		expect(ipc.windows.opened).toHaveLength(0);
@@ -162,16 +163,46 @@ describe('sync IPC handlers', () => {
 		expect(await ipc.invoke<ConflictFile[]>(Channels.syncConflicts)).toEqual(files);
 	});
 
-	it('reports nothing-to-push as an error', async () => {
-		const res = await setup(a).invoke(Channels.syncPush);
-		expect(res).toMatchObject({ ok: false, error: { code: 'nothing-to-push' } });
+	it('a background sync leaves a conflict for the next one the user starts', async () => {
+		write(a, 'note.md', '# Note\n\nfrom A\n');
+		await setup(a).invoke(Channels.syncNow);
+		write(b, 'note.md', '# Note\n\nfrom B\n');
+		const ipc = setup(b);
+		const blocked = { ok: true, result: { status: 'blocked', paths: ['note.md'] } };
+		expect(await ipc.invoke(Channels.syncNow, true)).toEqual(blocked);
+		expect(read(b, 'note.md')).toBe('# Note\n\nfrom B\n');
+		expect(ipc.events).toEqual([]);
+		expect(ipc.windows.opened).toHaveLength(0);
+
+		expect(await ipc.invoke(Channels.syncNow)).toMatchObject({ result: { status: 'conflict' } });
+		expect(ipc.windows.opened).toHaveLength(1);
+		// The window is open: background syncs stay out of its way.
+		expect(await ipc.invoke(Channels.syncNow, true)).toEqual(blocked);
+		expect(ipc.windows).toEqual({ opened: [expect.anything()], closed: 0 });
+	});
+
+	it('reloads the notes that came in even when sending fails after that', async () => {
+		write(a, 'note.md', '# Note\n\nfrom A\n');
+		await setup(a).invoke(Channels.syncNow);
+		write(b, 'new.md', '# New\n');
+		const hook = path.join(bare, 'hooks', 'pre-receive');
+		fs.mkdirSync(path.dirname(hook), { recursive: true });
+		fs.writeFileSync(hook, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+		const ipc = setup(b);
+		expect((await ipc.invoke(Channels.syncNow, true)).ok).toBe(false);
+		expect(read(b, 'note.md')).toBe('# Note\n\nfrom A\n');
+		expect(ipc.events.map((e) => e.channel)).toEqual([Channels.syncDone]);
+		expect(await ipc.invoke(Channels.syncStatus)).toMatchObject({ unsent: true });
+		// Nothing new came in with the next one: nothing to reload.
+		expect((await ipc.invoke(Channels.syncNow, true)).ok).toBe(false);
+		expect(ipc.events).toHaveLength(1);
 	});
 
 	it('reports a missing remote', async () => {
 		const solo = path.join(tmp, `solo${n}`);
 		git(tmp, 'init', '--quiet', solo);
 		write(solo, 'x.md', 'x\n');
-		const res = await setup(solo).invoke(Channels.syncPush);
+		const res = await setup(solo).invoke(Channels.syncNow);
 		expect(res).toMatchObject({ ok: false, error: { code: 'no-remote' } });
 		expect(fs.existsSync(path.join(solo, 'x.md'))).toBe(true);
 	});
@@ -180,7 +211,7 @@ describe('sync IPC handlers', () => {
 		const saved = process.env.PATH;
 		process.env.PATH = path.join(tmp, 'empty-bin');
 		try {
-			const res = await setup(a).invoke(Channels.syncPull);
+			const res = await setup(a).invoke(Channels.syncNow);
 			expect(res).toMatchObject({ ok: false, error: { code: 'no-git' } });
 		} finally {
 			process.env.PATH = saved;
@@ -197,7 +228,7 @@ describe('sync IPC handlers', () => {
 		try {
 			const port = (server.address() as AddressInfo).port;
 			git(a, 'remote', 'set-url', 'origin', `http://127.0.0.1:${port}/notes.git`);
-			const res = await setup(a).invoke(Channels.syncPull);
+			const res = await setup(a).invoke(Channels.syncNow);
 			expect(res).toMatchObject({ ok: false, error: { code: 'auth' } });
 		} finally {
 			server.close();
@@ -205,14 +236,14 @@ describe('sync IPC handlers', () => {
 	});
 
 	it('reports no-workspace when no folder is open, and rejects concurrent syncs', async () => {
-		expect(await setup(null).invoke(Channels.syncPull)).toMatchObject({
+		expect(await setup(null).invoke(Channels.syncNow)).toMatchObject({
 			ok: false,
 			error: { code: 'no-workspace' }
 		});
 		const ipc = setup(a);
 		const [first, second] = await Promise.all([
-			ipc.invoke(Channels.syncPull),
-			ipc.invoke(Channels.syncPull)
+			ipc.invoke(Channels.syncNow),
+			ipc.invoke(Channels.syncNow)
 		]);
 		expect(first.ok).toBe(true);
 		expect(second).toMatchObject({ ok: false, error: { code: 'busy' } });
@@ -288,7 +319,11 @@ describe('sync setup (URL + token)', () => {
 		const res = await ipc.invoke(Channels.syncSetup, fileUrl(), '');
 		expect(res).toEqual({ ok: true, result: { status: 'ok' } });
 		expect(read(dir, 'note.md')).toContain('line two');
-		expect(await ipc.invoke(Channels.syncStatus)).toEqual({ remote: fileUrl(), hasToken: false });
+		expect(await ipc.invoke(Channels.syncStatus)).toEqual({
+			remote: fileUrl(),
+			hasToken: false,
+			unsent: false
+		});
 	});
 
 	it('keeps the notes of a folder that has some, and pushes them', async () => {
@@ -299,7 +334,7 @@ describe('sync setup (URL + token)', () => {
 		expect(await ipc.invoke(Channels.syncSetup, fileUrl(), '')).toMatchObject({ ok: true });
 		expect(read(dir, 'mine.md')).toBe('# Mine\n\nkept\n');
 		expect(read(dir, 'note.md')).toContain('line one');
-		expect(await ipc.invoke(Channels.syncPush)).toMatchObject({ ok: true });
+		expect(await ipc.invoke(Channels.syncNow)).toMatchObject({ ok: true });
 		git(a, 'pull', '--quiet');
 		expect(read(a, 'mine.md')).toBe('# Mine\n\nkept\n');
 	});
@@ -313,6 +348,35 @@ describe('sync setup (URL + token)', () => {
 		expect((res as { error: { message: string } }).error.message).toContain(bare);
 		expect(git(a, 'remote', 'get-url', 'origin').trim()).toBe(bare);
 		expect(head(a)).toBe(before);
+	});
+
+	it('moves a repo to another remote when asked to, with that one’s own token', async () => {
+		const seen: string[] = [];
+		const server = await authServer(seen);
+		try {
+			const other = path.join(tmp, `moved${n}.git`);
+			git(tmp, 'init', '--quiet', '--bare', other);
+			write(a, 'mine.md', '# Mine\n');
+			const ipc = setup(a, 'token-of-the-old-one');
+			const url = server.url(other);
+			// A wrong token: everything stays as it was.
+			expect(await ipc.invoke(Channels.syncSetup, url, 'wrong', true)).toMatchObject({
+				error: { code: 'auth' }
+			});
+			expect(ipc.secret.token).toBe('token-of-the-old-one');
+			expect(await ipc.invoke(Channels.syncStatus)).toMatchObject({ remote: bare });
+
+			seen.length = 0;
+			expect(await ipc.invoke(Channels.syncSetup, url, TOKEN, true)).toMatchObject({ ok: true });
+			expect(await ipc.invoke(Channels.syncStatus)).toMatchObject({ remote: url, unsent: true });
+			expect(await ipc.invoke(Channels.syncNow)).toMatchObject({ result: { sent: true } });
+			expect(ipc.secret.token).toBe(TOKEN);
+			expect(seen.every((h) => h === AUTH)).toBe(true);
+			expect(git(other, 'show', 'main:mine.md')).toBe('# Mine\n');
+			expect(git(other, 'log', '--format=%s', 'main')).toContain('seed');
+		} finally {
+			server.close();
+		}
 	});
 
 	it('rejects a URL git cannot sync with', async () => {
@@ -335,7 +399,7 @@ describe('sync setup (URL + token)', () => {
 			expect(ipc.secret.token).toBe(TOKEN);
 			expect(read(dir, 'note.md')).toContain('line one');
 			write(dir, 'new.md', '# New\n');
-			expect(await ipc.invoke(Channels.syncPush)).toMatchObject({ ok: true });
+			expect(await ipc.invoke(Channels.syncNow)).toMatchObject({ ok: true });
 			git(a, 'pull', '--quiet');
 			expect(read(a, 'new.md')).toBe('# New\n');
 			expect(seen.length).toBeGreaterThan(0);
@@ -343,12 +407,16 @@ describe('sync setup (URL + token)', () => {
 			const config = fs.readFileSync(path.join(dir, '.git', 'config'), 'utf8');
 			expect(config).not.toContain(TOKEN);
 			expect(config).not.toContain(AUTH.slice(6));
-			expect(await ipc.invoke(Channels.syncStatus)).toEqual({ remote: url, hasToken: true });
+			expect(await ipc.invoke(Channels.syncStatus)).toEqual({
+				remote: url,
+				hasToken: true,
+				unsent: false
+			});
 
 			// Forgetting the token: the remote refuses, nothing prompts.
 			await ipc.invoke(Channels.syncForgetToken);
 			expect(ipc.secret.token).toBeNull();
-			expect(await ipc.invoke(Channels.syncPull)).toMatchObject({
+			expect(await ipc.invoke(Channels.syncNow)).toMatchObject({
 				ok: false,
 				error: { code: 'auth' }
 			});
@@ -398,8 +466,6 @@ describe('conflict window handlers', () => {
 
 	it('Cancel aborts the merge, restoring local content, and closes the window', async () => {
 		const ipc = await conflictOnB();
-		expect(read(b, 'note.md')).toContain('<<<<<<<');
-
 		expect(await cancelConflicts(ipc.api)).toEqual({ ok: true, result: { status: 'ok' } });
 		expect(read(b, 'note.md')).toBe('# Note\n\nline one\nline two FROM B\nline three\n');
 		expect(read(b, 'other.md')).toBe('# Other\n\nalpha B\nbeta\n');
@@ -411,25 +477,25 @@ describe('conflict window handlers', () => {
 
 	it('hold undoes a waiting merge and keeps syncs out until released', async () => {
 		write(a, 'f.md', 'from a\n');
-		await setup(a).invoke(Channels.syncPush);
+		await setup(a).invoke(Channels.syncNow);
 		write(b, 'f.md', 'from b\n');
 		const main = setup(b);
-		await main.invoke(Channels.syncPull);
+		await main.invoke(Channels.syncNow);
 		expect(main.windows.opened).toHaveLength(1);
 
 		const release = await main.controller.hold();
 		expect(main.windows.closed).toBe(1);
 		expect(read(b, 'f.md')).toBe('from b\n');
 		expect(await main.invoke(Channels.syncConflicts)).toEqual([]);
-		expect(await main.invoke(Channels.syncPull)).toMatchObject({ error: { code: 'busy' } });
+		expect(await main.invoke(Channels.syncNow)).toMatchObject({ error: { code: 'busy' } });
 		release();
-		expect(await main.invoke(Channels.syncPull)).toMatchObject({ result: { status: 'conflict' } });
+		expect(await main.invoke(Channels.syncNow)).toMatchObject({ result: { status: 'conflict' } });
 	});
 
 	it('hold waits for a sync that is running', async () => {
 		write(a, 'f.md', 'from a\n');
 		const main = setup(a);
-		const push = main.invoke(Channels.syncPush);
+		const push = main.invoke(Channels.syncNow);
 		(await main.controller.hold())();
 		expect(await Promise.race([push, 'still running'])).toMatchObject({ ok: true });
 	});

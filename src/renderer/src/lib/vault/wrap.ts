@@ -46,6 +46,8 @@ function summarize(plain: string, fallback: string): Pick<NoteMeta, 'title' | 's
 export function wrapNotes(host: PlatformApi, crypt: NoteCrypt) {
 	const titles = new Map<string, { mtime: number } & ReturnType<typeof summarize>>();
 	let conflicted = new Set<string>();
+	/** Encrypted notes used here: a save that finds its file gone writes it encrypted again. */
+	const known = new Set<string>();
 
 	/** Decrypted text when possible, else the text as it was. */
 	const open = async (text: string | null): Promise<string | null> =>
@@ -83,19 +85,48 @@ export function wrapNotes(host: PlatformApi, crypt: NoteCrypt) {
 			const raw = await host.readNote(id);
 			if (!raw || !isEncryptedNote(raw)) return raw;
 			if (!crypt.unlocked()) throw new VaultLockedError();
+			known.add(id);
 			return crypt.decrypt(raw);
 		},
 
-		async writeNote(id, content) {
-			// Already a file's text (a metadata-only edit made while locked).
-			if (isEncryptedNote(content)) return host.writeNote(id, content);
-			const raw = await host.readNote(id).catch(() => null);
-			if (raw && isEncryptedNote(raw)) {
-				// Ciphertext differs every time: skip a no-op write, or git sees a change.
-				if (crypt.unlocked() && (await crypt.decrypt(raw).catch(() => null)) === content) return;
-				content = await crypt.encrypt(content);
+		async writeNote(id, content, expect) {
+			// Already a file's text (just encrypted, or a metadata-only edit made while locked).
+			if (isEncryptedNote(content)) {
+				known.add(id);
+				return host.writeNote(id, content, expect);
 			}
-			return host.writeNote(id, content);
+			for (;;) {
+				const raw = (await host.readNote(id).catch(() => null)) || null;
+				if (raw ? !isEncryptedNote(raw) : !known.has(id))
+					return host.writeNote(id, content, expect);
+				known.add(id);
+				const disk = raw && crypt.unlocked() ? await crypt.decrypt(raw).catch(() => null) : null;
+				// Ciphertext differs every time: skip a no-op write, or git sees a change.
+				if (disk === content) return;
+				if (expect !== undefined && disk !== null && disk !== expect) return disk;
+				// Another text than `raw` by now: look at it first.
+				const now = await host.writeNote(id, await crypt.encrypt(content), raw ?? undefined);
+				if (now === undefined) return;
+			}
+		},
+
+		async createNote(title, folder, content) {
+			const meta = await host.createNote(title, folder, content);
+			if (content && isEncryptedNote(content)) known.add(meta.id);
+			return meta;
+		},
+
+		async moveNote(id, to) {
+			const next = await host.moveNote(id, to);
+			if (known.has(id)) known.add(next);
+			return next;
+		},
+
+		async moveFolder(path, to) {
+			const next = await host.moveFolder(path, to);
+			for (const id of [...known])
+				if (id.startsWith(`${path}/`)) known.add(next + id.slice(path.length));
+			return next;
 		},
 
 		async listNotes() {

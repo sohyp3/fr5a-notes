@@ -15,6 +15,7 @@ import type {
 	StateKey,
 	SyncRepo,
 	SyncResponse,
+	SyncStatus,
 	TagNode
 } from '../shared/types';
 
@@ -47,8 +48,8 @@ const api = {
 	listTags: (): Promise<TagNode[]> => ipcRenderer.invoke(Channels.tagsList),
 
 	readNote: (id: string): Promise<string> => ipcRenderer.invoke(Channels.noteRead, id),
-	writeNote: (id: string, content: string): Promise<void> =>
-		ipcRenderer.invoke(Channels.noteWrite, id, content),
+	writeNote: (id: string, content: string, expect?: string): Promise<string | void> =>
+		ipcRenderer.invoke(Channels.noteWrite, id, content, expect),
 	createNote: (title?: string, folder?: string, content?: string): Promise<NoteMeta> =>
 		ipcRenderer.invoke(Channels.noteCreate, title, folder, content),
 	deleteNote: (id: string): Promise<void> => ipcRenderer.invoke(Channels.noteDelete, id),
@@ -89,8 +90,7 @@ const api = {
 	},
 
 	// Git sync. All git work happens in main; errors come back as `{ ok: false, error }`.
-	syncPull: (): Promise<SyncResponse> => ipcRenderer.invoke(Channels.syncPull),
-	syncPush: (): Promise<SyncResponse> => ipcRenderer.invoke(Channels.syncPush),
+	syncNow: (quiet?: boolean): Promise<SyncResponse> => ipcRenderer.invoke(Channels.syncNow, quiet),
 	syncResolve: (choices: ResolveChoice[]): Promise<SyncResponse> =>
 		ipcRenderer.invoke(Channels.syncResolve, choices),
 	syncAbort: (): Promise<SyncResponse> => ipcRenderer.invoke(Channels.syncAbort),
@@ -107,12 +107,12 @@ const api = {
 	/**
 	 * Connect the notes folder to `url` (clone into an empty folder, or turn it
 	 * into a repo in place) and pull. The token is kept with safeStorage and sent
-	 * to git as a header per command, never written to `.git/config`.
+	 * to git as a header per command, never written to `.git/config`. `replace`:
+	 * a folder that syncs with another remote moves to this one.
 	 */
-	syncSetup: (url: string, token: string): Promise<SyncResponse> =>
-		ipcRenderer.invoke(Channels.syncSetup, url, token),
-	syncStatus: (): Promise<{ remote: string | null; hasToken: boolean }> =>
-		ipcRenderer.invoke(Channels.syncStatus),
+	syncSetup: (url: string, token: string, replace?: boolean): Promise<SyncResponse> =>
+		ipcRenderer.invoke(Channels.syncSetup, url, token, replace),
+	syncStatus: (): Promise<SyncStatus> => ipcRenderer.invoke(Channels.syncStatus),
 	syncForgetToken: (): Promise<void> => ipcRenderer.invoke(Channels.syncForgetToken),
 	/** Notes changed since the last commit; null when the folder isn't under git. */
 	gitChanges: (): Promise<GitChange[] | null> => ipcRenderer.invoke(Channels.gitChanges),

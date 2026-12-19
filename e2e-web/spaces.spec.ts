@@ -147,7 +147,7 @@ test('adopt takes the notes and the git remote along, and still syncs', async ({
 		async ([file, text]) => {
 			const { __fr5aPlatform: p } = window as unknown as TestWindow;
 			await p.writeNote(file, text);
-			return p.syncPush();
+			return p.syncNow();
 		},
 		[file, `# Adopt me\n\n${mark}\n`] as const
 	);
@@ -160,7 +160,7 @@ test('adopt takes the notes and the git remote along, and still syncs', async ({
 		const { __fr5aPlatform: p } = window as unknown as TestWindow;
 		return { notes: await p.listNotes(), sync: await p.syncStatus!() };
 	});
-	expect(left).toEqual({ notes: [], sync: { remote: null, hasToken: false } });
+	expect(left).toEqual({ notes: [], sync: { remote: null, hasToken: false, unsent: false } });
 });
 
 test('another tab follows into the adopted space with its unsaved edit', async ({

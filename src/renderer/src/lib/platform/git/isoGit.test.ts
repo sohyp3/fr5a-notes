@@ -1,81 +1,11 @@
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import git, { type HttpClient, type GitHttpRequest } from 'isomorphic-git';
+import git, { type GitHttpRequest } from 'isomorphic-git';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createIsoGitSync, type IsoGitSync } from './isoGit';
-
-/**
- * isomorphic-git in Node against a real bare repo. Transport is `git
- * http-backend` run as a CGI per request (no server, no port), which also
- * enforces a bearer token so the auth path is exercised.
- */
-
-const TOKEN = 'ghp_test_token';
-
-async function collect(body?: AsyncIterableIterator<Uint8Array> | Uint8Array[]): Promise<Buffer> {
-	const parts: Buffer[] = [];
-	if (body) for await (const chunk of body) parts.push(Buffer.from(chunk));
-	return Buffer.concat(parts);
-}
-
-function cgiHttp(projectRoot: string, log: GitHttpRequest[] = []): HttpClient {
-	return {
-		async request(req) {
-			log.push(req);
-			const url = new URL(req.url);
-			const auth = req.headers?.['Authorization'] ?? req.headers?.['authorization'];
-			const expected = `Basic ${Buffer.from(`${TOKEN}:x-oauth-basic`).toString('base64')}`;
-			if (auth !== expected) {
-				return {
-					url: req.url,
-					method: req.method,
-					statusCode: 401,
-					statusMessage: 'Unauthorized',
-					headers: { 'www-authenticate': 'Basic realm="test"' },
-					body: [] as Uint8Array[]
-				} as never;
-			}
-			const input = await collect(req.body as AsyncIterableIterator<Uint8Array>);
-			const child = spawn('git', ['http-backend'], {
-				env: {
-					...process.env,
-					GIT_PROJECT_ROOT: projectRoot,
-					GIT_HTTP_EXPORT_ALL: '1',
-					REMOTE_USER: 'test',
-					REQUEST_METHOD: req.method ?? 'GET',
-					PATH_INFO: decodeURIComponent(url.pathname),
-					QUERY_STRING: url.search.slice(1),
-					CONTENT_TYPE: req.headers?.['content-type'] ?? '',
-					CONTENT_LENGTH: String(input.length)
-				}
-			});
-			child.stdin.end(input);
-			const out = await collect(child.stdout as unknown as AsyncIterableIterator<Uint8Array>);
-			await new Promise((r) => child.on('close', r));
-			const split = out.indexOf('\r\n\r\n');
-			const head = out.subarray(0, split).toString();
-			const headers: Record<string, string> = {};
-			let statusCode = 200;
-			for (const line of head.split('\r\n')) {
-				const i = line.indexOf(':');
-				const k = line.slice(0, i).toLowerCase();
-				const v = line.slice(i + 1).trim();
-				if (k === 'status') statusCode = parseInt(v, 10);
-				else headers[k] = v;
-			}
-			return {
-				url: req.url,
-				method: req.method,
-				statusCode,
-				statusMessage: statusCode === 200 ? 'OK' : 'Error',
-				headers,
-				body: [new Uint8Array(out.subarray(split + 4))]
-			} as never;
-		}
-	};
-}
+import { cgiHttp, TOKEN } from './testRemote';
 
 let tmp: string;
 let remoteUrl: string;
@@ -152,7 +82,7 @@ async function twoClones() {
 	await a.sync.connect(remoteUrl);
 	write(a.dir, 'shared.md', '# Shared\n\none\ntwo\nthree\n');
 	write(a.dir, 'a-only.md', '# A\n');
-	expect(await a.sync.push()).toEqual({ status: 'ok' });
+	expect(await a.sync.push()).toEqual({ status: 'ok', sent: true });
 	const b = client('b');
 	await b.sync.connect(remoteUrl);
 	expect(read(b.dir, 'shared.md')).toBe('# Shared\n\none\ntwo\nthree\n');
@@ -190,7 +120,7 @@ describe('isomorphic-git sync', () => {
 		expect(remoteLog()).toHaveLength(1);
 
 		write(a.dir, 'new.md', '# New from A\n');
-		expect(await a.sync.push()).toEqual({ status: 'ok' });
+		expect(await a.sync.push()).toEqual({ status: 'ok', sent: true });
 		expect(await b.sync.pull()).toEqual({ status: 'ok' });
 		expect(read(b.dir, 'new.md')).toBe('# New from A\n');
 		// Fast-forward: B's HEAD is exactly the remote tip, no merge commit.
@@ -210,7 +140,7 @@ describe('isomorphic-git sync', () => {
 			'-----BEGIN PGP MESSAGE-----\nciphertext\n-----END PGP MESSAGE-----\n'
 		);
 		await b.sync.pull(); // merges A's commit
-		expect(await b.sync.push()).toEqual({ status: 'ok' });
+		expect(await b.sync.push()).toEqual({ status: 'ok', sent: true });
 
 		expect(remoteLog()).toHaveLength(3);
 		const gitDir = ['--git-dir', path.join(tmp, 'remote.git')];
@@ -222,12 +152,7 @@ describe('isomorphic-git sync', () => {
 			execFileSync('git', [...gitDir, 'log', '-p', 'main'], { encoding: 'utf8' })
 		).not.toContain('hunter2');
 		// B continues from the pushed commit with a clean tree.
-		await expect(b.sync.push()).rejects.toMatchObject({ code: 'nothing-to-push' });
-	});
-
-	it('reports nothing-to-push when already up to date', async () => {
-		const { b } = await twoClones();
-		await expect(b.sync.push()).rejects.toMatchObject({ code: 'nothing-to-push' });
+		expect(await b.sync.push()).toEqual({ status: 'ok', sent: false });
 	});
 
 	it('auto-merges non-overlapping edits from both sides', async () => {
@@ -236,7 +161,7 @@ describe('isomorphic-git sync', () => {
 		await a.sync.push();
 		write(b.dir, 'shared.md', '# Shared\n\none\ntwo\nTHREE (b)\n');
 		write(b.dir, 'b-only.md', '# B\n');
-		expect(await b.sync.push()).toEqual({ status: 'ok' });
+		expect(await b.sync.push()).toEqual({ status: 'ok', sent: true });
 		expect(read(b.dir, 'shared.md')).toBe('# Shared\n\nONE (a)\ntwo\nTHREE (b)\n');
 
 		expect(await a.sync.pull()).toEqual({ status: 'ok' });
@@ -286,7 +211,7 @@ describe('isomorphic-git sync', () => {
 
 		// And the next push sends it all.
 		during = undefined;
-		expect(await c.sync.push()).toEqual({ status: 'ok' });
+		expect(await c.sync.push()).toEqual({ status: 'ok', sent: true });
 		expect(await a.sync.pull()).toEqual({ status: 'ok' });
 		expect(read(a.dir, 'a-only.md')).toBe('# A\n\ntyped again\n');
 		expect(read(a.dir, 'new.md')).toBe('# New\n');
@@ -303,7 +228,7 @@ describe('isomorphic-git sync', () => {
 		expect(await b.sync.pull()).toEqual({ status: 'ok' }); // fast-forward
 		expect(has(b.dir, 'a-only.md')).toBe(false);
 		expect(has(b.dir, 'dir')).toBe(false);
-		await expect(b.sync.push()).rejects.toMatchObject({ code: 'nothing-to-push' });
+		expect(await b.sync.push()).toEqual({ status: 'ok', sent: false });
 	});
 
 	it('deletes what the remote deleted through a merge too', async () => {
@@ -314,7 +239,7 @@ describe('isomorphic-git sync', () => {
 		fs.rmSync(path.join(a.dir, 'dir'), { recursive: true });
 		await a.sync.push();
 		write(b.dir, 'b-only.md', '# B\n');
-		expect(await b.sync.push()).toEqual({ status: 'ok' });
+		expect(await b.sync.push()).toEqual({ status: 'ok', sent: true });
 		expect(has(b.dir, 'dir')).toBe(false);
 		expect(remoteTree()).toEqual(['a-only.md', 'b-only.md', 'shared.md']);
 	});
@@ -336,7 +261,7 @@ describe('isomorphic-git sync', () => {
 		expect(has(b.dir, 'a-only.md')).toBe(false);
 		expect(has(b.dir, 'dir')).toBe(false);
 		expect(await b.sync.resolve([{ path: 'shared.md', pick: 'mine' }])).toEqual({ status: 'ok' });
-		expect(await b.sync.push()).toEqual({ status: 'ok' });
+		expect(await b.sync.push()).toEqual({ status: 'ok', sent: true });
 		expect(remoteTree()).toEqual(['new.md', 'other.md', 'shared.md']);
 		const show = (f: string) =>
 			execFileSync('git', ['--git-dir', path.join(tmp, 'remote.git'), 'show', `main:${f}`], {
@@ -378,7 +303,7 @@ describe('isomorphic-git sync', () => {
 		expect(mtime(b.dir, 'a-only.md')).toBe(OLD + 1000);
 		expect(mtime(b.dir, 'from-a.md')).toBe(await tipTime(b.dir, 'refs/remotes/origin/main'));
 		// The new times don't read as edits.
-		await expect(b.sync.push()).resolves.toEqual({ status: 'ok' });
+		expect(await b.sync.push()).toEqual({ status: 'ok', sent: true });
 		expect((await b.sync.changes()) ?? []).toEqual([]);
 	});
 
@@ -465,7 +390,7 @@ describe('isomorphic-git sync', () => {
 		expect(merge.commit.parent).toHaveLength(2);
 		expect(await b.sync.conflicts()).toEqual([]);
 
-		expect(await b.sync.push()).toEqual({ status: 'ok' });
+		expect(await b.sync.push()).toEqual({ status: 'ok', sent: true });
 		expect(await a.sync.pull()).toEqual({ status: 'ok' });
 		expect(read(a.dir, 'c1.md')).toBe('mine c1.md\n');
 		expect(read(a.dir, 'c3.md')).toBe('manual merge\n');
@@ -521,7 +446,7 @@ describe('isomorphic-git sync', () => {
 		const c = client('c');
 		write(c.dir, 'local.md', '# Written before sync was set up\n');
 		await c.sync.connect(remoteUrl);
-		expect(await c.sync.push()).toEqual({ status: 'ok' });
+		expect(await c.sync.push()).toEqual({ status: 'ok', sent: true });
 		expect(read(c.dir, 'shared.md')).toContain('# Shared');
 		expect(await a.sync.pull()).toEqual({ status: 'ok' });
 		expect(read(a.dir, 'local.md')).toBe('# Written before sync was set up\n');
@@ -574,7 +499,7 @@ describe('isomorphic-git sync', () => {
 			['shared.md', 'modified']
 		]);
 		// Kept under .git/, so a sync never commits it.
-		expect(await a.sync.push()).toEqual({ status: 'ok' });
+		expect(await a.sync.push()).toEqual({ status: 'ok', sent: true });
 		expect(await a.sync.stashes()).toHaveLength(1);
 
 		await a.sync.stashApply(s.id, true);
@@ -616,7 +541,7 @@ describe('isomorphic-git sync', () => {
 		await a.sync.push();
 		write(a.dir, '.gitignore', '/private/\n');
 		await a.sync.untrack('private');
-		expect(await a.sync.push()).toEqual({ status: 'ok' });
+		expect(await a.sync.push()).toEqual({ status: 'ok', sent: true });
 		const tree = execFileSync(
 			'git',
 			['--git-dir', path.join(tmp, 'remote.git'), 'ls-tree', '-r', '--name-only', 'main'],

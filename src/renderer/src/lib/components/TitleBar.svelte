@@ -86,12 +86,20 @@
 		syncAt = syncAt ? null : { x: r.right - 200, y: r.bottom + 4 };
 	}
 
+	/** The user's own sync runs; background ones don't show. */
+	const syncing = $derived(app.syncing === 'shown');
+	/** What the dot on Sync means. */
+	const syncTitle = $derived(
+		app.syncProblem ??
+			(app.syncWaits ? 'Sync: some changes aren’t sent yet' : 'Sync: get changes and send yours')
+	);
 	const syncItems = $derived<MenuItem[]>([
 		{
-			label: app.syncing ? 'Syncing…' : 'Sync',
+			label: syncing ? 'Syncing…' : 'Sync',
 			icon: 'sync',
-			disabled: app.syncing !== null || !app.workspace,
-			action: () => void app.sync('push')
+			hint: app.syncProblem ? 'Needs a look' : app.syncWaits ? 'Not sent yet' : undefined,
+			disabled: syncing || !app.workspace,
+			action: () => void app.sync()
 		},
 		{
 			label: 'Changes',
@@ -227,7 +235,7 @@
 		<!-- Always mounted: it fades (after a beat, so quick saves never flash)
 		     instead of popping in and out with every typing burst. -->
 		<span class={['saving', { on: app.saving }]} aria-hidden={!app.saving}>saving…</span>
-		{#if app.syncing}
+		{#if syncing}
 			<span class="sync-msg" role="status">syncing…</span>
 		{:else if app.syncMessage}
 			<span
@@ -256,7 +264,7 @@
 			{@render viewSwitch()}
 			<button
 				bind:this={moreBtn}
-				class={['icon-btn', { on: !!moreAt, busy: app.syncing !== null }]}
+				class={['icon-btn', { on: !!moreAt, busy: syncing }]}
 				title="More"
 				aria-label="More"
 				aria-haspopup="menu"
@@ -264,36 +272,36 @@
 				onclick={openMore}
 			>
 				<Icon name="more" size={20} />
-				{#if changeCount && showSync}<span class="count-dot" aria-hidden="true"></span>{/if}
+				{#if app.syncWaits && showSync}<span class="sync-dot" aria-hidden="true"></span>{/if}
 			</button>
 		{:else}
 			{#if unified}
 				{#if app.workspace && showSync}
 					<button
 						bind:this={syncBtn}
-						class={['icon-btn changes', { on: !!syncAt, busy: app.syncing !== null }]}
-						title="Sync"
-						aria-label={changeCount ? `Sync, ${changeCount} changed` : 'Sync'}
+						class={['icon-btn', { on: !!syncAt, busy: syncing }]}
+						title={syncTitle}
+						aria-label="Sync"
 						aria-haspopup="menu"
 						aria-expanded={!!syncAt}
-						aria-busy={app.syncing !== null}
+						aria-busy={syncing}
 						onclick={openSync}
 					>
 						<Icon name="sync" size={16} />
-						{#if changeCount}<span class="count">{changeCount > 99 ? '99+' : changeCount}</span
-							>{/if}
+						{#if app.syncWaits}<span class="sync-dot" aria-hidden="true"></span>{/if}
 					</button>
 				{/if}
 			{:else if app.workspace && showSync}
 				<button
-					class={['icon-btn', { busy: app.syncing !== null }]}
-					title="Sync: get changes and send yours"
+					class={['icon-btn', { busy: syncing }]}
+					title={syncTitle}
 					aria-label="Sync"
-					aria-busy={app.syncing !== null}
-					disabled={app.syncing !== null}
-					onclick={() => app.sync('push')}
+					aria-busy={syncing}
+					disabled={syncing}
+					onclick={() => app.sync()}
 				>
 					<Icon name="sync" size={16} />
+					{#if app.syncWaits}<span class="sync-dot" aria-hidden="true"></span>{/if}
 				</button>
 				{#if app.changes !== null}
 					<button
@@ -567,14 +575,16 @@
 	.titlebar.touch .view-switch .count {
 		top: 6px;
 	}
-	.count-dot {
+	/* Something here isn't sent yet. Sits on the icon's corner, whatever the button's size. */
+	.sync-dot {
 		position: absolute;
-		top: 10px;
-		right: 10px;
+		top: calc(50% - 10px);
+		left: calc(50% + 4px);
 		width: 7px;
 		height: 7px;
 		border-radius: 50%;
 		background: var(--accent);
+		pointer-events: none;
 	}
 	@keyframes sync-pulse {
 		from {

@@ -58,7 +58,7 @@ describe('workspace multi-repo sync', () => {
 	it('pushes each repo to its own remote and keeps nested files out of the root', async () => {
 		expect(await findNestedRepos(work)).toEqual(['private']);
 		const sync = await workspaceSync(work);
-		expect(await sync.push()).toEqual({ status: 'ok' });
+		expect(await sync.sync()).toEqual({ status: 'ok', sent: true });
 
 		expect(files('public.git')).toEqual(['.gitignore', 'blog.md']);
 		expect(files('server.git')).toEqual(['diary.md']);
@@ -73,7 +73,7 @@ describe('workspace multi-repo sync', () => {
 
 	it('reports conflicts in a nested repo as workspace paths', async () => {
 		const sync = await workspaceSync(work);
-		await sync.push();
+		await sync.sync();
 		// Another device edits the private note.
 		const other = path.join(tmp, 'other');
 		git(tmp, 'clone', '--quiet', path.join(tmp, 'server.git'), other);
@@ -82,7 +82,7 @@ describe('workspace multi-repo sync', () => {
 		git(other, 'push', '--quiet', 'origin', 'main');
 
 		writeFileSync(path.join(work, 'private', 'diary.md'), '# Diary\nmine\n');
-		const res = await (await workspaceSync(work)).pull();
+		const res = await (await workspaceSync(work)).sync();
 		expect(res.status).toBe('conflict');
 		expect(res.status === 'conflict' && res.files.map((f) => f.path)).toEqual(['private/diary.md']);
 
@@ -123,7 +123,7 @@ describe('addRepo', () => {
 		// Root: the folder is staged for removal (the files stay on disk).
 		expect(git(root, 'status', '--porcelain')).toContain('D  secret/plan.md');
 
-		expect(await (await workspaceSync(root)).push()).toEqual({ status: 'ok' });
+		expect(await (await workspaceSync(root)).sync()).toEqual({ status: 'ok', sent: true });
 		expect(files('notes.git')).toEqual(['.gitignore', 'open.md']);
 		expect(files('secret.git')).toEqual(['plan.md']);
 	});
@@ -148,7 +148,7 @@ describe('addRepo', () => {
 		const root = trackedFolder();
 		const url = `file://${path.join(tmp, 'public.git')}`;
 		const sync = await workspaceSync(work);
-		await sync.push();
+		await sync.sync();
 		expect(await addRepo(root, 'mirror', url)).toEqual({ status: 'ok' });
 		expect(readFileSync(path.join(root, 'mirror', 'blog.md'), 'utf8')).toBe('# Blog\n');
 

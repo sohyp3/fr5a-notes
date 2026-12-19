@@ -1,11 +1,13 @@
 import { hostPlatform, isMobile, platform } from '../platform';
+import { isDesktop } from '../platform/desktop';
 import type {
 	GitChange,
 	GitOpResponse,
 	GitStash,
 	NoteMeta,
 	TagNode,
-	SidebarState
+	SidebarState,
+	SyncStatus
 } from '../../../../shared/types';
 import { uiStack, editorStack } from '../fonts';
 import { accentById, applyPalette, DEFAULT_ACCENT } from '../accents';
@@ -18,9 +20,12 @@ import {
 	setAiLocal,
 	titleFromContent
 } from '../editor/markdown';
+import { mergeText } from '../editor/mergeText';
 import { ASSETS_DIR, assetName, relativeLink } from '../editor/images';
 import type { HighlightColor } from '../editor/highlights';
-import { syncErrorMessage } from '../sync';
+import { syncErrorMessage, type SyncOutcome } from '../sync';
+import { AutoSync } from '../autoSync';
+import { isEncryptedNote } from '../../../../shared/encrypted';
 import type { StoragePlan, StorageResult } from '../../../../shared/storageMigration';
 import { getAiSettings } from '../harness/config.svelte';
 import { folderPrivacy, hideBlockedReason, isHidden } from '../harness/privacy';
@@ -69,15 +74,22 @@ const THEME_KEY = 'fr5a-theme';
 const SETTINGS_KEY = 'fr5a-settings';
 /** Pending-save id for a draft note that has no file yet. */
 const DRAFT_ID = '\0draft';
+/**
+ * The notes sync by themselves unless told otherwise: on a phone and the web, where only the app
+ * connects them. A folder on a computer may be someone's own git repo, so there it's asked once.
+ */
+const SYNCS_BY_DEFAULT = !isDesktop();
 
 /**
  * A queued save: the text, the note it was typed into (DRAFT_ID for a draft,
- * with where the draft lands), and the editor session that typed it. Fixed at
- * queue time, so a note opened meanwhile can't redirect it.
+ * with where the draft lands), the file's text it was made from, and the editor
+ * session that typed it. Fixed at queue time, so a note opened meanwhile can't
+ * redirect it.
  */
 type Pending = {
 	id: string;
 	content: string;
+	base: string;
 	session: number;
 	draft?: { folder: string; encrypted: boolean };
 };
@@ -193,6 +205,8 @@ export interface Settings {
 	 * same as "hidden from cloud AI".
 	 */
 	hiddenFolders: string[];
+	/** Notes folders that sync by themselves, or not; one that isn't listed was never asked about. */
+	autoSync: Record<string, boolean>;
 }
 
 const DEFAULT_SETTINGS: Settings = {
@@ -215,7 +229,8 @@ const DEFAULT_SETTINGS: Settings = {
 	encryption: false,
 	autoLockMinutes: 15,
 	aiReadsEncrypted: true,
-	hiddenFolders: []
+	hiddenFolders: [],
+	autoSync: {}
 };
 
 const clampWidth = (pane: PaneName, px: number) =>
@@ -351,6 +366,8 @@ class AppState {
 
 	/** Bumped to force the editor to recreate (e.g. after an external rewrite). */
 	editorReloadToken = $state(0);
+	/** Bumped when the open note took in edits from elsewhere: views built from its text start over. */
+	takenIn = $state(0);
 
 	/**
 	 * Primary view: 'notes' (the notes UI, "Labs") or an extension view's id
@@ -516,13 +533,35 @@ class AppState {
 
 	settings = $state<Settings>({ ...DEFAULT_SETTINGS });
 
-	/** Git sync in flight ('pull' | 'push'), or null when idle. */
-	syncing = $state<'pull' | 'push' | null>(null);
+	/** The sync that runs: `shown` when the user started it, `quiet` in the background. */
+	syncing = $state<'shown' | 'quiet' | null>(null);
+	private syncRun: Promise<SyncOutcome> | null = null;
+	/** Where the notes sync to, and whether commits wait here. Null until known. */
+	syncStatus = $state.raw<SyncStatus | null>(null);
+	/** What the last sync ran into (the Sync button says it), or null. */
+	syncProblem = $state<string | null>(null);
+	/** When the notes last synced. */
+	lastSync = $state<number | null>(null);
+	/** The conflict window is open; what it settles still has to be sent. */
+	private conflicted = false;
+	/** Syncs by itself while the notes have a remote and the user wants it (`followSync`). */
+	readonly autoSync = new AutoSync({
+		sync: () => this.sync(true),
+		busy: () =>
+			this.syncing !== null ||
+			this.gitBusy ||
+			this.pending !== null ||
+			this.moving !== null ||
+			this.conflictOpen ||
+			this.view === 'changes'
+	});
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- never read reactively
+	private syncListeners = new Set<(out: SyncOutcome) => void>();
 	/** Bumped when a completed sync may have changed hidden map files. */
 	mapSyncVersion = $state(0);
-	/** Last sync outcome shown in the titlebar; errors stay until dismissed. */
 	/** Inline conflict resolver open (hosts with `conflictsInline`, i.e. Android). */
 	conflictOpen = $state(false);
+	/** Last sync outcome shown in the titlebar; errors stay until dismissed. */
 	syncMessage = $state<{ kind: 'ok' | 'error' | 'conflict'; text: string } | null>(null);
 	private syncMessageTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -534,8 +573,8 @@ class AppState {
 	private pending: Pending | null = null;
 	/** The write in flight: each flush chains onto it, so `await flush()` means on disk. */
 	private flushing: Promise<void> | null = null;
-	/** The file a draft became, by the draft's editor session: its later saves go there. */
-	private drafted: { session: number; id: string } | null = null;
+	/** The file a draft became (and its text), by the draft's editor session: its later saves go there. */
+	private drafted: { session: number; id: string; text: string } | null = null;
 	/** A tab close in progress (Mod+W held down repeats). */
 	private closingTab = false;
 	/** A move / rename in flight: saves wait for it, then write to the new path. */
@@ -737,14 +776,23 @@ class AppState {
 		// settles the callback early (the host closes the window once it settles).
 		platform.onLeave?.(async () => {
 			await Promise.allSettled([this.flush(), ...[...this.leaveHooks].map(async (f) => f())]);
+			await this.autoSync.leave();
 		});
-		// Git sync: reload from disk after a clean sync; surface conflicts.
+		// Git sync: reload from disk once notes came in; surface conflicts.
 		platform.onSyncDone(() => {
+			const settled = this.conflicted;
+			this.conflicted = false;
 			this.conflictOpen = false;
 			this.mapSyncVersion++;
-			void this.reloadFromDisk().then(() => this.refreshChanges());
+			void (async () => {
+				await this.reloadFromDisk();
+				// The conflict window closed: send what it settled.
+				if (settled) await this.sync(true);
+				else await this.refreshChanges(true);
+			})();
 		});
 		platform.onSyncConflict((files) => {
+			this.conflicted = true;
 			this.showSyncMessage(
 				'conflict',
 				`Conflicts in ${files.length} ${files.length === 1 ? 'file' : 'files'}. Resolve them in the conflict window.`
@@ -765,6 +813,7 @@ class AppState {
 		else if (!this.labs) this.viewsLoaded = true;
 		this.booted = true;
 		void this.refreshChanges();
+		void this.loadSyncStatus();
 		void this.loadInstalledExtensions();
 	}
 
@@ -786,8 +835,8 @@ class AppState {
 
 	// --- changes (git status) -------------------------------------------------
 
-	/** Re-read git status now (Changes view, after a sync). */
-	async refreshChanges(): Promise<void> {
+	/** Re-read git status now (Changes view, after a sync). `synced`: what that sync left isn't news. */
+	async refreshChanges(synced = false): Promise<void> {
 		if (!platform.gitChanges || !this.workspace) {
 			this.changes = null;
 			return;
@@ -796,7 +845,8 @@ class AppState {
 		this.changesTimer = null;
 		this.changesLoading = true;
 		try {
-			await this.flush();
+			// A title being typed waits: saved now, its file would keep half of it.
+			if (!this.titling()) await this.flush();
 			if (this.settings.mindMaps) {
 				const { guardMapRead, savedAll } = await import('../maps/files');
 				if (this.activeMindMap && this.activeMindMap !== 'all')
@@ -804,6 +854,7 @@ class AppState {
 				await savedAll();
 			}
 			this.changes = await platform.gitChanges();
+			if (this.changes?.length && !synced) this.autoSync.edited();
 		} catch (err) {
 			console.error('[changes]', err);
 		} finally {
@@ -907,9 +958,14 @@ class AppState {
 		this.rawTags = tags;
 		this.trashNotes = trash;
 		this.folders = folders;
-		// The open note was deleted under us (a pull, another app): close it, and
-		// drop any edit still queued for it, which would write the file back.
-		if (this.activeId && !this.moving && !notes.some((n) => n.id === this.activeId))
+		// The open note was deleted under us (a sync, another app): close it. One being
+		// typed in stays, and its save brings the file back: no text gets lost.
+		if (
+			this.activeId &&
+			!this.moving &&
+			this.pending?.id !== this.activeId &&
+			!notes.some((n) => n.id === this.activeId)
+		)
 			this.closeEditor();
 		// Tabs of notes gone from disk close (mid-move, `pathMoved` re-points them instead).
 		const gone = (t: string | null) =>
@@ -935,7 +991,9 @@ class AppState {
 			this.closeEditor();
 			this.selectedTag = null;
 			this.setTabs([]);
+			this.syncProblem = this.lastSync = null;
 			await this.refresh();
+			await Promise.all([this.refreshChanges(), this.loadSyncStatus()]);
 		}
 	}
 
@@ -1578,10 +1636,15 @@ class AppState {
 			return true;
 		}
 		await this.flush();
-		const content = await this.readForMeta(id);
-		const next = edit(content);
-		if (next === content) return false;
-		await platform.writeNote(id, next);
+		let content = await this.readForMeta(id);
+		let next: string;
+		for (;;) {
+			next = edit(content);
+			if (next === content) return false;
+			const disk = await platform.writeNote(id, next, content);
+			if (disk == null) break;
+			content = disk; // changed meanwhile (a sync): edit that text
+		}
 		if (id === this.activeId && !this.draft) {
 			// Open but without an editor: the next mount reads the new text.
 			this.activeContent = next;
@@ -1892,9 +1955,15 @@ class AppState {
 	/** Rewrite a note encrypted (public key only) or as plain text (needs the unlocked key). */
 	private async convertNote(id: string, on: boolean, v: Vault): Promise<void> {
 		if (on && isCsvPath(id)) throw new Error('CSV files can’t be encrypted.');
-		const text = await platform.readNote(id); // plain as it is, or decrypted
-		if (on) await platform.writeNote(id, await v.encrypt(text));
-		else await hostPlatform.writeNote(id, text);
+		for (;;) {
+			const raw = await hostPlatform.readNote(id);
+			if (isEncryptedNote(raw) === on) return;
+			// Written only over the text it was made from: a note that changed meanwhile starts over.
+			const disk = on
+				? await platform.writeNote(id, await v.encrypt(raw), raw)
+				: await hostPlatform.writeNote(id, await platform.readNote(id), raw);
+			if (disk == null) return;
+		}
 	}
 
 	/** Convert notes one by one; returns how many failed (e.g. encrypted with another key). */
@@ -2488,6 +2557,7 @@ class AppState {
 		if (patch.autoLockMinutes !== undefined) this.vault?.rearm();
 		if (patch.tabs !== undefined) this.tabsToggled(patch.tabs);
 		if (patch.maxTabs !== undefined) this.limitTabs();
+		if (patch.autoSync !== undefined) this.followSync();
 		void platform.setState('settings', $state.snapshot(this.settings));
 		this.applyFonts();
 		this.applyGhost();
@@ -2544,11 +2614,13 @@ class AppState {
 			this.cancelPending();
 			return;
 		}
+		const base = this.activeContent;
 		this.pending = this.activeId
-			? { id: this.activeId, content, session }
+			? { id: this.activeId, content, base, session }
 			: {
 					id: DRAFT_ID,
 					content,
+					base,
 					session,
 					draft: { folder: this.draftFolder, encrypted: this.draftEncrypted }
 				};
@@ -2622,17 +2694,50 @@ class AppState {
 			this.pending = null;
 		}
 		if (!p) return;
-		let id = p.id;
+		let { id, base } = p;
 		if (id === DRAFT_ID) {
 			// The draft's file exists already (created by an earlier flush): write there.
 			if (this.drafted?.session !== p.session) return this.materializeDraft(p);
-			id = this.drafted.id;
+			({ id, text: base } = this.drafted);
 		}
+		const open = () => p.session === this.editorSession && id === this.activeId;
+		// Half an emoji can't be saved: keep the text as the file will have it.
+		const content = p.content.replace(/\p{Cs}/gu, '\uFFFD');
 		// Keep the in-memory copy in sync so re-derived UI (and a later reopen)
 		// reflect what we just wrote without a round-trip.
-		if (p.session === this.editorSession && id === this.activeId) this.activeContent = p.content;
-		await platform.writeNote(id, p.content);
+		if (open()) this.activeContent = content;
+		const text = await this.writeMerged(id, content, base);
+		if (text !== content && open()) this.takeIn(text);
 		this.saving = this.pending !== null;
+		this.autoSync.edited();
+	}
+
+	/**
+	 * Write a note whose text was made from `base`. When the file changed meanwhile (a sync,
+	 * another app), both edits are merged. Resolves with the text it has now.
+	 */
+	async writeMerged(id: string, text: string, base: string): Promise<string> {
+		for (;;) {
+			const disk = await platform.writeNote(id, text, base);
+			if (disk == null) return text;
+			text = mergeText(base, text, disk);
+			base = disk;
+		}
+	}
+
+	/**
+	 * The open note's file has `text` now, with edits from elsewhere: bring them into the editor.
+	 * Only lines that differ change, so the caret, the undo history and what is being typed stay.
+	 */
+	private takeIn(text: string): void {
+		const before = this.activeContent;
+		this.activeContent = text;
+		const ed = this.editor;
+		if (!ed || ed.isDestroyed)
+			this.editorReloadToken++; // the next mount reads it
+		// Its update queues what was typed since, if anything.
+		else replaceLines(ed, mergeText(before, docToText(ed), text));
+		this.takenIn++;
 	}
 
 	/**
@@ -2651,10 +2756,12 @@ class AppState {
 		const { folder, encrypted } = p.draft;
 		// In a folder hidden from AI: the note carries the marker from its first save.
 		const marked = this.folderHidden(folder) !== null;
-		const text = marked ? setAiLocal(p.content, true) : p.content;
+		const content = p.content.replace(/\p{Cs}/gu, '\uFFFD');
+		const text = marked ? setAiLocal(content, true) : content;
 		const body = encrypted && this.vault ? await this.vault.encrypt(text) : text;
 		const meta = await platform.createNote(title, folder, body);
-		this.drafted = { session: p.session, id: meta.id };
+		this.drafted = { session: p.session, id: meta.id, text };
+		this.autoSync.edited();
 		this.saving = this.pending !== null;
 		// Still the open buffer: the draft becomes the open note. Left meanwhile
 		// (another note opened), its text just lands in its own file.
@@ -2690,12 +2797,28 @@ class AppState {
 
 	// --- git sync ---------------------------------------------------------
 
-	/** Sync with the remote: `push` gets changes and sends this device's (the Sync button),
-	 * `pull` only gets them (background checks). Pending edits are flushed first so git sees them. */
-	async sync(op: 'pull' | 'push'): Promise<void> {
-		if (this.syncing) return;
-		this.syncing = op;
+	/**
+	 * Sync with the remote, both ways. Pending edits are saved first, so git sees them. `quiet`: in
+	 * the background. It shows and opens nothing; what it ran into waits on the Sync button.
+	 */
+	async sync(quiet = false): Promise<SyncOutcome> {
+		if (!this.syncing) {
+			this.syncing = quiet ? 'quiet' : 'shown';
+			if (!quiet) this.showSyncMessage(null);
+			return (this.syncRun = this.runSync(quiet));
+		}
+		if (quiet || this.syncing === 'shown') return { status: 'busy' };
+		// Sync pressed while one runs in the background: that one shows from here on.
+		this.syncing = 'shown';
 		this.showSyncMessage(null);
+		const out = await this.syncRun!;
+		return out.status === 'blocked' ? this.sync() : out;
+	}
+
+	private async runSync(quiet: boolean): Promise<SyncOutcome> {
+		const ended = this.autoSync.began();
+		let out: SyncOutcome;
+		let problem: string | null = null;
 		try {
 			// A title being typed names its file: its own save comes once the typing stops.
 			while (this.titling()) await new Promise((r) => setTimeout(r, 100));
@@ -2708,20 +2831,94 @@ class AppState {
 				const { savedAll } = await import('../maps/files');
 				await savedAll();
 			}
-			const res = await (op === 'pull' ? platform.syncPull() : platform.syncPush());
+			const res = await platform.syncNow(quiet);
 			if (!res.ok) {
-				// Nothing of ours to send: changes from elsewhere still came in.
-				const fine = res.error.code === 'nothing-to-push';
-				this.showSyncMessage(fine ? 'ok' : 'error', syncErrorMessage(res.error));
-			} else if (res.result.status === 'ok') {
-				this.showSyncMessage('ok', 'Synced');
+				const { code } = res.error;
+				out = code === 'busy' ? { status: 'busy' } : { status: 'error', code };
+				problem = syncErrorMessage(res.error);
+			} else if (res.result.status === 'ok') out = res.result;
+			else {
+				// 'conflict' is reported through the onSyncConflict event.
+				out = { status: res.result.status };
+				if (out.status === 'blocked')
+					problem = 'Some notes changed here and on another device. Press Sync to choose.';
 			}
-			// 'conflict' is reported through the onSyncConflict event.
 		} catch (err) {
-			this.showSyncMessage('error', err instanceof Error ? err.message : String(err));
-		} finally {
-			this.syncing = null;
+			out = { status: 'error' };
+			problem = err instanceof Error ? err.message : String(err);
 		}
+		const shown = this.syncing === 'shown';
+		this.syncing = null;
+		ended(out);
+		if (shown && out.status === 'ok')
+			this.showSyncMessage('ok', out.received || out.sent ? 'Synced' : 'Up to date');
+		else if (shown && problem && out.status !== 'blocked') this.showSyncMessage('error', problem);
+		if (out.status === 'busy') return out;
+
+		// Offline is no news: the dot says whether something waits here.
+		this.syncProblem = out.status === 'error' && out.code === 'network' ? null : problem;
+		if (out.status === 'ok') this.lastSync = Date.now();
+		// Once notes came in, `onSyncDone` does this after it reloaded them.
+		if (!(out.status === 'ok' && out.received) && this.changes?.length !== 0)
+			void this.refreshChanges(true);
+		for (const cb of [...this.syncListeners]) cb(out);
+		void this.loadSyncStatus().then(() => {
+			if (shown && out.status === 'ok') void this.offerAutoSync();
+		});
+		return out;
+	}
+
+	/** Called after each sync with how it ended; returns an unsubscribe. */
+	onSynced(cb: (out: SyncOutcome) => void): () => void {
+		this.syncListeners.add(cb);
+		return () => this.syncListeners.delete(cb);
+	}
+
+	/** Something here hasn't reached the remote yet, or the last sync ran into a problem. */
+	syncWaits = $derived(
+		!!this.syncStatus?.remote &&
+			(this.syncStatus.unsent || !!this.changes?.length || this.syncProblem !== null)
+	);
+
+	/** Read where these notes sync to, and start or stop background syncs to match. */
+	async loadSyncStatus(): Promise<void> {
+		const folder = this.workspace;
+		const status = folder ? await platform.syncStatus?.().catch(() => null) : null;
+		if (folder !== this.workspace) return;
+		this.syncStatus = status ?? null;
+		this.followSync();
+	}
+
+	/** The open folder's notes sync by themselves (once they have a remote). */
+	get syncsItself(): boolean {
+		return this.settings.autoSync[this.workspace ?? ''] ?? SYNCS_BY_DEFAULT;
+	}
+
+	setSyncsItself(on: boolean): void {
+		if (this.workspace)
+			this.updateSettings({ autoSync: { ...this.settings.autoSync, [this.workspace]: on } });
+	}
+
+	private followSync(): void {
+		if (this.syncStatus?.remote && this.syncsItself) this.autoSync.start();
+		else this.autoSync.stop();
+	}
+
+	/**
+	 * A folder that syncs through git set up outside the app: ask once, after a sync that worked,
+	 * since background syncs commit and send by themselves.
+	 */
+	private async offerAutoSync(): Promise<void> {
+		const folder = this.workspace;
+		if (!folder || !this.syncStatus?.remote || SYNCS_BY_DEFAULT) return;
+		if (this.settings.autoSync[folder] !== undefined) return;
+		const on = await this.confirm({
+			title: 'Sync these notes automatically?',
+			body: 'fr5a commits and sends your edits shortly after you stop typing, and gets new ones every few minutes. You can change this in Settings → Sync.',
+			confirm: 'Sync automatically',
+			cancel: 'Not now'
+		});
+		if (folder === this.workspace) this.setSyncsItself(on);
 	}
 
 	showSyncMessage(kind: 'ok' | 'error' | 'conflict' | null, text = ''): void {
@@ -2731,21 +2928,19 @@ class AppState {
 		if (kind === 'ok') this.syncMessageTimer = setTimeout(() => (this.syncMessage = null), 2500);
 	}
 
-	/** Files may have changed under us (pull / conflict resolution): re-read the open note. */
+	/** Files may have changed under us (a sync, a conflict settled): re-read the open note. */
 	async reloadFromDisk(): Promise<void> {
 		if (this.syncMessage?.kind === 'conflict') this.showSyncMessage(null);
 		await this.refresh();
 		const id = this.activeId;
 		if (!id || this.draft || !this.notes.some((n) => n.id === id)) return;
-		// Keystrokes typed while the sync ran are newer than disk — keep them
-		// (a write in flight too: disk may not have it yet).
+		// An edit that waits, or is being written: its save finds what came in, and merges.
 		await this.flushing;
-		if (this.pending) return;
-		const content = await platform.readNote(id).catch(() => null);
-		if (content === null || id !== this.activeId || content === this.activeContent) return;
-		if (this.pending) return; // typed during the read
-		this.activeContent = content;
-		this.editorReloadToken++;
+		const known = this.activeContent;
+		const busy = () => this.pending || id !== this.activeId || known !== this.activeContent;
+		if (busy()) return;
+		const text = await platform.readNote(id).catch(() => null);
+		if (text !== null && text !== known && !busy()) this.takeIn(text);
 	}
 
 	// --- theme ------------------------------------------------------------

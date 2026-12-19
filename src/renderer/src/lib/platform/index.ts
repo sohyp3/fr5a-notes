@@ -23,9 +23,9 @@ export const hostPlatform: PlatformApi = selectPlatform();
 // bumps an unedited note's mtime, or lands in the wrong note) shows who made it.
 if (import.meta.env.DEV) {
 	const write = hostPlatform.writeNote.bind(hostPlatform);
-	hostPlatform.writeNote = (id, content) => {
+	hostPlatform.writeNote = (id, ...args) => {
 		console.debug('[writeNote]', id, new Error().stack?.split('\n').slice(2).join('\n'));
-		return write(id, content);
+		return write(id, ...args);
 	};
 }
 

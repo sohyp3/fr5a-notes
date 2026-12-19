@@ -5,7 +5,7 @@ type Meta = { id: string; title: string; snippet: string };
 type FakeApi = {
 	listNotes(): Promise<Meta[]>;
 	readNote(id: string): Promise<string>;
-	writeNote(id: string, content: string): Promise<unknown>;
+	writeNote(id: string, content: string, expect?: string): Promise<unknown>;
 };
 
 const CSV = '1,Apples\n2,Pears\n=SUM(A1:A2),Total\n';
@@ -33,8 +33,9 @@ async function installCsvApi(page: Page): Promise<void> {
 			} as Meta
 		];
 		w.api.readNote = async (id) => (id === 'data.csv' ? w.__csv : readNote.call(w.api, id));
-		w.api.writeNote = async (id, content) => {
-			if (id !== 'data.csv') return writeNote.call(w.api, id, content);
+		w.api.writeNote = async (id, content, expect) => {
+			if (id !== 'data.csv') return writeNote.call(w.api, id, content, expect);
+			if (expect !== undefined && expect !== w.__csv && content !== w.__csv) return w.__csv;
 			w.__csv = content;
 			return null;
 		};
@@ -111,6 +112,36 @@ test('desktop: a .csv note is listed and opens in a Grid tab', async ({ browser 
 	await page.getByText('data', { exact: true }).first().click();
 	await expect(page.locator('.ProseMirror')).toContainText('=SUM(A1:A2),Total');
 	await checkGrid(page, csp);
+	await ctx.close();
+});
+
+test('desktop: a row added elsewhere shows in the grid, and the next edit keeps it', async ({
+	browser
+}, info) => {
+	test.skip(info.project.name !== 'phone 390x844', 'one desktop run is enough');
+	const ctx = await browser.newContext({
+		viewport: { width: 1440, height: 900 },
+		isMobile: false,
+		hasTouch: false
+	});
+	const page = await ctx.newPage();
+	await installCsvApi(page);
+	await page.getByRole('button', { name: /^All Notes/ }).click();
+	await page.getByText('data', { exact: true }).first().click();
+	await page.getByRole('button', { name: 'Grid', exact: true }).click();
+	await expect(cell(page, 1, 0)).toHaveText('Apples');
+	await page.evaluate(() => {
+		const w = window as unknown as { __csv: string; __syncHarness: { done(): void } };
+		w.__csv += '4,Figs\n';
+		w.__syncHarness.done();
+	});
+	await expect(cell(page, 1, 3)).toHaveText('Figs');
+
+	await cell(page, 1, 1).dblclick();
+	const editor = page.locator('.jss_worksheet .editor input, .jss_worksheet .editor textarea');
+	await editor.fill('Plums');
+	await editor.press('Enter');
+	await expect.poll(() => fileText(page)).toBe('1,Apples\n2,Plums\n=SUM(A1:A2),Total\n4,Figs\n');
 	await ctx.close();
 });
 

@@ -18,7 +18,11 @@ const { app, files } = vi.hoisted(() => {
 			files.delete(id);
 		}),
 		flush: vi.fn(async () => {}),
-		refresh: vi.fn(async () => {})
+		refresh: vi.fn(async () => {}),
+		writeMerged: vi.fn(async (...[id, text]: [id: string, text: string, base: string]) => {
+			files.set(id, text);
+			return text;
+		})
 	};
 	return { app, files };
 });
@@ -33,14 +37,11 @@ vi.mock('../platform', () => ({
 		readNote: async (id: string) => {
 			if (!files.has(id)) throw new Error('Missing note');
 			return files.get(id)!;
-		},
-		writeNote: async (id: string, text: string) => {
-			files.set(id, text);
 		}
 	}
 }));
 
-import { prepareDelete, prepareEdit } from './apply';
+import { prepareDelete, prepareEdit, prepareWrite } from './apply';
 
 beforeEach(() => {
 	files.clear();
@@ -124,6 +125,28 @@ describe('approved note changes', () => {
 		expect(await edit.apply()).toBe('Edited a.md');
 		expect(app.editor.text).toBe('# A\nbye world');
 		expect(files.get('a.md')).toBe('# A\nhello world'); // editor saves on update
+	});
+
+	it('a write approved after the note changed keeps both', async () => {
+		app.activeId = 'a.md';
+		app.editor = {
+			text: '# A\nhello world',
+			commands: {
+				setContent(text) {
+					app.editor!.text = text;
+				}
+			}
+		};
+		const write = await prepareWrite({ target: 'current', mode: 'append', content: 'From AI' });
+		app.editor.text = '# A, renamed\nhello world';
+		expect(await write.apply()).toBe('Applied to a.md (append)');
+		expect(app.editor.text).toBe('# A, renamed\nhello world\n\nFrom AI\n');
+
+		// A note that isn't open is written over what was read, or merged with what is there by now.
+		app.activeId = app.editor = null;
+		const other = await prepareWrite({ target: 'a.md', mode: 'replace', content: '# New' });
+		expect(await other.apply()).toBe('Applied to a.md (replace)');
+		expect(app.writeMerged).toHaveBeenLastCalledWith('a.md', other.after, '# A\nhello world');
 	});
 
 	it('Stop during destructive confirmation cannot delete afterward', async () => {

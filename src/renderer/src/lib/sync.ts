@@ -1,8 +1,16 @@
 import type { ConflictFile, ResolveChoice, SyncResponse } from '../../../shared/types';
 import type { PlatformApi } from './platform/types';
 
+type SyncError = Extract<SyncResponse, { ok: false }>['error'];
+
+/** How the store's `sync()` ended: `busy` = one was already running, `blocked` = a background one found a conflict. */
+export type SyncOutcome =
+	| { status: 'ok'; received?: boolean; sent?: boolean }
+	| { status: 'conflict' | 'blocked' | 'busy' }
+	| { status: 'error'; code?: SyncError['code'] };
+
 /** Friendly text for a failed sync call. */
-export function syncErrorMessage(error: Extract<SyncResponse, { ok: false }>['error']): string {
+export function syncErrorMessage(error: SyncError): string {
 	switch (error.code) {
 		case 'no-git':
 			return 'git is not installed or not on PATH.';
@@ -14,8 +22,6 @@ export function syncErrorMessage(error: Extract<SyncResponse, { ok: false }>['er
 			return 'Authentication failed. Check your SSH key or git credential helper.';
 		case 'network':
 			return 'Could not reach the remote. Check your connection.';
-		case 'nothing-to-push':
-			return 'Up to date';
 		case 'busy':
 			return 'A sync is already running.';
 		case 'no-workspace':

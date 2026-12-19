@@ -11,9 +11,15 @@ import type { ConflictFile, ResolveChoice, SyncErrorCode, SyncResult } from './t
  * Shared by desktop (system git) and Android (isomorphic-git).
  */
 
+/** `quiet`: a background sync. It never leaves a merge behind: a conflict is `blocked`. */
+export interface SyncOptions {
+	quiet?: boolean;
+}
+
 export interface RepoSync {
-	pull(): Promise<SyncResult>;
-	push(): Promise<SyncResult>;
+	pull(opts?: SyncOptions): Promise<SyncResult>;
+	/** Pull, then send what the remote doesn't have (`sent`). */
+	push(opts?: SyncOptions): Promise<SyncResult>;
 	resolve(choices: ResolveChoice[]): Promise<SyncResult>;
 	abort(): Promise<void>;
 	inMerge(): Promise<boolean>;
@@ -79,12 +85,13 @@ export function byRepo(paths: string[], rels: string[]): Map<string, string[]> {
 type ErrorFactory = (code: SyncErrorCode, message: string) => Error;
 
 /** Repos that can't sync (no remote / not set up) are skipped while another one works. */
-const SKIPPABLE = new Set(['no-remote', 'not-a-repo', 'nothing-to-push']);
+const SKIPPABLE = new Set(['no-remote', 'not-a-repo']);
 
 const codeOf = (e: unknown) => (e as { code?: string })?.code ?? 'git';
 
 function prefixed(rel: string, r: SyncResult): SyncResult {
-	if (r.status !== 'conflict' || !rel) return r;
+	if (r.status === 'ok' || !rel) return r;
+	if (r.status === 'blocked') return { ...r, paths: r.paths.map((p) => `${rel}/${p}`) };
 	return {
 		status: 'conflict',
 		files: r.files.map((f: ConflictFile) => ({ ...f, path: `${rel}/${f.path}` }))
@@ -96,12 +103,19 @@ export function createMultiSync(repos: Repo[], makeError: ErrorFactory) {
 
 	async function each(op: (r: Repo) => Promise<SyncResult>): Promise<SyncResult> {
 		const skipped: unknown[] = [];
+		const blocked: string[] = [];
 		let done = 0;
+		let sent = false;
 		for (const repo of repos) {
 			try {
-				const r = await op(repo);
-				if (r.status === 'conflict') return prefixed(repo.rel, r);
-				done++;
+				const r = prefixed(repo.rel, await op(repo));
+				if (r.status === 'conflict') return r;
+				// Nothing waits half-merged, so the other repos still sync.
+				if (r.status === 'blocked') blocked.push(...r.paths);
+				else {
+					done++;
+					if (r.sent) sent = true;
+				}
 			} catch (err) {
 				if (SKIPPABLE.has(codeOf(err))) {
 					skipped.push(err);
@@ -112,9 +126,9 @@ export function createMultiSync(repos: Repo[], makeError: ErrorFactory) {
 				throw makeError(codeOf(err) as SyncErrorCode, `${label(repo.rel)}: ${msg}`);
 			}
 		}
-		if (!done && skipped.length)
-			throw skipped.find((e) => codeOf(e) === 'nothing-to-push') ?? skipped[0];
-		return { status: 'ok' };
+		if (blocked.length) return { status: 'blocked', paths: blocked };
+		if (!done && skipped.length) throw skipped[0];
+		return { status: 'ok', sent };
 	}
 
 	async function merging(): Promise<Repo | null> {
@@ -123,8 +137,9 @@ export function createMultiSync(repos: Repo[], makeError: ErrorFactory) {
 	}
 
 	return {
-		pull: () => each((r) => r.sync.pull()),
-		push: () => each((r) => (r.readOnly ? r.sync.pull() : r.sync.push())),
+		/** Get every repo's changes and send this device's. */
+		sync: (opts: SyncOptions = {}) =>
+			each((r) => (r.readOnly ? r.sync.pull(opts) : r.sync.push(opts))),
 		async resolve(choices: ResolveChoice[]): Promise<SyncResult> {
 			const repo = (await merging()) ?? repos[0];
 			const strip = repo.rel ? `${repo.rel}/` : '';
@@ -137,6 +152,30 @@ export function createMultiSync(repos: Repo[], makeError: ErrorFactory) {
 			await ((await merging()) ?? repos[0]).sync.abort();
 		}
 	};
+}
+
+/**
+ * Connect the root repo (`repo`: with the saved token, or with one to try) to `url`. A token
+ * belongs to one server: moving to another one (`replace`) tries the new token before it is
+ * saved and then drops the old, so neither server ever gets the other's.
+ */
+export async function connectRoot(
+	repo: (token?: string | null) => {
+		remoteUrl(): Promise<string | null>;
+		connect(url: string, replace?: boolean): Promise<void>;
+	},
+	setToken: (token: string | null) => void | Promise<void>,
+	url: string,
+	token: string,
+	replace = false
+): Promise<void> {
+	const from = await repo().remoteUrl();
+	if (from === null || from === url) {
+		if (token) await setToken(token);
+		return repo().connect(url);
+	}
+	await repo(token || null).connect(url, replace);
+	await setToken(token || null);
 }
 
 const IGNORE_HEADER = '# fr5a: nested sync repos (they push to their own remotes)';

@@ -76,14 +76,23 @@ export interface ConflictFile {
 	theirs: string | null;
 }
 
-export type SyncResult = { status: 'ok' } | { status: 'conflict'; files: ConflictFile[] };
+/**
+ * How a sync ended. `received`: it wrote notes from elsewhere; `sent`: it sent this device's.
+ * `blocked`: a background sync found a conflict and changed nothing; the user's own opens it.
+ */
+export type SyncResult =
+	| { status: 'ok'; received?: boolean; sent?: boolean }
+	| { status: 'conflict'; files: ConflictFile[] }
+	| { status: 'blocked'; paths: string[] };
 
 /** How to settle one conflicted file: take a side, or write explicit content. */
 export type ResolveChoice =
 	{ path: string; pick: 'mine' | 'theirs' } | { path: string; content: string };
 
-export type SyncErrorCode =
-	'no-git' | 'not-a-repo' | 'no-remote' | 'auth' | 'network' | 'nothing-to-push' | 'git';
+/** Git's conflict markers in a file. While a conflict waits, the app keeps them off the disk. */
+export const MARKERS = /^<{7} /m;
+
+export type SyncErrorCode = 'no-git' | 'not-a-repo' | 'no-remote' | 'auth' | 'network' | 'git';
 
 /** What a sync IPC call returns; errors travel as data since IPC drops custom error fields. */
 export type SyncResponse =
@@ -152,6 +161,13 @@ export interface GitStash {
 /** Result of a stash / revert. `conflicts`: notes an apply left with conflict markers. */
 export type GitOpResponse = { ok: true; conflicts?: string[] } | { ok: false; error: string };
 
+/** The root repo: where it syncs to, and whether it has commits that remote didn't when last seen. */
+export interface SyncStatus {
+	remote: string | null;
+	hasToken: boolean;
+	unsent: boolean;
+}
+
 /** One git repo in the workspace: '' is the root, others are nested folders. */
 export interface SyncRepo {
 	path: string;
@@ -196,8 +212,7 @@ export const Channels = {
 	windowFlush: 'window:flush',
 	windowFlushed: 'window:flushed',
 	// Git sync (system git CLI). Resolve/abort/conflicts are used by the conflict window.
-	syncPull: 'sync:pull',
-	syncPush: 'sync:push',
+	syncNow: 'sync:now',
 	syncResolve: 'sync:resolve',
 	syncAbort: 'sync:abort',
 	syncConflicts: 'sync:conflicts',

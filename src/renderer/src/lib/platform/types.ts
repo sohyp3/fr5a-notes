@@ -10,6 +10,7 @@ import type {
 	StateKey,
 	SyncRepo,
 	SyncResponse,
+	SyncStatus,
 	TagNode
 } from '../../../../shared/types';
 import type { StoragePlan, StorageResult } from '../../../../shared/storageMigration';
@@ -40,7 +41,11 @@ export interface PlatformApi {
 	listTags(): Promise<TagNode[]>;
 
 	readNote(id: string): Promise<string>;
-	writeNote(id: string, content: string): Promise<void>;
+	/**
+	 * Write a note. `expect`: the text this edit was made from; a file that has another one by now
+	 * (a sync or another app wrote it) is left alone, and that text comes back to merge with.
+	 */
+	writeNote(id: string, content: string, expect?: string): Promise<string | void>;
 	createNote(title?: string, folder?: string, content?: string): Promise<NoteMeta>;
 	deleteNote(id: string): Promise<void>;
 	/** Export the currently rendered note through the host's native PDF/print dialog. */
@@ -79,9 +84,12 @@ export interface PlatformApi {
 	maximize?(): Promise<void>;
 	close?(): Promise<void>;
 
-	/** Git sync. Errors come back as `{ ok: false, error }`. */
-	syncPull(): Promise<SyncResponse>;
-	syncPush(): Promise<SyncResponse>;
+	/**
+	 * Git sync: get every repo's changes and send this device's. Errors come back as
+	 * `{ ok: false, error }`. `quiet`: a background sync. A conflict changes nothing and comes
+	 * back as `blocked`; without it, the conflict window opens (`onSyncConflict`).
+	 */
+	syncNow(quiet?: boolean): Promise<SyncResponse>;
 	syncResolve(choices: ResolveChoice[]): Promise<SyncResponse>;
 	syncAbort(): Promise<SyncResponse>;
 	/** Conflicted files of the merge awaiting resolution (conflict window). */
@@ -114,11 +122,12 @@ export interface PlatformApi {
 	gitRevert?(paths: string[]): Promise<GitOpResponse>;
 
 	/**
-	 * Hosts that own the working copy (Android): first-run connect/clone to an
-	 * HTTPS remote with a GitHub token (kept in secure storage), then pull.
+	 * First-run connect / clone to a remote with its token (kept in secure storage), then
+	 * pull. A folder that already syncs with another remote is refused, unless `replace`:
+	 * then it moves to this one, history included, and the token with it.
 	 */
-	syncSetup?(url: string, token: string): Promise<SyncResponse>;
-	syncStatus?(): Promise<{ remote: string | null; hasToken: boolean }>;
+	syncSetup?(url: string, token: string, replace?: boolean): Promise<SyncResponse>;
+	syncStatus?(): Promise<SyncStatus>;
 	syncForgetToken?(): Promise<void>;
 
 	/** AI harness: outbound HTTP (http/https only). Non-2xx comes back as data, not a throw. */

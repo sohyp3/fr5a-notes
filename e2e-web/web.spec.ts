@@ -24,11 +24,11 @@ async function boot(page: Page) {
 
 /** The title bar's Sync; phones keep it in the More menu. */
 async function syncNow(page: Page) {
-	const name = 'Sync';
 	if (await isPhone(page)) {
 		await page.getByRole('button', { name: 'More', exact: true }).click();
-		await page.getByRole('menuitem', { name, exact: true }).click();
-	} else await page.getByRole('button', { name, exact: true }).click();
+		// It may say more: “Sync Not sent yet”.
+		await page.getByRole('menuitem', { name: /^Sync/ }).click();
+	} else await page.getByRole('button', { name: 'Sync', exact: true }).click();
 	await expect(page.locator('.sync-msg', { hasText: /ing…/ })).toHaveCount(0, { timeout: 20_000 });
 }
 
@@ -104,4 +104,71 @@ test('git sync: connect, push, pull against a real remote', async ({ page }, inf
 	);
 	await syncNow(page);
 	await expect(pm(page)).toContainText(pulled);
+});
+
+test('notes sync by themselves, and a conflict waits for the Sync button', async ({
+	page
+}, info) => {
+	const title = `Auto ${info.project.name.split(' ')[0]}`;
+	const note = `${title.replace(' ', '_')}.md`;
+	const remote = () => remoteFile(root(), note);
+	const elsewhere = (from: string, to: string) =>
+		commitToRemote(root(), 'From elsewhere', (dir) => {
+			const file = path.join(dir, note);
+			fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(from, to));
+		});
+	const waits = page.locator('.titlebar .sync-dot');
+	/** Type, and let the next sync come: 20 seconds after the save, if none took it along yet. */
+	const typeAndWait = async (text: string) => {
+		await page.keyboard.type(text);
+		await expect.poll(async () => (await waits.count()) > 0 || remote().includes(text)).toBe(true);
+		await page.clock.fastForward(20_000);
+	};
+
+	commitToRemote(root(), 'A note', (dir) =>
+		fs.writeFileSync(path.join(dir, note), `# ${title}\n\nalpha\n\nomega\n`)
+	);
+	await page.clock.install();
+	await boot(page);
+	await connect(page);
+	await openNote(page, title);
+	await pm(page).getByText('omega', { exact: true }).click();
+	await page.keyboard.press('End');
+	await typeAndWait(' here');
+	await expect.poll(remote).toBe(`# ${title}\n\nalpha\n\nomega here\n`);
+	await expect(waits).toHaveCount(0);
+
+	// One that comes in joins the note, and the caret stays.
+	elsewhere('alpha', 'alpha, elsewhere');
+	await typeAndWait(' again');
+	await expect(pm(page)).toContainText('alpha, elsewhere');
+	await expect.poll(remote).toBe(`# ${title}\n\nalpha, elsewhere\n\nomega here again\n`);
+	await expect(waits).toHaveCount(0);
+
+	// The same line changed on both sides: nothing opens over the note.
+	elsewhere('omega here again', 'omega there');
+	await typeAndWait('!');
+	const mine = page
+		.getByRole('radiogroup', { name: `Resolution for ${note}` })
+		.getByRole('radio', { name: 'Keep mine' });
+	if (await isPhone(page)) {
+		await page.getByRole('button', { name: 'More', exact: true }).click();
+		await expect(page.getByRole('menuitem', { name: 'Sync Needs a look' })).toBeVisible();
+		await page.keyboard.press('Escape');
+	} else
+		await expect(page.getByRole('button', { name: 'Sync', exact: true })).toHaveAttribute(
+			'title',
+			/changed here and on another device/
+		);
+	await expect(pm(page)).toContainText('omega here again!');
+	await expect(mine).toHaveCount(0);
+	await expect(waits).toBeVisible();
+
+	// Sync asks which one to keep, and sends the answer.
+	await syncNow(page);
+	await mine.click();
+	await page.getByRole('button', { name: 'Apply', exact: true }).click();
+	await expect.poll(remote).toBe(`# ${title}\n\nalpha, elsewhere\n\nomega here again!\n`);
+	await expect(waits).toHaveCount(0);
+	await expect(mine).toHaveCount(0);
 });

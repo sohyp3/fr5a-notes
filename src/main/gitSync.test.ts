@@ -108,7 +108,7 @@ describe('gitSync', () => {
 	it('push commits all changes as "sync: <timestamp>" and pushes them', async () => {
 		write(a, 'new.md', '# New\n');
 		write(a, 'note.md', read(a, 'note.md') + 'more\n');
-		expect(await createGitSync(a).push()).toEqual({ status: 'ok' });
+		expect(await createGitSync(a).push()).toEqual({ status: 'ok', sent: true });
 
 		const subject = git(bare, 'log', '-1', '--format=%s', 'main').trim();
 		expect(subject).toMatch(/^sync: \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
@@ -125,7 +125,7 @@ describe('gitSync', () => {
 		await createGitSync(b).push(); // the remote moves meanwhile
 		write(a, 'secret.md', '-----BEGIN PGP MESSAGE-----\nciphertext\n-----END PGP MESSAGE-----\n');
 		await sync.pull(); // merges B's commit
-		expect(await sync.push()).toEqual({ status: 'ok' });
+		expect(await sync.push()).toEqual({ status: 'ok', sent: true });
 
 		// One new commit on top of B's, holding the encrypted state only.
 		expect(git(bare, 'log', '--format=%s', 'main').trim().split('\n')).toHaveLength(3);
@@ -145,8 +145,8 @@ describe('gitSync', () => {
 		expect(git(bare, 'log', '--format=%s', 'main')).toContain('my own commit');
 	});
 
-	it('push with nothing new reports nothing-to-push', async () => {
-		await expect(createGitSync(a).push()).rejects.toMatchObject({ code: 'nothing-to-push' });
+	it('push with nothing new sends nothing', async () => {
+		expect(await createGitSync(a).push()).toEqual({ status: 'ok', sent: false });
 	});
 
 	it('pull fast-forwards when only the remote moved', async () => {
@@ -175,7 +175,7 @@ describe('gitSync', () => {
 		expect(status(b)).toBe('');
 
 		// And B can push the merge back; A then sees both files.
-		expect(await createGitSync(b).push()).toEqual({ status: 'ok' });
+		expect(await createGitSync(b).push()).toEqual({ status: 'ok', sent: true });
 		expect(await createGitSync(a).pull()).toEqual({ status: 'ok' });
 		expect(read(a, 'b.md')).toBe('B side\n');
 	});
@@ -194,7 +194,7 @@ describe('gitSync', () => {
 		expect(fs.existsSync(path.join(b, 'gone.md'))).toBe(false);
 		expect(fs.existsSync(path.join(b, 'dir'))).toBe(false);
 		await sync.resolve([{ path: 'note.md', pick: 'mine' }]);
-		expect(await sync.push()).toEqual({ status: 'ok' });
+		expect(await sync.push()).toEqual({ status: 'ok', sent: true });
 		expect(git(bare, 'ls-tree', '-r', '--name-only', 'main').trim()).toBe('note.md');
 	});
 
@@ -234,7 +234,7 @@ describe('gitSync', () => {
 		expect(status(b)).toBe('');
 		expect(git(b, 'rev-list', '--parents', '-n', '1', 'HEAD').trim().split(' ')).toHaveLength(3);
 
-		expect(await sync.push()).toEqual({ status: 'ok' });
+		expect(await sync.push()).toEqual({ status: 'ok', sent: true });
 		expect(await createGitSync(a).pull()).toEqual({ status: 'ok' });
 		expect(read(a, 'note.md')).toBe('# Note\n\nline one\nline two FROM B\nline three\n');
 	});
@@ -283,7 +283,6 @@ describe('gitSync', () => {
 
 		const sync = createGitSync(b);
 		expect((await sync.pull()).status).toBe('conflict');
-		expect(read(b, 'note.md')).toContain('<<<<<<<');
 
 		await sync.abort();
 		expect(head(b)).toBe(before);
@@ -407,6 +406,6 @@ describe('auth header env', () => {
 	it('leaves remote commands alone without a token (system credentials)', async () => {
 		const sync = createGitSync(a, { getAuthHeader: () => null });
 		write(a, 'x.md', '# X\n');
-		expect(await sync.push()).toEqual({ status: 'ok' });
+		expect(await sync.push()).toEqual({ status: 'ok', sent: true });
 	});
 });

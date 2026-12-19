@@ -236,11 +236,15 @@ function createWindow(): void {
 	});
 
 	mainWindow.on('ready-to-show', () => mainWindow?.show());
-	// The auto-save waits 500ms: closing (or quitting) first lets the renderer write it.
+	// The auto-save waits 500ms: closing (or quitting) first lets the renderer write it, and
+	// send it. The window is gone at once; that finishes unseen.
 	const win = mainWindow;
 	flushBeforeClose(
 		win,
-		() => rendererFlush(win),
+		() => {
+			win.hide();
+			return rendererFlush(win);
+		},
 		() => quitting && app.quit()
 	);
 
@@ -383,8 +387,8 @@ function registerIpc(extStore: ExtensionStore): void {
 
 	ipc.handle(Channels.noteRead, (_e, id: string) => fileService?.read(id) ?? '');
 
-	ipc.handle(Channels.noteWrite, (_e, id: string, content: string) =>
-		fileService?.write(id, content)
+	ipc.handle(Channels.noteWrite, (_e, id: string, content: string, expect?: string) =>
+		fileService?.write(id, content, expect)
 	);
 
 	ipc.handle(Channels.noteCreate, (_e, title?: string, folder?: string, content?: string) =>
@@ -526,7 +530,10 @@ function registerIpc(extStore: ExtensionStore): void {
 	// Git sync. The renderer never runs git itself; results/errors come back as data.
 	syncHandlers = registerSyncHandlers(ipc, {
 		getRoot: () => fileService?.root ?? null,
-		emit: (channel, ...args) => mainWindow?.webContents.send(channel, ...args),
+		// A sync may outlive the window (see `will-quit`).
+		emit: (channel, ...args) => {
+			if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, ...args);
+		},
 		openConflicts: () => openConflictWindow(),
 		closeConflicts: closeConflictWindow,
 		trash: async (id) => {
@@ -604,6 +611,19 @@ app.whenReady().then(async () => {
 	app.on('activate', () => {
 		if (BrowserWindow.getAllWindows().length === 0) createWindow();
 	});
+});
+
+/** How long quitting waits for a sync that still runs. */
+const QUIT_WAIT = 15_000;
+
+// The last edits are sent as the window closes: let that sync finish in the background. Cut
+// off, nothing is lost (they are committed, the next start sends them).
+let waited = false;
+app.on('will-quit', (e) => {
+	if (waited || !syncHandlers?.lock.taken) return;
+	waited = true;
+	e.preventDefault();
+	void syncHandlers.lock.take(QUIT_WAIT).then(() => app.quit());
 });
 
 app.on('window-all-closed', async () => {
