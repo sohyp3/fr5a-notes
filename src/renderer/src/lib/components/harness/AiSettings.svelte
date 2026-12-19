@@ -14,6 +14,7 @@
 		EXA_CATEGORIES,
 		EXA_SEARCH_TYPES,
 		KEY_URLS,
+		DEEPSEEK,
 		OPENCODE,
 		OPENCODE_GO_URL,
 		OPENCODE_KEY_URL,
@@ -72,7 +73,7 @@
 			p: {
 				name: 'DeepSeek',
 				baseUrl: 'https://api.deepseek.com/v1',
-				model: 'deepseek-chat',
+				model: DEEPSEEK.model,
 				local: false
 			}
 		},
@@ -456,6 +457,7 @@
 					</div>
 					{#if open}
 						{@const models = ai.modelList(p.id)}
+						{@const picks = ai.suggested(p)}
 						<div class="pbody">
 							<label class="field" for="key-{p.id}">
 								<span class="small">API key</span>
@@ -520,6 +522,26 @@
 												: 'Save a key to list models'}</span
 								>
 							</label>
+							{#if picks.length}
+								<div class="field">
+									<span class="small">Suggested</span>
+									<div class="picks" role="radiogroup" aria-label="Suggested {p.name} models">
+										{#each picks as s (s.level)}
+											<button
+												class={['pick', { on: s.model === p.model }]}
+												role="radio"
+												aria-checked={s.model === p.model}
+												onclick={() => ai.setModel(p.id, s.model)}
+											>
+												<span class="level">{s.level}</span>
+												<span class="desc"
+													>{modelMeta({ ...ai.modelInfo(p.id, s.model), name: s.model })}</span
+												>
+											</button>
+										{/each}
+									</div>
+								</div>
+							{/if}
 							{#if models.length || starred}
 								{@const rows = modelRows(p, models, modelQuery[p.id] ?? '')}
 								<div class="field all-models">
@@ -619,7 +641,7 @@
 					><span class="name">Model</span><input
 						autocomplete="off"
 						bind:value={draft.model}
-						placeholder="deepseek-chat"
+						placeholder="model name"
 					/></label
 				>
 				<label class="field">
@@ -1158,6 +1180,47 @@
 		font-size: 12px;
 		font-weight: 500;
 		color: var(--text-muted);
+	}
+
+	/* --- suggested models --------------------------------------------------- */
+	.picks {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+	}
+	.pick {
+		flex: 1 1 150px;
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+		min-height: var(--tap);
+		padding: 8px 12px;
+		border-radius: var(--btn-radius);
+		background: var(--bg-hover);
+		text-align: start;
+		transition:
+			background var(--dur-fast) ease,
+			transform var(--dur-fast) ease;
+	}
+	.pick .level {
+		font-size: 13px;
+		font-weight: 500;
+		color: var(--text-strong);
+	}
+	.pick.on {
+		box-shadow: inset 0 0 0 2px var(--accent);
+	}
+	.pick:active {
+		transform: scale(var(--press-wide));
+	}
+	.pick:focus-visible {
+		outline: 2px solid var(--focus-ring);
+		outline-offset: 2px;
+	}
+	@media (hover: hover) {
+		.pick:hover {
+			background: var(--bg-active);
+		}
 	}
 
 	/* --- providers --------------------------------------------------------- */

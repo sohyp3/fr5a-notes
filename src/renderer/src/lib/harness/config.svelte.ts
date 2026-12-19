@@ -1,3 +1,4 @@
+import { suggestedFor, withoutRetired, type SuggestedModel } from './suggested';
 import { extensions } from '../extensions/registry';
 import { platform } from '../platform';
 import { remapPath } from '../../../../shared/paths';
@@ -61,12 +62,10 @@ class AiSettings {
 							(p) => p.id === b.id || (isOpenRouter(b.baseUrl) && isOpenRouter(p.baseUrl))
 						)
 				);
-				this.config = {
-					...DEFAULT_AI_CONFIG,
-					...stored,
-					providers: [...missing, ...providers]
-				};
-				if (moved) void platform.setState('ai', $state.snapshot(this.config));
+				const config = { ...DEFAULT_AI_CONFIG, ...stored, providers: [...missing, ...providers] };
+				this.config = withoutRetired(config);
+				if (moved || this.config !== config)
+					void platform.setState('ai', $state.snapshot(this.config));
 			}
 			await this.checkKeys();
 			this.loaded = true;
@@ -150,6 +149,13 @@ class AiSettings {
 	private listed(providerId: string, model: string): ModelInfo | undefined {
 		const byId = this.modelIndex[providerId];
 		return byId && Object.prototype.hasOwnProperty.call(byId, model) ? byId[model] : undefined;
+	}
+
+	/** Models to start with at this provider: those it still lists, or models.dev does. */
+	suggested(p: ProviderProfile): SuggestedModel[] {
+		return suggestedFor(p.baseUrl).filter((s) =>
+			this.models[p.id] ? this.listed(p.id, s.model) : catalogModel(this.prices, p.baseUrl, s.model)
+		);
 	}
 
 	private saveModels(models: Record<string, ModelInfo[]>): void {

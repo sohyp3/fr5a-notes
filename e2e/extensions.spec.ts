@@ -264,7 +264,10 @@ for (const kind of ['phone', 'desktop'] as const) {
 
 		// A list somebody changed isn't fr5a's.
 		const folder = await officialFolder('1.0.0');
-		await serve({ ...folder, 'index.json.asc': folder['index.json.asc'].replace('Says', 'Shouts') });
+		await serve({
+			...folder,
+			'index.json.asc': folder['index.json.asc'].replace('Says', 'Shouts')
+		});
 		await closeSettings(page);
 		await expect(settings).toHaveCount(0);
 		await openExtensionsSettings(page, kind);

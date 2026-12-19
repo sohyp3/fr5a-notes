@@ -1959,6 +1959,12 @@ test('desktop: the model picker offers provider defaults and extra shortcuts; mo
 	await deepseek.getByRole('button', { name: 'Save', exact: true }).click();
 	await expect(deepseek.locator('.badge.warn')).toHaveCount(0);
 	await expect(deepseek.getByText('$0.28 in · $0.42 out (models.dev)')).toBeVisible();
+	// Suggested ones: one press makes it the default.
+	const best = deepseek.getByRole('radio', { name: /^Best/ });
+	await best.click();
+	await expect(best).toBeChecked();
+	await expect(deepseek.locator('#model-deepseek')).toHaveValue('deepseek-v4-pro');
+	await deepseek.getByRole('radio', { name: /^Fast/ }).click();
 	await deepseek
 		.getByRole('group', { name: 'DeepSeek models' })
 		.getByRole('button', { name: /^m\b/ })
@@ -1967,7 +1973,8 @@ test('desktop: the model picker offers provider defaults and extra shortcuts; mo
 	await toggle.click();
 
 	await expect(picker.locator('option')).toHaveText([
-		'DeepSeek · deepseek-chat',
+		'DeepSeek · deepseek-flash (Fast)',
+		'DeepSeek · deepseek-v4-pro (Best)',
 		'DeepSeek · m',
 		'Fake · m'
 	]);
@@ -1994,7 +2001,7 @@ test('desktop: models starred in Settings are offered in the AI pane, per chat',
 	await opencode.getByRole('button', { name: 'Save', exact: true }).click();
 	const ocModels = opencode.getByRole('group', { name: 'OpenCode models' });
 	// The default is already in the picker; only extra models need shortcut controls.
-	await expect(ocModels.getByRole('button')).toHaveCount(2);
+	await expect(ocModels.getByRole('button')).toHaveCount(3);
 	const nanoRow = ocModels.locator('.mrow', { hasText: 'gpt-5-nano' });
 	await expect(nanoRow).toContainText('OpenAI Responses API');
 	await nanoRow.getByRole('button').click();
@@ -2024,7 +2031,7 @@ test('desktop: models starred in Settings are offered in the AI pane, per chat',
 	const picker = harness.getByLabel('Model', { exact: true });
 	// Provider defaults are always present; stars add extra shortcuts.
 	await expect(picker.locator('option')).toHaveText([
-		'OpenCode · big-pickle',
+		'OpenCode · deepseek-v4.1-flash',
 		'OpenCode · gpt-5-nano',
 		'OpenCode · m',
 		'Fake · m',

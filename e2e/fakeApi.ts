@@ -617,13 +617,18 @@ function fakeApi(): void {
 				status: 200,
 				headers: {},
 				body: req.url.endsWith('/models')
-					? JSON.stringify({ data: [{ id: 'big-pickle' }, { id: 'gpt-5-nano' }, { id: 'm' }] })
+					? JSON.stringify({
+							data: (req.url.startsWith('https://api.deepseek.com/')
+								? ['deepseek-flash', 'deepseek-v4-pro', 'm']
+								: ['big-pickle', 'gpt-5-nano', 'm']
+							).map((id) => ({ id }))
+						})
 					: req.url === 'https://models.dev/api.json'
 						? JSON.stringify({
 								deepseek: {
 									api: 'https://api.deepseek.com',
 									models: {
-										'deepseek-chat': { cost: { input: 0.28, output: 0.42 } },
+										'deepseek-flash': { cost: { input: 0.28, output: 0.42 } },
 										m: { cost: { input: 0.28, output: 0.42 } }
 									}
 								},

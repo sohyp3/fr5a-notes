@@ -88,21 +88,22 @@
 	// The default (OpenCode) and other cloud providers need a key; say so up front.
 	const keyMissing = $derived(!!provider && ai.loaded && !ai.usable(provider));
 
-	type Choice = { key: string; provider: ProviderProfile; model: string };
+	type Choice = { key: string; provider: ProviderProfile; model: string; level?: string };
 	const choiceKey = (providerId: string, model: string) => `${providerId}|${model}`;
 	/**
-	 * The model picker: every configured provider's default, extra models starred
+	 * The model picker, per provider: the suggested models, its default, extra ones starred
 	 * in Settings → AI, and the model this chat already uses (to show it).
 	 */
 	const choices = $derived.by((): Choice[] => {
 		const out: Choice[] = [];
-		const add = (p: ProviderProfile, model: string) => {
+		const add = (p: ProviderProfile, model: string, level?: string) => {
 			const key = choiceKey(p.id, model);
-			if (model && !out.some((c) => c.key === key)) out.push({ key, provider: p, model });
+			if (model && !out.some((c) => c.key === key)) out.push({ key, provider: p, model, level });
 		};
 		for (const p of ai.config.providers) {
 			const current = p.id === provider?.id;
 			if (!ai.usable(p) && !current) continue;
+			if (ai.usable(p)) for (const s of ai.suggested(p)) add(p, s.model, s.level);
 			add(p, p.model);
 			if (current && provider) add(p, provider.model);
 			for (const f of ai.config.favorites) if (f.provider === p.id) add(p, f.model);
@@ -672,7 +673,11 @@
 						>
 							{#each choices as c (c.key)}
 								<option value={c.key}
-									>{c.provider.name} · {c.model}{ai.usable(c.provider) ? '' : ' (no key)'}</option
+									>{c.provider.name} · {c.model}{c.level ? ` (${c.level})` : ''}{ai.usable(
+										c.provider
+									)
+										? ''
+										: ' (no key)'}</option
 								>
 							{:else}
 								<option value="">No provider</option>

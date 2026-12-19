@@ -161,7 +161,7 @@ export const OPENCODE: ProviderProfile = {
 	id: 'opencode-zen',
 	name: 'OpenCode',
 	baseUrl: 'https://opencode.ai/inference/v1',
-	model: 'big-pickle',
+	model: 'deepseek-v4.1-flash',
 	local: false,
 	tools: true,
 	contextTokens: 128_000
@@ -200,7 +200,7 @@ export const OPENAI: ProviderProfile = {
 	id: 'openai',
 	name: 'OpenAI',
 	baseUrl: 'https://api.openai.com/v1',
-	model: 'gpt-4o-mini',
+	model: 'gpt-6-luna',
 	local: false,
 	tools: true,
 	contextTokens: 128_000
@@ -210,7 +210,7 @@ export const DEEPSEEK: ProviderProfile = {
 	id: 'deepseek',
 	name: 'DeepSeek',
 	baseUrl: 'https://api.deepseek.com/v1',
-	model: 'deepseek-chat',
+	model: 'deepseek-flash',
 	local: false,
 	tools: true,
 	contextTokens: 64_000
