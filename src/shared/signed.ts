@@ -24,31 +24,29 @@ export const unavailable = (what: string) =>
 	new Error(`T${what.slice(1)} aren’t available now. Try again later.`);
 
 /**
- * Whether `signature` (armored, on its own, as `gpg --armor --detach-sign` makes it) is `key`'s
- * over exactly this text.
+ * What `signed` says, if `key` signed it, else null. It's text with its signature around it, as
+ * `gpg --clearsign` makes it.
  */
-export async function isSigned(
-	pgp: Pgp,
-	text: string,
-	signature: string,
-	key: string
-): Promise<boolean> {
+export async function openSigned(pgp: Pgp, signed: string, key: string): Promise<string | null> {
 	try {
-		const { signatures } = await pgp.verify({
-			message: await pgp.createMessage({ binary: new TextEncoder().encode(text) }),
-			signature: await pgp.readSignature({ armoredSignature: signature }),
+		const { data, signatures } = await pgp.verify({
+			message: await pgp.readCleartextMessage({ cleartextMessage: signed }),
 			verificationKeys: await pgp.readKey({ armoredKey: key }),
 			// No clock check: a phone with a wrong date would refuse every signature.
 			date: null as unknown as Date
 		});
 		await Promise.any(signatures.map((s) => s.verified));
-		return true;
+		return data;
 	} catch {
-		return false;
+		return null;
 	}
 }
 
-/** The text at `url`, once `<url>.asc` proves that the owner of `key` signed it. */
+/**
+ * The text signed by the owner of `key` in `<url>.asc`. The signature is in the same file as the
+ * text: two files could be of different releases, and Capacitor's HTTP parses anything served as
+ * JSON and writes it anew, which no signature survives.
+ */
 export async function getSigned(
 	fetch: Fetch,
 	url: string,
@@ -56,13 +54,11 @@ export async function getSigned(
 	key: string,
 	pgp: () => Promise<Pgp>
 ): Promise<string> {
-	const [text, signature] = await Promise.all([
-		getText(fetch, url, what),
-		getText(fetch, `${url}.asc`, what)
-	]);
+	const signed = await getText(fetch, `${url}.asc`, what);
 	// A web app's host answers an unknown address with its start page, not with 404.
-	if (!signature.startsWith('-----BEGIN PGP SIGNATURE-----')) throw unavailable(what);
-	if (!(await isSigned(await pgp(), text, signature, key)))
+	if (!signed.startsWith('-----BEGIN PGP SIGNED MESSAGE-----')) throw unavailable(what);
+	const text = await openSigned(await pgp(), signed, key);
+	if (text === null)
 		throw new Error(`T${what.slice(1)} aren’t signed by fr5a, so nothing was installed.`);
 	return text;
 }

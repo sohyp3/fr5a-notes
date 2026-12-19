@@ -17,9 +17,8 @@ beforeAll(async () => {
 	key = made.publicKey.armor();
 	sign = async (text) =>
 		pgp.sign({
-			message: await pgp.createMessage({ binary: new TextEncoder().encode(text) }),
-			signingKeys: made.privateKey,
-			detached: true
+			message: await pgp.createCleartextMessage({ text }),
+			signingKeys: made.privateKey
 		});
 });
 
@@ -47,7 +46,6 @@ async function setup(release: object = {}, over: Partial<UpdaterHost> = {}) {
 		...release
 	});
 	const web: Record<string, string> = {
-		'manifest.json': text,
 		'manifest.json.asc': await sign(text)
 	};
 	const host = {
@@ -147,16 +145,14 @@ describe('check', () => {
 
 	it('refuses a list somebody changed or signed with another key', async () => {
 		const { web, updater } = await setup();
-		const good = web['manifest.json'];
-		web['manifest.json'] = good.replace(sha256, '0'.repeat(64));
+		const good = web['manifest.json.asc'];
+		web['manifest.json.asc'] = good.replace(sha256, '0'.repeat(64));
 		expect(await updater.check()).toMatchObject({ ok: false, error: /aren’t signed by fr5a/ });
 
 		const other = await pgp.generateKey({ userIDs: [{ name: 'other' }], format: 'object' });
-		web['manifest.json'] = good;
 		web['manifest.json.asc'] = await pgp.sign({
-			message: await pgp.createMessage({ binary: new TextEncoder().encode(good) }),
-			signingKeys: other.privateKey,
-			detached: true
+			message: await pgp.readCleartextMessage({ cleartextMessage: good }),
+			signingKeys: other.privateKey
 		});
 		expect(await updater.check()).toMatchObject({ ok: false, error: /aren’t signed by fr5a/ });
 	});
@@ -164,7 +160,7 @@ describe('check', () => {
 	it('says so when there is nothing there yet, or no network', async () => {
 		const { web, updater } = await setup();
 		// What a web app's host answers for an address it doesn't know.
-		web['manifest.json'] = web['manifest.json.asc'] = '<!doctype html>';
+		web['manifest.json.asc'] = '<!doctype html>';
 		expect(await updater.check()).toMatchObject({ ok: false, error: /aren’t available now/ });
 		const offline = await setup({}, { text: () => Promise.reject(new Error('net::ERR')) });
 		expect(await offline.updater.check()).toMatchObject({ ok: false, error: /Can’t reach/ });

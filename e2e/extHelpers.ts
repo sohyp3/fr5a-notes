@@ -31,12 +31,11 @@ export async function officialFolder(
 	const index = JSON.stringify({ schema: 1, extensions: [{ ...entry, sha256 }] });
 	// Made for these tests; nothing real is signed with it.
 	const armoredKey = fixture('update-key.test-private.asc');
-	const signature = await pgp.sign({
-		message: await pgp.createMessage({ binary: new TextEncoder().encode(index) }),
-		signingKeys: await pgp.readPrivateKey({ armoredKey }),
-		detached: true
+	const signed = await pgp.sign({
+		message: await pgp.createCleartextMessage({ text: index }),
+		signingKeys: await pgp.readPrivateKey({ armoredKey })
 	});
-	return { 'index.json': index, 'index.json.asc': signature as string, [url]: pkg };
+	return { 'index.json': index, 'index.json.asc': signed, [url]: pkg };
 }
 
 export async function desktopPage(browser: Browser): Promise<Page> {

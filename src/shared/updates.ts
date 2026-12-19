@@ -2,10 +2,10 @@ import { compareVersions } from './extPackage';
 import { getSigned, unavailable, type Fetch, type Pgp } from './signed';
 
 /**
- * The app's own updates. A web folder (`FR5A_UPDATE_URL`, plain files) holds the newest release,
- * `manifest.json` describing it, and `manifest.json.asc`: the list's signature by the key the app
- * was built with (`FR5A_UPDATE_PUBKEY`). Only a file that list names is installed, and only with the
- * hash it gives, so nobody can slip one in through the web server. `scripts/release.ts` makes it.
+ * The app's own updates. A web folder (`FR5A_UPDATE_URL`, plain files) holds the newest release and
+ * `manifest.json.asc`, the list describing it, signed by the key the app was built with
+ * (`FR5A_UPDATE_PUBKEY`). Only a file that list names is installed, and only with the hash it
+ * gives, so nobody can slip one in through the web server. `scripts/release.ts` makes it.
  */
 
 /** Ways the app is installed that it can replace by itself. */

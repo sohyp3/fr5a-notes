@@ -4,7 +4,7 @@ import path from 'node:path';
 import * as pgp from 'openpgp';
 import { describe, expect, it } from 'vitest';
 import { updateKey, updateUrl } from '../../build-info';
-import { isSigned } from './signed';
+import { openSigned } from './signed';
 import { parseRelease, updateFor } from './updates';
 
 const sha256 = 'ab'.repeat(32);
@@ -56,24 +56,27 @@ describe('updateFor', () => {
 	});
 });
 
-describe('isSigned', () => {
-	it('takes exactly the signed text, whatever the clock says', async () => {
+describe('openSigned', () => {
+	it('gives exactly the signed text, whatever the clock says', async () => {
 		const made = await pgp.generateKey({ userIDs: [{ name: 'test' }], format: 'object' });
 		const key = made.publicKey.armor();
-		const text = '{"é": 1}\n';
+		// A line that starts with a dash is escaped in the file.
+		const text = '{\n\t"é": 1,\n- "b": 2\n}';
 		const sign = async (date?: Date) =>
 			pgp.sign({
-				message: await pgp.createMessage({ binary: new TextEncoder().encode(text) }),
+				message: await pgp.createCleartextMessage({ text }),
 				signingKeys: made.privateKey,
-				detached: true,
 				date
 			});
-		expect(await isSigned(pgp, text, await sign(), key)).toBe(true);
+		const signed = await sign();
+		expect(await openSigned(pgp, signed, key)).toBe(text);
+		// As a web server or an editor on Windows may send it.
+		expect(await openSigned(pgp, signed.replace(/\r?\n/g, '\r\n'), key)).toBe(text);
 		// Seen from a device whose clock is a day behind.
-		expect(await isSigned(pgp, text, await sign(new Date(Date.now() + 864e5)), key)).toBe(true);
-		expect(await isSigned(pgp, `${text} `, await sign(), key)).toBe(false);
-		expect(await isSigned(pgp, text, 'nope', key)).toBe(false);
-		expect(await isSigned(pgp, text, await sign(), '')).toBe(false);
+		expect(await openSigned(pgp, await sign(new Date(Date.now() + 864e5)), key)).toBe(text);
+		expect(await openSigned(pgp, signed.replace('1', '2'), key)).toBeNull();
+		expect(await openSigned(pgp, text, key)).toBeNull();
+		expect(await openSigned(pgp, signed, '')).toBeNull();
 	});
 });
 
