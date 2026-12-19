@@ -11,6 +11,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(FileTimesPlugin.class);
         registerPlugin(PdfExportPlugin.class);
         registerPlugin(HomeWidgetPlugin.class);
+        registerPlugin(ApkInstallerPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }

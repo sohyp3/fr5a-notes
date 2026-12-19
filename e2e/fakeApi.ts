@@ -92,6 +92,18 @@ function fakeApi(): void {
 	)}`;
 	const secrets: Record<string, string> = {};
 	(window as unknown as { __meta: typeof metaFiles }).__meta = metaFiles;
+	/** What updates a test lets the app find, and how far it got (e2e/updates.spec.ts). */
+	const fakeUpdate = () =>
+		(
+			window as unknown as {
+				__update: {
+					check: unknown;
+					installs?: number;
+					finish?: (result: unknown) => void;
+					progress?: (done: number) => void;
+				};
+			}
+		).__update;
 	// Every model request (url, headers, body), oldest first.
 	(window as unknown as { __llm: unknown[] }).__llm = [];
 	// Every httpFetch URL (model lists, models.dev, web tools), oldest first.
@@ -770,6 +782,21 @@ function fakeApi(): void {
 			return () => syncDoneListeners.delete(cb);
 		},
 		onNotesChanged: noop,
+		// The app's own updates, only when a test sets `window.__update`.
+		...((window as unknown as { __update?: object }).__update
+			? {
+					canUpdate: async () => true,
+					checkUpdate: async () => fakeUpdate().check,
+					installUpdate: async () => {
+						fakeUpdate().installs = (fakeUpdate().installs ?? 0) + 1;
+						return new Promise((resolve) => (fakeUpdate().finish = resolve));
+					},
+					onUpdateProgress: (cb: (done: number) => void) => {
+						fakeUpdate().progress = cb;
+						return () => {};
+					}
+				}
+			: {}),
 		listExtensions: async () => {
 			syncFakeInstalled();
 			return Object.values(extStore)

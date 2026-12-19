@@ -1,5 +1,5 @@
 import { compareVersions } from './extPackage';
-import { unavailable } from './signed';
+import { getSigned, unavailable, type Fetch, type Pgp } from './signed';
 
 /**
  * The app's own updates. A web folder (`FR5A_UPDATE_URL`, plain files) holds the newest release,
@@ -82,6 +82,18 @@ export function parseRelease(text: string, app: string): Release {
 		notes: typeof notes === 'string' ? notes.trim() : '',
 		files
 	};
+}
+
+/** What the folder offers now, once its signature and app are right. */
+export async function newestRelease(
+	fetch: Fetch,
+	from: { url: string; key: string; app: string },
+	pgp: () => Promise<Pgp>
+): Promise<Release> {
+	return parseRelease(
+		await getSigned(fetch, `${from.url}/${RELEASE_FILE}`, WHAT, from.key, pgp),
+		from.app
+	);
 }
 
 /** The file that brings this install to a newer version, if the release has one. */

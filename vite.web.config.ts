@@ -29,6 +29,17 @@ export default defineConfig({
 		svelte({
 			compilerOptions: { runes: true }
 		}),
-		cspConnect()
+		cspConnect(),
+		{
+			// An open page compares itself with this one (lib/platform/updates.ts).
+			name: 'version-json',
+			generateBundle() {
+				this.emitFile({
+					type: 'asset',
+					fileName: 'version.json',
+					source: `{"version":${buildInfo().__APP_VERSION__}}\n`
+				});
+			}
+		}
 	]
 });

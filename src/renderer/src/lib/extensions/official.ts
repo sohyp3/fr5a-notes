@@ -5,10 +5,13 @@ import {
 	MAX_EXT_BYTES,
 	parseExtPackage
 } from '../../../../shared/extPackage';
-import type { HttpRequest, HttpResponse } from '../../../../shared/types';
+import { getSigned, getText, unavailable, type Fetch, type Pgp } from '../../../../shared/signed';
 
 /** Where the official extensions are (`FR5A_EXTENSIONS_URL`, build-info.ts); '' = no list. */
 export const OFFICIAL_URL: string = import.meta.env.VITE_FR5A_EXTENSIONS_URL ?? '';
+
+/** The key the list is signed with (`FR5A_UPDATE_PUBKEY`); '' = this build can't tell. */
+export const OFFICIAL_KEY: string = import.meta.env.VITE_FR5A_UPDATE_PUBKEY ?? '';
 
 /** One extension in the official list (`<OFFICIAL_URL>/index.json`). */
 export interface OfficialExt {
@@ -23,7 +26,7 @@ export interface OfficialExt {
 	sha256: string;
 }
 
-type Fetch = (req: HttpRequest) => Promise<HttpResponse>;
+const WHAT = 'the extensions';
 
 const VERSION_RE = /^\d+\.\d+\.\d+$/;
 const FILE_RE = /^[a-z0-9][a-z0-9.-]*\.fr5ax$/;
@@ -63,30 +66,26 @@ export function parseOfficialList(text: string, base: string): OfficialExt[] {
 	});
 }
 
-async function get(fetch: Fetch, url: string, timeoutMs: number): Promise<string> {
-	let res: HttpResponse;
-	try {
-		res = await fetch({ url, timeoutMs, headers: { 'Cache-Control': 'no-cache' } });
-	} catch {
-		throw new Error('Can’t reach the extensions. Check your connection and try again.');
-	}
-	if (res.status !== 200) throw new Error('The extensions aren’t available now. Try again later.');
-	return res.body;
-}
-
-/** Asks for the list; only called while Settings → Extensions is open. */
-export async function loadOfficial(fetch: Fetch, base = OFFICIAL_URL): Promise<OfficialExt[]> {
-	const text = await get(fetch, `${base}/index.json`, 15_000);
+/** Asks for the list, and makes sure it's fr5a's own when this build has the key. */
+export async function loadOfficial(
+	fetch: Fetch,
+	base = OFFICIAL_URL,
+	key = OFFICIAL_KEY
+): Promise<OfficialExt[]> {
+	const url = `${base}/index.json`;
+	const text = key
+		? await getSigned(fetch, url, WHAT, key, () => import('openpgp/lightweight') as Promise<Pgp>)
+		: await getText(fetch, url, WHAT);
 	try {
 		return parseOfficialList(text, base);
 	} catch {
-		throw new Error('The extensions aren’t available now. Try again later.');
+		throw unavailable(WHAT);
 	}
 }
 
 /** Downloads one and makes sure it is what the list says it is. */
 export async function downloadOfficial(fetch: Fetch, ext: OfficialExt): Promise<ExtPackageFile> {
-	const text = await get(fetch, ext.url, 60_000);
+	const text = await getText(fetch, ext.url, WHAT, 60_000);
 	const bytes = new TextEncoder().encode(text);
 	const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
 	const hex = [...hash].map((b) => b.toString(16).padStart(2, '0')).join('');

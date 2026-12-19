@@ -7,6 +7,7 @@
 		getAiAccess,
 		installNow,
 		loadErrors,
+		onInstalledChanged,
 		reload,
 		setAiAccess,
 		setEnabled,
@@ -16,6 +17,7 @@
 	import {
 		downloadOfficial,
 		loadOfficial,
+		OFFICIAL_KEY,
 		OFFICIAL_URL,
 		officialState,
 		type OfficialExt
@@ -24,6 +26,7 @@
 	import { getAppState } from '../stores/app.svelte';
 	import ActionMenu, { type MenuItem } from './ActionMenu.svelte';
 	import Icon from './Icon.svelte';
+	import Toggle from './Toggle.svelte';
 
 	const TRUST_BODY =
 		'Extensions run inside fr5a and can read and change all your notes, including encrypted ones while unlocked. Only install files you trust.';
@@ -65,6 +68,8 @@
 	onMount(() => {
 		void refreshList();
 		if (OFFICIAL_URL) void refreshOfficial();
+		// One may update by itself meanwhile.
+		return onInstalledChanged(() => void refreshList());
 	});
 
 	/** Put a checked package on this device and say how it went. */
@@ -363,6 +368,21 @@
 
 	{#if OFFICIAL_URL}
 		<h3 id="official-exts">Official extensions</h3>
+		{#if OFFICIAL_KEY}
+			<div class="row">
+				<div class="label">
+					<span class="name">Update automatically</span>
+					<span class="desc"
+						>Not while one is open. One that asks for new permissions waits for you here.</span
+					>
+				</div>
+				<Toggle
+					on={app.settings.updateExtensions}
+					label="Update extensions automatically"
+					onflip={() => app.updateSettings({ updateExtensions: !app.settings.updateExtensions })}
+				/>
+			</div>
+		{/if}
 		{#if officialError}
 			<p class="empty" role="status">{officialError}</p>
 			<div class="actions retry">

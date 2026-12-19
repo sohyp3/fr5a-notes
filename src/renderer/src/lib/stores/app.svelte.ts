@@ -207,6 +207,12 @@ export interface Settings {
 	hiddenFolders: string[];
 	/** Notes folders that sync by themselves, or not; one that isn't listed was never asked about. */
 	autoSync: Record<string, boolean>;
+	/** Look for new versions of the app in the background (lib/updates.svelte.ts). */
+	checkUpdates: boolean;
+	/** The version whose "is ready" strip was closed. */
+	closedUpdate: string;
+	/** Official extensions update by themselves (extensions/autoUpdate.ts). */
+	updateExtensions: boolean;
 }
 
 const DEFAULT_SETTINGS: Settings = {
@@ -230,7 +236,10 @@ const DEFAULT_SETTINGS: Settings = {
 	autoLockMinutes: 15,
 	aiReadsEncrypted: true,
 	hiddenFolders: [],
-	autoSync: {}
+	autoSync: {},
+	checkUpdates: true,
+	closedUpdate: '',
+	updateExtensions: true
 };
 
 const clampWidth = (pane: PaneName, px: number) =>

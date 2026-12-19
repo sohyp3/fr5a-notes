@@ -52,6 +52,7 @@ import {
 	type StorageResult
 } from '../../../../shared/storageMigration';
 import type { PlatformApi } from './types';
+import { updateApi } from './updates';
 import type {
 	ExtPackageFile,
 	InstalledExt,
@@ -971,8 +972,29 @@ export function createCapacitorPlatform(): PlatformApi {
 		});
 	});
 
+	async function httpFetch(req: HttpRequest): Promise<HttpResponse> {
+		if (web) return webRequest(req, new AbortController());
+		if (!/^https?:\/\//i.test(req.url))
+			throw new Error(`Only http(s) URLs are allowed: ${req.url}`);
+		const timeout = req.timeoutMs ?? 120_000;
+		const res = await CapacitorHttp.request({
+			url: req.url,
+			method: req.method ?? (req.body ? 'POST' : 'GET'),
+			headers: req.headers ?? {},
+			data: capBody(req),
+			responseType: 'text',
+			connectTimeout: timeout,
+			readTimeout: timeout
+		});
+		const headers: Record<string, string> = {};
+		for (const [k, v] of Object.entries(res.headers ?? {})) headers[k.toLowerCase()] = String(v);
+		const body = typeof res.data === 'string' ? res.data : JSON.stringify(res.data ?? '');
+		return { status: res.status, headers, body };
+	}
+
 	return {
 		...widget,
+		...updateApi(httpFetch),
 		platform: Capacitor.getPlatform(),
 		conflictsInline: true,
 
@@ -1204,25 +1226,7 @@ export function createCapacitorPlatform(): PlatformApi {
 
 		// Native HTTP: no CORS, but no streaming either — the harness parses the
 		// buffered body (SSE included) in one go. Web: the browser's fetch, streamed.
-		async httpFetch(req): Promise<HttpResponse> {
-			if (web) return webRequest(req, new AbortController());
-			if (!/^https?:\/\//i.test(req.url))
-				throw new Error(`Only http(s) URLs are allowed: ${req.url}`);
-			const timeout = req.timeoutMs ?? 120_000;
-			const res = await CapacitorHttp.request({
-				url: req.url,
-				method: req.method ?? (req.body ? 'POST' : 'GET'),
-				headers: req.headers ?? {},
-				data: capBody(req),
-				responseType: 'text',
-				connectTimeout: timeout,
-				readTimeout: timeout
-			});
-			const headers: Record<string, string> = {};
-			for (const [k, v] of Object.entries(res.headers ?? {})) headers[k.toLowerCase()] = String(v);
-			const body = typeof res.data === 'string' ? res.data : JSON.stringify(res.data ?? '');
-			return { status: res.status, headers, body };
-		},
+		httpFetch,
 
 		...(web
 			? {

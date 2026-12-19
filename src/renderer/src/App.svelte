@@ -23,6 +23,7 @@
 	import PromptDialog from './lib/components/PromptDialog.svelte';
 	import MoveDialog from './lib/components/MoveDialog.svelte';
 	import Notice from './lib/components/Notice.svelte';
+	import UpdateStrip from './lib/components/UpdateStrip.svelte';
 	import ConflictWindow from './lib/components/ConflictWindow.svelte';
 	import Resizer from './lib/components/Resizer.svelte';
 	import { isMobile } from './lib/platform';
@@ -715,6 +716,7 @@
 
 <div class={['app', { zen: app.zen, resizing: app.resizing }]}>
 	<TitleBar sidebarVisible={sidebarShown} {unified} onSidebarToggle={toggleNavigation} />
+	{#if app.booted}<UpdateStrip />{/if}
 	<div class={['stage', { 'nav-bottom': phone }]}>
 		{#if app.booted && ShellNav}
 			<!-- One instance first in the DOM for both placements, so rotation keeps its state. -->

@@ -2,10 +2,9 @@ import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream, promises as fs } from 'node:fs';
 import path from 'node:path';
-import { getSigned, type Fetch } from '../shared/signed';
+import type { Fetch } from '../shared/signed';
 import {
-	parseRelease,
-	RELEASE_FILE,
+	newestRelease,
 	updateFor,
 	type ReleaseFile,
 	type ReleaseKind,
@@ -98,15 +97,7 @@ export function createUpdater(host: UpdaterHost): Updater {
 		const as = await installedAs();
 		if (!as) return { ok: true, found: null };
 		try {
-			const list = `${host.url}/${RELEASE_FILE}`;
-			const text = await getSigned(
-				host.text,
-				list,
-				'the updates',
-				host.key,
-				() => import('openpgp')
-			);
-			const release = parseRelease(text, host.app);
+			const release = await newestRelease(host.text, host, () => import('openpgp'));
 			next = updateFor(release, as, host.version);
 			if (next) return { ok: true, found: { version: release.version, notes: release.notes } };
 			// Up to date: what the last update left behind can go.
@@ -190,7 +181,8 @@ export function createUpdater(host: UpdaterHost): Updater {
 
 	async function installPackage(file: ReleaseFile, as: 'pacman' | 'deb'): Promise<UpdateResult> {
 		const at = path.join(host.dir, file.name);
-		if (!(await isHere(file, at))) {
+		if (await isHere(file, at)) host.progress(1);
+		else {
 			await fs.rm(host.dir, { recursive: true, force: true });
 			await fs.mkdir(host.dir, { recursive: true, mode: 0o700 });
 			await get(file, at);

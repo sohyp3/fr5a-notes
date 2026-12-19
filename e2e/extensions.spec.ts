@@ -1,8 +1,7 @@
 import { expect, test } from '@playwright/test';
-import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { desktopPage, layoutOf, openExtensionsSettings } from './extHelpers';
+import { desktopPage, layoutOf, officialFolder, openExtensionsSettings } from './extHelpers';
 import { installFakeApi } from './fakeApi';
 
 const helloFixturePath = resolve(import.meta.dirname, 'fixtures/hello.fr5ax');
@@ -231,18 +230,6 @@ for (const kind of ['phone', 'desktop'] as const) {
 	});
 }
 
-/** The official extensions' web folder with one version of Hello in it. */
-function officialFolder(version: string): Record<string, string> {
-	const pkg = JSON.stringify({ ...helloPkg, manifest: { ...helloPkg.manifest, version } });
-	const url = `hello-${version}.fr5ax`;
-	const sha256 = createHash('sha256').update(pkg).digest('hex');
-	const entry = { id: 'hello', name: 'Hello', version, api: 1, description: 'Says hello', url };
-	return {
-		'index.json': JSON.stringify({ schema: 1, extensions: [{ ...entry, sha256 }] }),
-		[url]: pkg
-	};
-}
-
 for (const kind of ['phone', 'desktop'] as const) {
 	test(`${kind}: official extensions install and update with one press`, async ({
 		page: phonePage,
@@ -268,26 +255,38 @@ for (const kind of ['phone', 'desktop'] as const) {
 		await expect(settings).toContainText('The extensions aren’t available now.');
 		await expect(settings.getByRole('button', { name: 'Install from file…' })).toBeEnabled();
 
-		await serve(officialFolder('1.0.0'));
+		await serve(await officialFolder('1.0.0'));
 		await settings.getByRole('button', { name: 'Try again' }).click();
 		const list = settings.getByRole('list', { name: 'Official extensions' });
 		await expect(list.getByRole('listitem')).toHaveCount(1);
 		await expect(list).toContainText('Says hello');
 
+		// A list somebody changed isn't fr5a's.
+		const folder = await officialFolder('1.0.0');
+		await serve({ ...folder, 'index.json': folder['index.json'].replace('Says', 'Shouts') });
+		await settings.getByRole('button', { name: 'Close settings' }).click();
+		await expect(settings).toHaveCount(0);
+		await openExtensionsSettings(page, kind);
+		await expect(settings).toContainText('aren’t signed by fr5a');
+		await serve(folder);
+		await settings.getByRole('button', { name: 'Try again' }).click();
+		await expect(list.getByRole('listitem')).toHaveCount(1);
+
 		// A damaged download installs nothing.
-		await serve({ ...officialFolder('1.0.0'), 'hello-1.0.0.fr5ax': '{}' });
+		await serve({ ...(await officialFolder('1.0.0')), 'hello-1.0.0.fr5ax': '{}' });
 		await list.getByRole('button', { name: 'Install Hello' }).click();
 		await expect(page.locator('.notice.error')).toContainText('The download of Hello is damaged.');
 		await expect(settings).toContainText('No extensions installed.');
 
-		await serve(officialFolder('1.0.0'));
+		await serve(await officialFolder('1.0.0'));
 		await list.getByRole('button', { name: 'Install Hello' }).click();
 		await expect(page.locator('.notice')).toContainText('Installed Hello');
 		await expect(settings.getByRole('switch', { name: 'Hello' })).toBeChecked();
 		await expect(settings).toContainText('You have them all, up to date.');
 
 		// A newer version is offered the next time the page opens.
-		await serve(officialFolder('1.1.0'));
+		await settings.getByRole('switch', { name: 'Update extensions automatically' }).click();
+		await serve(await officialFolder('1.1.0'));
 		await settings.getByRole('button', { name: 'Close settings' }).click();
 		await expect(settings).toHaveCount(0);
 		await openExtensionsSettings(page, kind);

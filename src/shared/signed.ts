@@ -1,7 +1,7 @@
 import type { HttpRequest, HttpResponse } from './types';
 
 export type Fetch = (req: HttpRequest) => Promise<HttpResponse>;
-type Pgp = typeof import('openpgp');
+export type Pgp = typeof import('openpgp');
 
 /** The text at `url`, always fresh. `what` names it in a message to show ("the updates"). */
 export async function getText(

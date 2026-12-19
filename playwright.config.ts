@@ -13,7 +13,10 @@ export default defineConfig({
 		url: 'http://localhost:5199',
 		reuseExistingServer: false,
 		// Answered by the fake API (`window.__official`).
-		env: { FR5A_EXTENSIONS_URL: 'https://ext.example' }
+		env: {
+			FR5A_EXTENSIONS_URL: 'https://ext.example',
+			FR5A_UPDATE_PUBKEY: './e2e/fixtures/update-key.pub.asc'
+		}
 	},
 	projects: [
 		{

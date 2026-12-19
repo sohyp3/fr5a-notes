@@ -33,7 +33,8 @@ import {
 	type AppExtension,
 	type ExtensionSidePanel,
 	type ExtensionToolRuntime,
-	type ExtensionView
+	type ExtensionView,
+	type MountFn
 } from './registry';
 
 const REFRESH_DEBOUNCE_MS = 300;
@@ -518,6 +519,28 @@ function validateDefinition(raw: unknown, extId: string): ExtDefinition {
 	return raw as ExtDefinition;
 }
 
+/** How many of an extension's screens are mounted (`manifest.id` -> count). */
+// eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, never read reactively
+const mounted = new Map<string, number>();
+
+/** One of its screens is open, or kept running behind another (a timer). */
+export const isOnScreen = (id: string): boolean => !!mounted.get(id);
+
+/** `mount`, counted while it lasts. */
+function counted<A extends unknown[]>(
+	id: string,
+	mount: (...args: A) => void | (() => void)
+): (...args: A) => () => void {
+	return (...args) => {
+		const destroy = mount(...args);
+		mounted.set(id, (mounted.get(id) ?? 0) + 1);
+		return () => {
+			mounted.set(id, (mounted.get(id) ?? 1) - 1);
+			if (typeof destroy === 'function') destroy();
+		};
+	};
+}
+
 /** Convert an installed extension's `ExtDefinition` into a host `AppExtension`. */
 export function toAppExtension(
 	manifest: ExtManifest,
@@ -528,6 +551,7 @@ export function toAppExtension(
 	ai: { blocked?: () => readonly string[]; access?: () => ExtAiAccess } = {}
 ): AppExtension {
 	const prefix = `ext.${manifest.id}`;
+	const count = (mount: MountFn) => counted(manifest.id, mount);
 	const extTools = validateExtTools(def.tools ?? [], manifest.id);
 	const chatViews = def.chatViews ?? {};
 	const views: ExtensionView[] = [];
@@ -545,7 +569,7 @@ export function toAppExtension(
 			label: v.label,
 			icon: resolveExtIcon(v.icon),
 			...(sidePanelId ? { sidePanelId } : {}),
-			mount: (el) => v.mount(el, host)
+			mount: count((el) => v.mount(el, host))
 		});
 		if (autoSideId) {
 			const sideFn = v.sideMount ?? v.mount;
@@ -555,7 +579,7 @@ export function toAppExtension(
 				icon: resolveExtIcon(v.icon),
 				...(v.sideWidth ? { width: v.sideWidth } : {}),
 				viewId,
-				mount: (el) => sideFn(el, host)
+				mount: count((el) => sideFn(el, host))
 			});
 		}
 	}
@@ -567,7 +591,7 @@ export function toAppExtension(
 			icon: resolveExtIcon(p.icon),
 			...(p.width ? { width: p.width } : {}),
 			...(p.viewId ? { viewId: `${prefix}.${p.viewId}` } : {}),
-			mount: (el) => p.mount(el, host)
+			mount: count((el) => p.mount(el, host))
 		});
 	}
 
@@ -580,7 +604,7 @@ export function toAppExtension(
 			label: s.label,
 			icon: resolveExtIcon(s.icon),
 			desc: s.desc,
-			mount: (el) => s.mount(el, host)
+			mount: count((el) => s.mount(el, host))
 		})),
 		...(def.modes?.length
 			? {
@@ -626,7 +650,7 @@ export function toAppExtension(
 		chatViews: Object.fromEntries(
 			Object.entries(chatViews).map(([name, mount]) => [
 				name,
-				(el: HTMLElement, data: unknown) => mount(el, data, host)
+				counted(manifest.id, (el: HTMLElement, data: unknown) => mount(el, data, host))
 			])
 		),
 		activate: () => {
