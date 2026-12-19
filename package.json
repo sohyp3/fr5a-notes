@@ -1,7 +1,7 @@
 {
 	"name": "fr5a-notes",
 	"private": true,
-	"version": "0.6.0",
+	"version": "0.7.0",
 	"type": "module",
 	"description": "fr5a — Best md based note taking app, with great ai harness built in",
 	"license": "AGPL-3.0-only",
@@ -30,6 +30,8 @@
 		"dist:aur": "bun run dist:linux && bash packaging/build-arch.sh",
 		"dist:win": "electron-vite build && electron-builder --win",
 		"dist:mac": "electron-vite build && electron-builder --mac",
+		"release": "bun scripts/release.ts",
+		"release:key": "bun scripts/release-key.ts",
 		"build:web": "vite build -c vite.web.config.ts",
 		"dev:web": "vite -c vite.web.config.ts --port 5198",
 		"build:android": "vite build -c vite.android.config.ts && cap sync android",
