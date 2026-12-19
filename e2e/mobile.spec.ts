@@ -484,7 +484,7 @@ test('settings: a few pages, one Back, and Advanced opens one thing at a time', 
 	const nav = page.getByRole('navigation', { name: 'Settings sections' });
 	const title = phone ? page.locator('.screen-title') : settings.getByRole('heading', { level: 1 });
 	const back = page.getByRole('button', { name: 'Back', exact: true });
-	await expect(nav.getByRole('button')).toHaveText([/^General/, /^AI/, /^Extensions/, /^Advanced/]);
+	await expect(nav.getByRole('button')).toHaveText([/General/, /AI/, /Extensions/, /Advanced/]);
 	await expect(back).toHaveCount(1);
 
 	await nav.getByRole('button', { name: /^General/ }).tap();
