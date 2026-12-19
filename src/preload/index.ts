@@ -3,6 +3,7 @@ import { Channels } from '../shared/types';
 import type { ExtPackageFile, InstalledExt } from '../shared/extApi';
 import { EXT_ID_RE, isValidExtFileName } from '../shared/extPackage';
 import type { StoragePlan, StorageResult } from '../shared/storageMigration';
+import type { UpdateCheck, UpdateResult } from '../shared/updates';
 import type {
 	ConflictFile,
 	GitChange,
@@ -195,6 +196,16 @@ const api = {
 		const listener = () => cb();
 		ipcRenderer.on(Channels.syncDone, listener);
 		return () => ipcRenderer.off(Channels.syncDone, listener);
+	},
+
+	// The app's own updates (main/updater.ts).
+	canUpdate: (): Promise<boolean> => ipcRenderer.invoke(Channels.updateCan),
+	checkUpdate: (): Promise<UpdateCheck> => ipcRenderer.invoke(Channels.updateCheck),
+	installUpdate: (): Promise<UpdateResult> => ipcRenderer.invoke(Channels.updateInstall),
+	onUpdateProgress: (cb: (done: number) => void): (() => void) => {
+		const listener = (_e: unknown, done: number) => cb(done);
+		ipcRenderer.on(Channels.updateProgress, listener);
+		return () => ipcRenderer.off(Channels.updateProgress, listener);
 	},
 
 	/** Subscribe to index changes; returns an unsubscribe fn. */

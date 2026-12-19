@@ -18,6 +18,7 @@ import { workspaceChanges } from './gitChanges';
 import { findNestedRepos } from './repos';
 import { flushBeforeClose } from './closeGuard';
 import { createExtensionStore, type ExtensionStore } from './extensions';
+import { createUpdater, runCommand } from './updater';
 import type { ExtPackageFile } from '../shared/extApi';
 import { Channels } from '../shared/types';
 import type { HttpRequest, NoteMeta, StateKey } from '../shared/types';
@@ -521,6 +522,28 @@ function registerIpc(extStore: ExtensionStore): void {
 		await fs.writeFile(picked.filePath, String(text), 'utf8');
 		return 'saved';
 	});
+	// The app's own updates, from the folder this build was given (none: nothing is ever asked for).
+	const updater = createUpdater({
+		url: import.meta.env.VITE_FR5A_UPDATE_URL ?? '',
+		key: import.meta.env.VITE_FR5A_UPDATE_PUBKEY ?? '',
+		app: __APP_ID__,
+		package: __APP_PACKAGE__,
+		version: __APP_VERSION__,
+		execPath: process.execPath,
+		env: process.env,
+		dir: path.join(app.getPath('userData'), 'updates'),
+		text: http.fetch,
+		download: (url, signal) => net.fetch(url, { signal, cache: 'no-store' }),
+		run: runCommand,
+		restart: (execPath) => {
+			app.relaunch({ execPath });
+			app.quit();
+		},
+		progress: (done) => mainWindow?.webContents.send(Channels.updateProgress, done)
+	});
+	ipc.handle(Channels.updateCan, () => updater.can());
+	ipc.handle(Channels.updateCheck, () => updater.check());
+	ipc.handle(Channels.updateInstall, () => updater.install());
 	// Read-only git status of the notes (root + nested repos), for the Changes view.
 	ipc.handle(Channels.gitChanges, async () => {
 		const r = fileService?.root;

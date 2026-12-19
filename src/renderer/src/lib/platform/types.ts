@@ -14,6 +14,7 @@ import type {
 	TagNode
 } from '../../../../shared/types';
 import type { StoragePlan, StorageResult } from '../../../../shared/storageMigration';
+import type { UpdateCheck, UpdateResult } from '../../../../shared/updates';
 import type {
 	ExtPackageFile,
 	InstalledExt,
@@ -208,6 +209,17 @@ export interface PlatformApi {
 	onSyncConflict(cb: (files: ConflictFile[]) => void): () => void;
 	onSyncDone(cb: () => void): () => void;
 	onNotesChanged(cb: () => void): () => void;
+
+	/**
+	 * The app's own updates (shared/updates.ts; absent on iOS). `canUpdate`: this build has an
+	 * updates folder and this install can replace itself. `installUpdate` gets what the last check
+	 * found and puts it in place; the app then restarts (Android: the system's installer opens).
+	 */
+	canUpdate?(): Promise<boolean>;
+	checkUpdate?(): Promise<UpdateCheck>;
+	installUpdate?(): Promise<UpdateResult>;
+	/** How much of the update is downloaded, 0 to 1. */
+	onUpdateProgress?(cb: (done: number) => void): () => void;
 
 	/** Installed extensions stored on this device (absent on hosts that cannot install). */
 	listExtensions?(): Promise<InstalledExt[]>;

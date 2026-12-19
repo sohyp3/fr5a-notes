@@ -256,9 +256,15 @@ export const Channels = {
 	extRemove: 'ext:remove',
 	/** Save a text file the user exports (save dialog, default ~/Downloads). */
 	fileSave: 'file:save',
+	// The app's own updates (main/updater.ts).
+	updateCan: 'update:can',
+	updateCheck: 'update:check',
+	updateInstall: 'update:install',
 	// main -> renderer push
 	/** A streamed HTTP body chunk: (requestId, text). */
 	httpChunk: 'http:chunk',
+	/** How much of an update is downloaded, 0 to 1. */
+	updateProgress: 'update:progress',
 	notesChanged: 'notes:changed',
 	/** A pull stopped on conflicts; payload is ConflictFile[]. */
 	syncConflict: 'sync:conflict',

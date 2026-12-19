@@ -21,6 +21,7 @@ function isExternal(id: string): boolean {
 
 export default defineConfig({
 	main: {
+		define: buildInfo(),
 		build: {
 			rollupOptions: {
 				external: isExternal,
