@@ -2786,9 +2786,9 @@ test('desktop: dividers draw by kind; highlights mark a line or a stretch, in co
 
 	// Off in Settings: the comments are plain text again.
 	await sidebar(page).getByRole('button', { name: 'Settings', exact: true }).click();
-	await page.getByRole('button', { name: /^Editor/ }).click();
+	await openSection(page, 'Editor');
 	await page.getByRole('switch', { name: 'Highlights' }).click();
-	await page.keyboard.press('Escape');
+	await closeSettings(page);
 	await expect(page.locator('.md-mark')).toHaveCount(0);
 	await expect(
 		page.locator('.ProseMirror p', { hasText: '<!-- highlight: 9-14 -->' })
@@ -2887,9 +2887,9 @@ test('desktop: toolbar buttons move between the bar and its menu', async ({ brow
 
 	// Reset puts everything back.
 	await sidebar(page).getByRole('button', { name: 'Settings', exact: true }).click();
-	await page.getByRole('button', { name: /^Toolbar/ }).click();
+	await openSection(page, 'Toolbar');
 	await page.getByRole('button', { name: 'Reset', exact: true }).click();
-	await page.keyboard.press('Escape');
+	await closeSettings(page);
 	await expect(head.getByRole('button', { name: 'Toggle pin' })).toBeVisible();
 	await expect(head.getByRole('button', { name: 'Insert', exact: true })).toBeVisible();
 	await expect(head.getByRole('button', { name: 'Highlight', exact: true })).toHaveCount(0);
