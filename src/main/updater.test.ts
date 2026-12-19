@@ -1,10 +1,11 @@
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import * as pgp from 'openpgp';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createUpdater, installKind, runCommand, type UpdaterHost } from './updater';
+import { createUpdater, installKind, runCommand, startAfter, type UpdaterHost } from './updater';
 
 const URL = 'https://updates.example/app';
 const PACMAN = { code: 0, out: 'fr5a-notes\n', err: '' };
@@ -98,6 +99,20 @@ describe('installKind', () => {
 		expect(await ask(none, env, '/tmp/.mount_Term/fr5a')).toBe('appimage');
 		// Started from a terminal that is an AppImage.
 		expect(await ask(none, env)).toBeNull();
+	});
+});
+
+describe('startAfter', () => {
+	it('waits for the app to close, then starts the new one with the same arguments', async () => {
+		const dir = await fs.mkdtemp(path.join(tmpdir(), 'fr5a-restart-'));
+		const out = path.join(dir, 'out');
+		const old = spawn('/bin/sleep', ['30']);
+		startAfter(old.pid!, '/bin/sh', ['-c', 'printf "%s|" "$@" > "$0"', out, 'a b', '--x']);
+		await new Promise((r) => setTimeout(r, 500));
+		await expect(fs.readFile(out)).rejects.toThrow();
+		old.kill();
+		await vi.waitFor(async () => expect(await fs.readFile(out, 'utf8')).toBe('a b|--x|'), 5000);
+		await fs.rm(dir, { recursive: true });
 	});
 });
 

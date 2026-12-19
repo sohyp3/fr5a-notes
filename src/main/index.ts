@@ -18,7 +18,7 @@ import { workspaceChanges } from './gitChanges';
 import { findNestedRepos } from './repos';
 import { flushBeforeClose } from './closeGuard';
 import { createExtensionStore, type ExtensionStore } from './extensions';
-import { createUpdater, runCommand } from './updater';
+import { createUpdater, runCommand, startAfter } from './updater';
 import type { ExtPackageFile } from '../shared/extApi';
 import { Channels } from '../shared/types';
 import type { HttpRequest, NoteMeta, StateKey } from '../shared/types';
@@ -536,7 +536,7 @@ function registerIpc(extStore: ExtensionStore): void {
 		download: (url, signal) => net.fetch(url, { signal, cache: 'no-store' }),
 		run: runCommand,
 		restart: (execPath) => {
-			app.relaunch({ execPath });
+			startAfter(process.pid, execPath, process.argv.slice(1));
 			app.quit();
 		},
 		progress: (done) => mainWindow?.webContents.send(Channels.updateProgress, done)
