@@ -33,6 +33,7 @@
         "buffer": "^6.0.3",
         "chokidar": "^5.0.0",
         "d3-force": "3.0.0",
+        "diff3": "0.0.3",
         "electron-store": "^11.0.2",
         "isomorphic-git": "^1.42.3",
         "jspreadsheet-ce": "5.0.4",

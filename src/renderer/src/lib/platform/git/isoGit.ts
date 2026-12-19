@@ -12,6 +12,7 @@ import {
 	type SyncResult
 } from '../../../../../shared/types';
 import type { SyncOptions } from '../../../../../shared/multiSync';
+import { mergeDriver } from './mergeDriver';
 
 /**
  * Git sync on top of isomorphic-git, for hosts without a git binary (Android).
@@ -550,6 +551,7 @@ export function createIsoGitSync({
 				abortOnConflict,
 				noUpdateBranch: true,
 				allowUnrelatedHistories: true,
+				mergeDriver,
 				author: await author(),
 				message: `Merge ${REMOTE}/${branch} into ${branch}`
 			});

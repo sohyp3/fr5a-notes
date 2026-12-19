@@ -56,6 +56,29 @@ describe('moving to another remote', () => {
 		expect(git(r.bare, 'for-each-ref')).toBe(before);
 	});
 
+	it('never asks about a .gitignore: the lines of both stay', async () => {
+		write(r.a, '.gitignore', 'private/\n');
+		commit(r.a, 'ignore by hand');
+		write(r.a, '.git/info/attributes', '*.png binary');
+		const sync = createGitSync(r.a);
+		await sync.connect(server, true);
+		// In the background too: there is nothing to choose.
+		expect(await sync.push({ quiet: true })).toEqual({ status: 'ok', sent: true });
+		for (const line of ['private/\n', '.fr5a_trash/\n'])
+			expect(git(server, 'show', 'main:.gitignore')).toContain(line);
+		expect(read(r.a, '.git/info/attributes')).toBe('*.png binary\n.gitignore merge=union\n');
+
+		// Later ones merge the same way, and the rule is written once.
+		const b = r.clone(server, 'b-moved');
+		write(b, '.gitignore', `${read(b, '.gitignore')}from-b/\n`);
+		await createGitSync(b).push();
+		write(r.a, '.gitignore', `${read(r.a, '.gitignore')}from-a/\n`);
+		expect(await sync.push({ quiet: true })).toEqual({ status: 'ok', sent: true });
+		expect(read(r.a, '.gitignore')).toMatch(/from-a\/\n/);
+		expect(read(r.a, '.gitignore')).toMatch(/from-b\/\n/);
+		expect(read(r.a, '.git/info/attributes').match(/union/g)).toHaveLength(1);
+	});
+
 	it('keeps the old history whole when the old remote was ahead of this device', async () => {
 		git(r.b, 'fetch', '--quiet');
 		git(r.b, 'switch', '--quiet', 'sigma');

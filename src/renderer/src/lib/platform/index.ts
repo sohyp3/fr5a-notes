@@ -16,18 +16,27 @@ function selectPlatform(): PlatformApi {
 	throw new Error('fr5a: no platform implementation available for this host');
 }
 
-/** The host itself: note files exactly as they are on disk. */
-export const hostPlatform: PlatformApi = selectPlatform();
-
-// Dev builds log every note write with its caller, so a stray write (one that
-// bumps an unedited note's mtime, or lands in the wrong note) shows who made it.
-if (import.meta.env.DEV) {
-	const write = hostPlatform.writeNote.bind(hostPlatform);
-	hostPlatform.writeNote = (id, ...args) => {
-		console.debug('[writeNote]', id, new Error().stack?.split('\n').slice(2).join('\n'));
-		return write(id, ...args);
+/**
+ * Dev builds log every note write with its caller, so a stray write (one that
+ * bumps an unedited note's mtime, or lands in the wrong note) shows who made it.
+ * It wraps a copy: on desktop the host is the preload's `contextBridge` object,
+ * which is frozen.
+ */
+function withWriteLog(host: PlatformApi): PlatformApi {
+	const write = host.writeNote.bind(host);
+	return {
+		...host,
+		writeNote: (id, ...args) => {
+			console.debug('[writeNote]', id, new Error().stack?.split('\n').slice(2).join('\n'));
+			return write(id, ...args);
+		}
 	};
 }
+
+/** The host itself: note files exactly as they are on disk. */
+export const hostPlatform: PlatformApi = import.meta.env.DEV
+	? withWriteLog(selectPlatform())
+	: selectPlatform();
 
 // The web e2e build only (playwright.web.config.ts): its specs call what no button does.
 if (import.meta.env.VITE_FR5A_E2E === '1')

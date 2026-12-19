@@ -341,4 +341,24 @@ describe('moving to another remote', () => {
 		expect(subjects('server')).toHaveLength(old.length + 3);
 		expect(subjects()).toEqual(old);
 	});
+
+	it('never asks about a .gitignore: the lines of both stay', async () => {
+		const { a, b } = await moving();
+		// No new line at the end: the next one must not end up on the same line.
+		a.write('.gitignore', '# mine\nprivate/');
+		await a.sync.push();
+		await a.sync.connect(SERVER, true);
+		expect(await a.sync.push({ quiet: true })).toEqual({ status: 'ok', sent: true });
+		expect(a.read('.gitignore')).toBe('# mine\nprivate/\n.fr5a_trash/\n');
+		expect(onRemote('.gitignore', 'server')).toBe(a.read('.gitignore'));
+
+		// Later ones merge the same way: both new lines stay, and a removed one is gone.
+		await b.sync.connect(SERVER, true);
+		await b.sync.push();
+		b.write('.gitignore', 'private/\n.fr5a_trash/\nfrom-b/\n');
+		await b.sync.push();
+		a.write('.gitignore', `${a.read('.gitignore')}from-a/\n`);
+		expect(await a.sync.push({ quiet: true })).toEqual({ status: 'ok', sent: true });
+		expect(a.read('.gitignore')).toBe('private/\n.fr5a_trash/\nfrom-a/\nfrom-b/\n');
+	});
 });

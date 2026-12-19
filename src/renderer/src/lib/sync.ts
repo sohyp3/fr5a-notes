@@ -1,5 +1,6 @@
 import type { ConflictFile, ResolveChoice, SyncResponse } from '../../../shared/types';
 import type { PlatformApi } from './platform/types';
+import type { AppState } from './stores/app.svelte';
 
 type SyncError = Extract<SyncResponse, { ok: false }>['error'];
 
@@ -19,7 +20,7 @@ export function syncErrorMessage(error: SyncError): string {
 		case 'no-remote':
 			return 'No git remote is set up for this notes folder.';
 		case 'auth':
-			return 'Authentication failed. Check your SSH key or git credential helper.';
+			return 'Authentication failed. Check the access token or your git login.';
 		case 'network':
 			return 'Could not reach the remote. Check your connection.';
 		case 'busy':
@@ -30,6 +31,21 @@ export function syncErrorMessage(error: SyncError): string {
 			return error.message.split('\n')[0] || 'git failed.';
 	}
 }
+
+/** Where the notes' sync stands, in words (Settings). */
+export function syncStateText(
+	app: Pick<AppState, 'syncing' | 'syncProblem' | 'syncWaits' | 'lastSync'>
+): string {
+	if (app.syncing) return 'Syncing…';
+	if (app.syncProblem) return app.syncProblem;
+	if (app.syncWaits) return 'Some changes aren’t sent yet.';
+	if (app.lastSync === null) return 'Nothing to send.';
+	const at = new Date(app.lastSync).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+	return `Up to date, last synced at ${at}.`;
+}
+
+/** A remote's address as people may see it: without a login someone put in the URL. */
+export const shownRemote = (url: string): string => url.replace(/^(https?:\/\/)[^/]*@/, '$1');
 
 // --- conflict window -------------------------------------------------------
 

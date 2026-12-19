@@ -3,7 +3,7 @@
 	import { getAppState } from '../stores/app.svelte';
 	import { platform } from '../platform';
 	import { isDesktop } from '../platform/desktop';
-	import { syncErrorMessage } from '../sync';
+	import { shownRemote, syncErrorMessage, syncStateText } from '../sync';
 	import EmptyState from './EmptyState.svelte';
 	import Toggle from './Toggle.svelte';
 	import mascotSynced from '$lib/assets/fr5a-synced.png';
@@ -28,18 +28,6 @@
 	onMount(async () => {
 		await app.loadSyncStatus();
 		loaded = true;
-	});
-
-	const status = $derived.by(() => {
-		if (app.syncing) return 'Syncing…';
-		if (app.syncProblem) return app.syncProblem;
-		if (app.syncWaits) return 'Some changes aren’t sent yet.';
-		if (app.lastSync === null) return 'Nothing to send.';
-		const at = new Date(app.lastSync).toLocaleTimeString([], {
-			hour: 'numeric',
-			minute: '2-digit'
-		});
-		return `Up to date, last synced at ${at}.`;
 	});
 
 	function change(): void {
@@ -80,10 +68,7 @@
 	<div class="row">
 		<div class="label">
 			<span class="name">Address</span>
-			<!-- Without a login someone put in the URL. -->
-			<span class="desc">
-				{remote?.replace(/^(https?:\/\/)[^/]*@/, '$1') ?? 'Not connected'}
-			</span>
+			<span class="desc">{remote ? shownRemote(remote) : 'Not connected'}</span>
 		</div>
 		{#if remote && !changing}
 			<button class="btn" onclick={change}>Change…</button>
@@ -93,7 +78,7 @@
 		<div class="row">
 			<div class="label">
 				<span class="name">Status</span>
-				<span class={['desc', { error: app.syncProblem }]}>{status}</span>
+				<span class={['desc', { error: app.syncProblem }]}>{syncStateText(app)}</span>
 			</div>
 			<button class="btn" onclick={() => app.sync()} disabled={app.syncing === 'shown'}>
 				Sync now

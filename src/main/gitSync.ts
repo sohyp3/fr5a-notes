@@ -302,9 +302,11 @@ export function createGitSync(root: string, opts: GitSyncOptions = {}) {
 		if (fresh.length) for (const [p, at] of await commitTimes(fresh, ref)) await setMtime(p, at);
 	}
 
-	async function timesFile(): Promise<string> {
-		return path.resolve(root, (await run(['rev-parse', '--git-path', TIMES_FILE])).stdout.trim());
+	/** Where git keeps `name` for this repo (inside its `.git`). */
+	async function gitPath(name: string): Promise<string> {
+		return path.resolve(root, (await run(['rev-parse', '--git-path', name])).stdout.trim());
 	}
+	const timesFile = () => gitPath(TIMES_FILE);
 
 	async function saveTimes(saved: SavedTimes | null): Promise<void> {
 		const file = await timesFile();
@@ -342,6 +344,15 @@ export function createGitSync(root: string, opts: GitSyncOptions = {}) {
 			'-m',
 			`sync: ${new Date().toISOString()}`
 		]);
+	}
+
+	/** Two versions of a `.gitignore` keep the lines of both: nobody should have to settle one. */
+	async function joinIgnoreFiles(): Promise<void> {
+		const file = await gitPath('info/attributes');
+		const text = await fs.readFile(file, 'utf8').catch(() => '');
+		if (/^\.gitignore\s.*\bmerge\b/m.test(text)) return;
+		await fs.mkdir(path.dirname(file), { recursive: true });
+		await fs.writeFile(file, `${text.replace(/([^\n])$/, '$1\n')}.gitignore merge=union\n`);
 	}
 
 	/**
@@ -389,6 +400,7 @@ export function createGitSync(root: string, opts: GitSyncOptions = {}) {
 		if (await isAncestor(theirsOid, 'HEAD')) return joined();
 		// What was saved while it fetched: git doesn't merge over uncommitted edits.
 		await commitAll();
+		await joinIgnoreFiles();
 		const unrelated = joining ? ['--allow-unrelated-histories'] : [];
 		if (quiet) {
 			const paths = await wouldConflict(theirsOid, unrelated);
