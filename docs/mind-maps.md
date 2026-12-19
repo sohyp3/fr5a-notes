@@ -1,6 +1,6 @@
 # Mind maps
 
-Settings → Links & maps → **Mind maps** (off by default). Mod+G opens the last map you used, the
+Settings → Advanced → Links & maps → **Mind maps** (off by default). Mod+G opens the last map you used, the
 sidebar's **Mind maps** entry opens the list. **Graph (automatic)** — every note, its links and
 tags — is part of **Note links & graph** and stays as it was.
 

@@ -1,3 +1,4 @@
+import { openSection } from './settingsHelpers';
 import { expect, type Browser, type Page } from '@playwright/test';
 import { installFakeApi } from './fakeApi';
 
@@ -31,7 +32,7 @@ export async function installLinkedApi(page: Page): Promise<void> {
 /** Settings → Links & maps: switch a feature on ("Note links & graph" or "Mind maps"). */
 export async function enable(page: Page, feature = 'Note links & graph'): Promise<void> {
 	await page.getByRole('button', { name: 'Settings', exact: true }).click();
-	await page.getByRole('button', { name: /Links & maps/ }).click();
+	await openSection(page, 'Links & maps');
 	const toggle = page.getByRole('switch', { name: feature, exact: true });
 	await toggle.click();
 	await expect(toggle).toHaveAttribute('aria-checked', 'true');

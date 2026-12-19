@@ -6,7 +6,7 @@ import type { LoopOptions } from '../harness/loop';
 import { parseFrontmatter, type FrontValue } from '../harness/frontmatter';
 import type { IconName } from '../icons';
 import type { PlatformApi } from '../platform/types';
-import { BUILTIN_SETTINGS_IDS, type SettingsGroup } from '../settingsSections';
+import type { SettingsPage, SettingsSection } from '../settingsSections';
 
 export interface DocumentContext {
 	id: string;
@@ -43,10 +43,12 @@ export interface ExtensionSettingsSection {
 	id: string;
 	label: string;
 	icon: IconName;
-	/** One line under the label in the phone section list. */
+	/** One line under the label where sections are listed. */
 	desc: string;
-	/** The heading it's listed under (`SETTINGS_GROUPS`); left out, "Extensions". */
-	group?: SettingsGroup;
+	/** The page it's on (`SETTINGS_PAGES`); left out, "extensions". */
+	page?: SettingsPage;
+	/** The built-in section it stands in for now, which then isn't shown. Read reactively. */
+	instead?: SettingsSection;
 	component?: Component;
 	mount?: MountFn;
 }
@@ -92,6 +94,8 @@ export interface ExtensionShell {
 	labs(): boolean;
 	/** View to open at start ('notes' = the normal app). */
 	startView(): string;
+	/** The view "Open fr5a on: Chat" means. Without it, the app's own AI pane. */
+	chatView?: string;
 	/**
 	 * Replaces the title bar's view switcher. Read reactively; undefined = the switcher.
 	 */
@@ -175,8 +179,6 @@ export class ExtensionRegistry {
 		if (!/^[a-z][a-z0-9.-]*$/.test(extension.id) || this.entries.has(extension.id))
 			throw new Error(`Invalid or duplicate extension ID: ${extension.id}`);
 		for (const section of extension.settings ?? []) {
-			if ((BUILTIN_SETTINGS_IDS as readonly string[]).includes(section.id))
-				throw new Error(`Settings section shadows a built-in one: ${section.id}`);
 			if (Boolean(section.component) === Boolean(section.mount))
 				throw new Error(`Settings section must provide component or mount: ${section.id}`);
 		}

@@ -1,0 +1,236 @@
+/* The rows of the app's own Settings sections (`.st`). `:where`: a section may restyle them. */
+.st.group,
+:where(.st) .group {
+	margin-bottom: 26px;
+}
+:where(.st) h3 {
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--text-muted);
+	margin: 0 0 4px;
+}
+:where(.st) .row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 16px;
+	padding: 12px 0;
+	box-shadow: inset 0 -1px 0 var(--bg-hover);
+}
+:where(.st) .row:last-child {
+	box-shadow: none;
+}
+/* Narrow screens: the control drops under its label instead of squeezing it. */
+:where(.phone .st) .row.wrap {
+	flex-wrap: wrap;
+	gap: 10px;
+}
+:where(.phone .st) .row.wrap > .label {
+	flex: 1 1 100%;
+}
+:where(.phone .st) .row.wrap > select {
+	flex: 1 1 100%;
+}
+:where(.st) .bar-name {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+}
+:where(.st) .bar-name svg {
+	flex: 0 0 auto;
+	color: var(--text-muted);
+}
+:where(.st) .label {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+}
+:where(.st) .name {
+	font-size: 14px;
+	font-weight: 500;
+	color: var(--text-strong);
+}
+:where(.phone .st) .name {
+	font-size: 15px;
+}
+:where(.st) .desc {
+	font-size: 12px;
+	line-height: 1.45;
+	color: var(--text-muted);
+}
+:where(.st) .desc.path {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	max-width: 360px;
+}
+:where(.st) .prose {
+	margin: 4px 0 0;
+	font-size: 13px;
+	line-height: 1.6;
+	color: var(--text-muted);
+}
+:where(.st) .row-actions {
+	display: flex;
+	gap: 8px;
+	flex: 0 0 auto;
+}
+:where(.st) code {
+	font-family: var(--font-mono);
+	font-size: 0.92em;
+	/* `<!--` must read as typed, not as an arrow ligature. */
+	font-variant-ligatures: none;
+}
+:where(.st) .btn {
+	flex: 0 0 auto;
+	min-height: var(--btn-h-dense);
+	padding: 0 14px;
+	border-radius: var(--btn-radius);
+	background: var(--bg-hover);
+	color: var(--text);
+	font-size: 13px;
+	font-weight: 500;
+	transition:
+		background var(--dur-fast) ease,
+		transform var(--dur-fast) ease;
+}
+html[data-touch] :where(.st) .btn {
+	min-height: var(--tap);
+}
+:where(.st) .btn:hover {
+	background: var(--bg-active);
+}
+:where(.st) .btn:active {
+	transform: scale(var(--press));
+}
+:where(.st) select {
+	flex: 0 0 auto;
+	min-height: var(--btn-h-dense);
+	font-family: inherit;
+	font-size: 13px;
+	color: var(--text);
+	background: var(--bg-hover);
+	border: none;
+	border-radius: var(--btn-radius);
+	padding: 0 10px;
+	cursor: pointer;
+}
+html[data-touch] :where(.st) select {
+	min-height: 44px;
+	font-size: 15px;
+}
+:where(.st) select:focus {
+	outline: 2px solid var(--focus-ring);
+}
+:where(.st) .segmented {
+	flex: 0 0 auto;
+	display: flex;
+	gap: 2px;
+	padding: 2px;
+	border-radius: 9px;
+	background: var(--bg-hover);
+}
+:where(.st) .seg {
+	min-height: 28px;
+	padding: 0 14px;
+	border-radius: 7px;
+	font-size: 13px;
+	font-weight: 500;
+	color: var(--text-muted);
+	transition:
+		background var(--dur-fast) ease,
+		color var(--dur-fast) ease;
+}
+html[data-touch] :where(.st) .seg {
+	min-height: 40px;
+	padding: 0 18px;
+}
+@media (hover: hover) {
+	:where(.st) .seg:hover:not(.on) {
+		color: var(--text);
+	}
+}
+:where(.st) .seg.on {
+	background: var(--bg-editor);
+	color: var(--text-strong);
+	box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+}
+:where(.st) .swatches {
+	flex: 0 1 auto;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+:where(.st) .swatch {
+	width: 24px;
+	height: 24px;
+	border-radius: 50%;
+	background: var(--sw);
+	box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
+	transition: transform var(--dur-fast) var(--ease-out);
+}
+html[data-touch] :where(.st) .swatch {
+	width: 34px;
+	height: 34px;
+}
+/* Mouse only: a tap would leave it enlarged. */
+html:not([data-hover='none']) :where(.st) .swatch:hover {
+	transform: scale(1.12);
+}
+:where(.st) .swatch:active {
+	transform: scale(var(--press-icon));
+}
+:where(.st) .swatch.on {
+	box-shadow:
+		0 0 0 2px var(--bg-editor),
+		0 0 0 4px var(--sw);
+}
+:where(.st) .preview {
+	margin-top: 14px;
+	padding: 14px 16px;
+	border-radius: 10px;
+	background: var(--bg-list);
+	font-size: 20px;
+	line-height: 1.8;
+	color: var(--text);
+}
+:where(.st) .sc-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 16px;
+	padding: 9px 2px;
+	box-shadow: inset 0 -1px 0 var(--bg-hover);
+}
+:where(.st) .sc-desc {
+	font-size: 13px;
+	color: var(--text);
+	font-family: var(--font-mono);
+}
+:where(.st) .keys {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	flex: 0 0 auto;
+}
+:where(.st) .plus {
+	color: var(--text-faint);
+	font-size: 11px;
+}
+:where(.st) .note {
+	font-size: 12px;
+	color: var(--text-faint);
+	margin-top: 14px;
+}
+:where(.st) kbd {
+	font-family: var(--font-mono);
+	font-size: 11px;
+	color: var(--text);
+	background: var(--bg-hover);
+	box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.12);
+	padding: 2px 6px;
+	border-radius: 5px;
+	min-width: 18px;
+	text-align: center;
+}

@@ -19,7 +19,7 @@ export function haptic(ms = 10): void {
 }
 
 /**
- * Animations are off: Settings → Appearance → Animations (`html[data-motion=off]`)
+ * Animations are off: Settings → General → Animations (`html[data-motion=off]`)
  * or the OS "reduce motion" switch. Read at call time, so the setting applies at once.
  */
 export function reducedMotion(): boolean {

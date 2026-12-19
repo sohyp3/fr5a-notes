@@ -1,19 +1,31 @@
 /**
- * Built-in Settings sections, in order; extension sections come after them as `ext:<id>`.
- * Its own module so the extension registry can read it without loading the store.
+ * Settings: a few pages, each made of sections. Its own module so the extension registry can read
+ * it without loading the store.
  */
-export const BUILTIN_SETTINGS_IDS = [
+export const SETTINGS_PAGES = [
 	'general',
-	'appearance',
-	'editor',
-	'linkedNotes',
-	'toolbar',
+	'sync',
+	'ai',
 	'extensions',
-	'advanced',
+	'account',
+	'advanced'
+] as const;
+export type SettingsPage = (typeof SETTINGS_PAGES)[number];
+/** These list their sections and open one at a time; the others show theirs one below another. */
+export const LIST_PAGES: readonly SettingsPage[] = ['extensions', 'advanced'];
+
+/** Sections that aren't a page of their own name. Extensions' sections are `ext:<id>`. */
+export const BUILTIN_SECTION_IDS = [
+	'appearance',
+	'updates',
+	'editor',
+	'toolbar',
+	'linkedNotes',
+	'encryption',
+	'webSearch',
+	'aiMore',
+	'repos',
+	'files',
 	'shortcuts'
 ] as const;
-/** The headings the sections are listed under, in order; `Extensions` takes what names none. */
-export const SETTINGS_GROUPS = ['You', 'Assistant', 'Notes', 'App', 'Extensions'] as const;
-export type SettingsGroup = (typeof SETTINGS_GROUPS)[number];
-export type BuiltinSettingsSection = (typeof BUILTIN_SETTINGS_IDS)[number];
-export type SettingsSection = BuiltinSettingsSection | `ext:${string}`;
+export type SettingsSection = SettingsPage | (typeof BUILTIN_SECTION_IDS)[number] | `ext:${string}`;

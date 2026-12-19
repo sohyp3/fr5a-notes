@@ -71,7 +71,7 @@ For a full server-side orchestrator, optionally supply `run(options)`. It receiv
 
 ## Settings sections
 
-`settings` contributes Settings sections: `{ id, label, icon, desc, component }` (`icon` is an `IconName` from `lib/icons.ts`, `desc` the line under the label in the phone section list). They're listed after the built-in sections, in registration order, and selected as `app.settingsSection = 'ext:<id>'` (`app.openSettings('ext:<id>')` opens one). The component takes no props and renders in the normal section body, inside a retry boundary; it reads the store through `getAppState()`. Phones list them and navigate back exactly like built-in sections. Ids must be unique across extensions and may not reuse a built-in id (`BUILTIN_SETTINGS_IDS` in `lib/settingsSections.ts`); `register()` throws otherwise. Unregistering removes the section; if it was open, Settings shows General.
+`settings` contributes Settings sections: `{ id, label, icon, desc, component }` (`icon` is an `IconName` from `lib/icons.ts`, `desc` the line under the label where sections are listed). They're selected as `app.settingsSection = 'ext:<id>'` (`app.openSettings('ext:<id>')` opens one). The component takes no props and renders in the normal section body, inside a retry boundary; it reads the store through `getAppState()`. Ids must be unique across extensions; `register()` throws otherwise. Unregistering removes the section; if it was open, Settings shows General.
 
 ```ts
 settings: [
@@ -85,7 +85,7 @@ settings: [
 ];
 ```
 
-Sections are listed under headings (`SETTINGS_GROUPS` in `lib/settingsSections.ts`: You, Assistant, Notes, App, Extensions). An optional `group` names one; without it the section goes under Extensions. `lib/settingsNav.ts` builds the list, and `SettingsNav.svelte` draws it.
+Settings has six pages (`SETTINGS_PAGES` in `lib/settingsSections.ts`: general, sync, ai, extensions, account, advanced); one with nothing in it isn't listed. An optional `page` names the section's; without it the section goes on Extensions. Extensions and Advanced list their sections and open one at a time; the other pages show theirs one below another, an extension's first. A section with `instead: '<built-in id>'` (a getter over `$state`, say) stands in for that one. An installed extension's sections open from the ⋯ menu of its row on Extensions. `lib/settingsNav.ts` builds the pages, and `SettingsNav.svelte` lists them.
 
 ## The AI pane
 
@@ -105,7 +105,7 @@ shell: {
 }
 ```
 
-`labs()` false means the notes UI (sidebar, list, editor, AI pane) isn't mounted at all: only the views show. The title bar offers Settings whenever a view is in front, since the sidebar that has it is covered or gone. `startView()` names the view open at start (`'notes'` = the normal app). With no shell the app is exactly the notes app.
+`labs()` false means the notes UI (sidebar, list, editor, AI pane) isn't mounted at all: only the views show. The title bar offers Settings whenever a view is in front, since the sidebar that has it is covered or gone. `startView()` names the view open at start (`'notes'` = the normal app). `chatView` names the view that "Open fr5a on: Chat" (Settings → General) means; it may register later (an account found after the start), then the extension calls `app.openStart()`, which goes there unless someone has pressed something by then. With no shell the app is exactly the notes app.
 
 `nav` (optional, a component) is the extension's own navigation bar, in place of the title bar's view switcher. It gets the prop `placement`: `'side'` (desktop and tablet: a column left of the body, full height below the title bar, as wide as the component makes itself) or `'bottom'` (phones: a full-width bar under the body; the host adds the safe-area padding below it). Rotation changes the prop, not the instance. Make `nav` a getter to switch it on and off; undefined = the switcher. The bar lists its own entries through the store: `app.primaryViews` / `app.activeView` / `app.setPrimaryView(id)` (`'notes'` while `app.labs`), and it must offer Settings (`app.toggleSettings()`). It sits outside `.body`, so pane widths are fitted to what it leaves, and it stays visible beside Settings, Changes and maps. The host hides it (still mounted) in zen mode and, on phones, while the note editor is in front or the on-screen keyboard is up.
 

@@ -52,7 +52,7 @@
 
 	/** Phones: the title names the screen you are on. */
 	const screenTitle = $derived.by(() => {
-		if (app.view === 'settings') return 'Settings';
+		if (app.view === 'settings') return app.settingsTitle;
 		if (app.view === 'changes') return 'Changes';
 		if (app.view === 'editor' && app.viewFront) return app.activeView?.label ?? '';
 		if (app.view === 'graph') {

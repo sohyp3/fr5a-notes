@@ -1,3 +1,4 @@
+import { closeSettings, openSection } from '../e2e/settingsHelpers';
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
@@ -56,14 +57,12 @@ async function connect(page: Page) {
 		.locator('.sidebar-wrap')
 		.getByRole('button', { name: 'Settings', exact: true })
 		.click();
-	const nav = page.getByRole('navigation', { name: 'Settings sections' });
-	await nav.getByRole('button', { name: /Advanced/ }).click();
-	await page.getByRole('tab', { name: 'Git sync', exact: true }).click();
+	await openSection(page, 'Sync');
 	await page.getByLabel('HTTPS clone URL').fill(REMOTE_URL);
 	await page.getByLabel(/access token/i).fill(TOKEN);
 	await page.getByRole('button', { name: 'Connect' }).click();
 	await expect(page.getByText('Connected and up to date.')).toBeVisible({ timeout: 20_000 });
-	await page.getByRole('button', { name: 'Close settings' }).click();
+	await closeSettings(page);
 	await toList(page);
 	await expect(list(page).getByText('Welcome', { exact: true })).toBeVisible();
 }

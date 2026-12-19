@@ -43,7 +43,7 @@ describe('trusted extension registry', () => {
 		expect(changed).toHaveBeenCalledTimes(2);
 		expect(registry.all()).toEqual([]);
 	});
-	it('lists Settings sections and rejects duplicate or built-in ids', () => {
+	it('lists Settings sections and rejects duplicate ids', () => {
 		const registry = new ExtensionRegistry();
 		const section = (id: string) => ({
 			id,
@@ -56,9 +56,6 @@ describe('trusted extension registry', () => {
 		expect(registry.settingsSections().map((s) => s.id)).toEqual(['account']);
 		expect(() => registry.register({ id: 'second', settings: [section('account')] })).toThrow(
 			'Duplicate settings'
-		);
-		expect(() => registry.register({ id: 'third', settings: [section('general')] })).toThrow(
-			'built-in'
 		);
 		expect(registry.all()).toHaveLength(1);
 		unregister();

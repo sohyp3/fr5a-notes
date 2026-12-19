@@ -240,7 +240,15 @@
 
 	function menuItems(ext: InstalledExt): MenuItem[] {
 		const on = !turnedOff[ext.manifest.id];
+		const own = app.settingsPages
+			.flatMap((p) => p.sections)
+			.filter((s) => s.id.startsWith(`ext:ext.${ext.manifest.id}.`));
 		return [
+			...own.map((s): MenuItem => ({
+				label: own.length > 1 ? s.label : 'Settings',
+				icon: 'settings',
+				action: () => app.showSettingsSection(s.id)
+			})),
 			...(on
 				? [
 						{

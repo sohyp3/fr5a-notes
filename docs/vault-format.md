@@ -49,7 +49,7 @@ changes, both sides fail until both are fixed (see section 10).
 - `.fr5a_trash/` holds soft-deleted notes at their original path
   (`Projects/Old.md` → `.fr5a_trash/Projects/Old.md`; a taken name gets ` 2`, ` 3`, …). Trashed
   notes are not part of the vault's notes and MUST NOT be offered to the agent.
-- **Hidden folders** (Settings → General) are a per-device display setting, stored outside the
+- **Hidden folders** (Settings → Advanced → Folders & storage) are a per-device display setting, stored outside the
   vault. They don't change how a note reads; a reader that can't see the setting treats those
   notes as ordinary.
 - A folder with its own `.git` is a **nested repo** (for example `private/` synced to another

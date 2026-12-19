@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { desktopPage, installExtensionFile, layoutOf } from './extHelpers';
+import { closeSettings, openSection } from './settingsHelpers';
 import { installFakeApi } from './fakeApi';
 
 const moneyPkgPath = resolve(import.meta.dirname, '../out/ext/money.fr5ax');
@@ -535,17 +536,13 @@ test('desktop: manage accounts, categories, presets and book encryption', async 
 	// Encrypt the book: set up a key in Settings, then toggle it in Manage → Book.
 	await page.keyboard.press('Control+,');
 	const settings = page.locator('.view-overlay .settings');
-	await settings
-		.getByRole('navigation', { name: 'Settings sections' })
-		.getByRole('button', { name: /Advanced/ })
-		.click();
-	await page.getByRole('tab', { name: 'Encryption', exact: true }).click();
+	await openSection(page, 'Encryption');
 	await page.getByRole('switch', { name: 'Encrypt notes' }).click();
 	await page.getByLabel('Passphrase', { exact: true }).fill('correct horse');
 	await page.getByLabel('Repeat passphrase').fill('correct horse');
 	await page.getByRole('button', { name: 'Create key' }).click();
 	await expect(page.getByText('Unlocked', { exact: true })).toBeVisible();
-	await settings.getByRole('button', { name: 'Close settings' }).click();
+	await closeSettings(page);
 	await expect(settings).toHaveCount(0);
 
 	await nav.getByRole('button', { name: 'Manage' }).click();
@@ -1311,10 +1308,7 @@ test('desktop: the AI reads Money docs and draws a chart in the chat; access set
 		expect.arrayContaining(['money_docs', 'money_chart', 'money_add_transactions'])
 	);
 	await page.keyboard.press('Control+,');
-	await page
-		.getByRole('navigation', { name: 'Settings sections' })
-		.getByRole('button', { name: /Extensions/ })
-		.click();
+	await openSection(page, 'Extensions');
 	const access = page.getByRole('combobox', { name: 'What AI can do with Money' });
 	await access.selectOption('read');
 	await page.keyboard.press('Escape');

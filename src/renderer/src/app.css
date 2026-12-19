@@ -67,7 +67,7 @@
 	}
 }
 
-/* Settings → Appearance → Animations off: the same as the OS switch. */
+/* Settings → General → Animations off: the same as the OS switch. */
 :root[data-motion='off'] {
 	--dur-fast: 0ms;
 	--dur-pop: 0ms;

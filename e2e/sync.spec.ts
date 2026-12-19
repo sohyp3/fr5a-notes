@@ -1,4 +1,5 @@
 import { expect, test, type Browser, type Page } from '@playwright/test';
+import { openSection } from './settingsHelpers';
 import { installFakeApi } from './fakeApi';
 
 /**
@@ -209,11 +210,7 @@ test('a folder with its own git is asked once before it syncs by itself', async 
 	// Settings → Sync turns it on later: the first one follows.
 	await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
 	const settings = page.locator('.view-overlay .settings');
-	await settings
-		.getByRole('navigation')
-		.getByRole('button', { name: /Advanced/ })
-		.click();
-	await settings.getByRole('tab', { name: 'Git sync', exact: true }).click();
+	await openSection(page, 'Sync');
 	const auto = settings.getByRole('switch', { name: 'Sync automatically' });
 	await expect(auto).toHaveAttribute('aria-checked', 'false');
 	await auto.click();

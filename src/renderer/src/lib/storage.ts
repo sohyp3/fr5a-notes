@@ -12,7 +12,7 @@ import {
 import { planStorageMigration, type StorageResult } from '../../../shared/storageMigration';
 
 /**
- * Settings → General → Storage: the opt-in move of images (`assets/`) and
+ * Settings → Advanced → Folders & storage: the opt-in move of images (`assets/`) and
  * saved AI chats (the old chats folder) into `.fr5a/`. `scanStorage` counts
  * what would move (cheap: one folder listing plus the note index); the run
  * reads the notes, plans (`shared/storageMigration.ts`) and hands the plan to

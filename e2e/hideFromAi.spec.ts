@@ -1,4 +1,5 @@
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
+import { closeSettings, openSection } from './settingsHelpers';
 import { installFakeApi } from './fakeApi';
 
 /**
@@ -35,9 +36,7 @@ async function desktopPage(browser: Browser, seed: Record<string, string> = {}) 
 
 async function openEncryptionSettings(page: Page) {
 	await sidebar(page).getByRole('button', { name: 'Settings', exact: true }).click();
-	const nav = page.getByRole('navigation', { name: 'Settings sections' });
-	await nav.getByRole('button', { name: /Advanced/ }).click();
-	await page.getByRole('tab', { name: 'Encryption', exact: true }).click();
+	await openSection(page, 'Encryption');
 }
 
 /** Settings → Encryption: switch it on and create a key (stays in Settings). */
@@ -98,7 +97,7 @@ test('desktop: without a key the folder menu asks too; with one a note is encryp
 	expect(await readFake(page, 'Work/plan.md')).toBe('# Plan\n\nfirst line');
 
 	await createKey(page);
-	await page.getByRole('button', { name: 'Close settings' }).click();
+	await closeSettings(page);
 	await sidebar(page)
 		.getByRole('button', { name: /^All Notes/ })
 		.click();
@@ -122,7 +121,7 @@ test('desktop: without a key the folder menu asks too; with one a note is encryp
 test('desktop: hiding a folder from AI encrypts its notes', async ({ browser }) => {
 	const { ctx, page } = await desktopPage(browser, { 'Work/second.md': '# Second\n\nmore' });
 	await createKey(page);
-	await page.getByRole('button', { name: 'Close settings' }).click();
+	await closeSettings(page);
 	await sidebar(page)
 		.getByRole('button', { name: /^Work \d+$/ })
 		.click({ button: 'right' });

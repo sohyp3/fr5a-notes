@@ -1,4 +1,5 @@
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
+import { closeSettings, openSection } from './settingsHelpers';
 import { installFakeApi } from './fakeApi';
 
 /**
@@ -93,13 +94,6 @@ async function openSettings(page: Page) {
 	if ((await layoutOf(page)) === 'tablet')
 		await page.getByRole('button', { name: 'Open folders' }).tap();
 	await sidebar(page).getByRole('button', { name: 'Settings', exact: true }).tap();
-}
-
-/** Open one of the feature tabs grouped under Settings → Advanced. */
-async function openAdvanced(page: Page, tab: 'AI assistant' | 'Git sync' | 'Encryption') {
-	const nav = page.getByRole('navigation', { name: 'Settings sections' });
-	await nav.getByRole('button', { name: /Advanced/ }).click();
-	await page.getByRole('tab', { name: tab, exact: true }).click();
 }
 
 async function openHarness(page: Page) {
@@ -398,12 +392,9 @@ test('AI harness: @folder/ mention inlines the folder', async ({ page }) => {
 
 test('tabs on touch: a tab per new note, tap to switch, × to close', async ({ page }) => {
 	await openSettings(page);
-	await page
-		.getByRole('navigation', { name: 'Settings sections' })
-		.getByRole('button', { name: /Editor/ })
-		.tap();
+	await openSection(page, 'Editor');
 	await page.getByRole('switch', { name: 'Tabs' }).tap();
-	await page.getByRole('button', { name: 'Close settings' }).tap();
+	await closeSettings(page);
 	await openPlan(page);
 	const tabs = page.getByRole('tablist', { name: 'Open notes' }).getByRole('tab');
 	await expect(tabs).toHaveText(['Plan']);
@@ -426,8 +417,8 @@ test('AI off: no button, no pane', async ({ page }) => {
 	if (layout === 'phone') await page.getByRole('button', { name: 'Back' }).tap();
 	if (layout === 'phone') await page.getByRole('button', { name: 'Back' }).tap();
 	await openSettings(page);
-	await openAdvanced(page, 'AI assistant');
-	const sw = page.getByRole('switch', { name: 'Enable AI harness' });
+	await openSection(page, 'AI');
+	const sw = page.getByRole('switch', { name: 'Use your own AI key' });
 	await expect(sw).toHaveAttribute('aria-checked', 'true');
 	await sw.tap();
 	await expect(sw).toHaveAttribute('aria-checked', 'false');
@@ -484,25 +475,49 @@ test('editor header sits above the text, also when scrolled', async ({ page }) =
 
 // --- settings ----------------------------------------------------------------------
 
-test('settings: sections instead of one long page', async ({ page }) => {
+test('settings: a few pages, one Back, and Advanced opens one thing at a time', async ({
+	page
+}) => {
 	await openSettings(page);
+	const phone = (await layoutOf(page)) === 'phone';
+	const settings = page.locator('.view-overlay .settings');
 	const nav = page.getByRole('navigation', { name: 'Settings sections' });
-	await expect(nav).toBeVisible();
-	await nav.getByRole('button', { name: /Appearance/ }).tap();
+	const title = phone ? page.locator('.screen-title') : settings.getByRole('heading', { level: 1 });
+	const back = page.getByRole('button', { name: 'Back', exact: true });
+	await expect(nav.getByRole('button')).toHaveText([
+		/^General/,
+		/^Sync/,
+		/^AI/,
+		/^Extensions/,
+		/^Advanced/
+	]);
+	await expect(back).toHaveCount(1);
+
+	await nav.getByRole('button', { name: /^General/ }).tap();
+	await expect(title).toHaveText('General');
+	await expect(page.getByRole('radiogroup', { name: 'Open notes in' })).toBeVisible();
 	await expect(page.getByRole('radiogroup', { name: 'Theme' })).toBeVisible();
-	// Other sections' controls aren't piled onto the same page.
-	await expect(page.getByRole('switch', { name: 'Enable AI harness' })).toHaveCount(0);
-	if ((await layoutOf(page)) === 'phone') {
-		// Phones drill in: the section replaces the list; back returns to it.
+	await expect(page.getByRole('switch', { name: 'Use your own AI key' })).toHaveCount(0);
+	if (phone) {
+		// A page replaces the list; Back returns to it.
 		await expect(nav).toHaveCount(0);
-		await page.getByRole('button', { name: 'All settings' }).tap();
-		await expect(nav).toBeVisible();
-		await page.getByRole('button', { name: 'Back' }).tap();
-		await expect(nav).toHaveCount(0);
-	} else {
-		await nav.getByRole('button', { name: /General/ }).tap();
-		await expect(page.getByRole('radiogroup', { name: 'Open notes in' })).toBeVisible();
+		await back.tap();
+		await expect(title).toHaveText('Settings');
 	}
+
+	await nav.getByRole('button', { name: /^Advanced/ }).tap();
+	await settings
+		.locator('.pane-body')
+		.getByRole('button', { name: /^Shortcuts/ })
+		.tap();
+	await expect(title).toHaveText('Shortcuts');
+	await expect(settings.getByRole('button', { name: /^Encryption/ })).toHaveCount(0);
+	await back.tap();
+	await expect(title).toHaveText('Advanced');
+	await expect(settings.getByRole('button', { name: /^Encryption/ })).toBeVisible();
+	if (phone) await back.tap();
+	await back.tap();
+	await expect(page.locator('.view-overlay')).toHaveCount(0);
 });
 
 // --- swipe actions -------------------------------------------------------------------
@@ -719,13 +734,10 @@ test('wide layouts: the list slides, the note wraps once; Animations off snaps',
 
 	// Settings → Appearance → Animations off: the list snaps.
 	await openSettings(page);
-	await page
-		.getByRole('navigation', { name: 'Settings sections' })
-		.getByRole('button', { name: /Appearance/ })
-		.tap();
+	await openSection(page, 'Appearance');
 	await page.getByRole('switch', { name: 'Animations' }).tap();
 	await expect(page.locator('html')).toHaveAttribute('data-motion', 'off');
-	await page.getByRole('button', { name: 'Close settings' }).tap();
+	await closeSettings(page);
 	await expect(page.locator('.view-overlay')).toHaveCount(0);
 	const snapping = frames();
 	await btn.tap();
@@ -1066,7 +1078,7 @@ test('AI harness: Exa parameters appear in the context drawer', async ({ page })
 	await page.getByLabel('Search mode').selectOption('deep');
 	await page.getByLabel('Results', { exact: true }).fill('9');
 	await page.getByLabel('Results', { exact: true }).blur();
-	await page.getByRole('button', { name: 'Close settings' }).tap();
+	await closeSettings(page);
 	const params = harness.getByLabel('Exa search parameters');
 	if (!(await params.isVisible())) await harness.locator('.ctx-sum').tap();
 	await expect(params).toContainText('deep');
@@ -1240,12 +1252,9 @@ test('desktop: exports the open note as PDF from its file menu', async ({ browse
 test('desktop: Vim slash search repeats with n and N', async ({ browser }) => {
 	const { ctx, page } = await desktopPage(browser);
 	await sidebar(page).getByRole('button', { name: 'Settings', exact: true }).click();
-	await page
-		.getByRole('navigation', { name: 'Settings sections' })
-		.getByRole('button', { name: /Editor/ })
-		.click();
+	await openSection(page, 'Editor');
 	await page.getByRole('switch', { name: 'Vim motions' }).click();
-	await page.getByRole('button', { name: 'Close settings' }).click();
+	await closeSettings(page);
 	await openHello(page);
 	await expect(page.locator('.vim-badge')).toHaveText('NORMAL');
 	await page.keyboard.press('/');
@@ -1419,13 +1428,13 @@ test('desktop: hiding a folder or a note from cloud AI shows where it applies', 
 	const { ctx, page } = await desktopPage(browser);
 	// Hiding encrypts: it needs a key.
 	await sidebar(page).getByRole('button', { name: 'Settings', exact: true }).click();
-	await openAdvanced(page, 'Encryption');
+	await openSection(page, 'Encryption');
 	await page.getByRole('switch', { name: 'Encrypt notes' }).click();
 	await page.getByLabel('Passphrase', { exact: true }).fill('correct horse');
 	await page.getByLabel('Repeat passphrase').fill('correct horse');
 	await page.getByRole('button', { name: 'Create key' }).click();
 	await expect(page.getByText('Unlocked', { exact: true })).toBeVisible();
-	await page.getByRole('button', { name: 'Close settings' }).click();
+	await closeSettings(page);
 
 	await sidebar(page)
 		.getByRole('button', { name: /^Work \d+$/ })
@@ -1449,7 +1458,7 @@ test('desktop: hiding a folder or a note from cloud AI shows where it applies', 
 
 	// Settings → Advanced → AI lists both, with what each folder inherits.
 	await sidebar(page).getByRole('button', { name: 'Settings', exact: true }).click();
-	await openAdvanced(page, 'AI assistant');
+	await openSection(page, 'AI');
 	const tree = page.getByRole('group', { name: 'Folders hidden from cloud AI' });
 	await expect(tree.locator('.prow.on')).toHaveText(/Work.*Hidden/);
 	await expect(page.locator('.psum')).toContainText('2 of 2 notes hidden');
@@ -1591,13 +1600,13 @@ test('desktop: encryption — off by default, then a key, an encrypted note, loc
 
 	// Switch it on and make a key.
 	await sidebar(page).getByRole('button', { name: 'Settings', exact: true }).click();
-	await openAdvanced(page, 'Encryption');
+	await openSection(page, 'Encryption');
 	await page.getByRole('switch', { name: 'Encrypt notes' }).click();
 	await page.getByLabel('Passphrase', { exact: true }).fill('correct horse');
 	await page.getByLabel('Repeat passphrase').fill('correct horse');
 	await page.getByRole('button', { name: 'Create key' }).click();
 	await expect(page.getByText('Unlocked', { exact: true })).toBeVisible();
-	await page.getByRole('button', { name: 'Close settings' }).click();
+	await closeSettings(page);
 
 	// Encrypt Hello: the file becomes ciphertext, the list and editor still read it.
 	await list(page).getByRole('button', { name: /Hello/ }).click({ button: 'right' });
@@ -1634,10 +1643,10 @@ test('desktop: encryption — off by default, then a key, an encrypted note, loc
 
 	// Switching it off locks, closes the note and takes the controls away.
 	await sidebar(page).getByRole('button', { name: 'Settings', exact: true }).click();
-	await openAdvanced(page, 'Encryption');
+	await openSection(page, 'Encryption');
 	await page.getByRole('switch', { name: 'Encrypt notes' }).click();
 	await expect(page.getByRole('button', { name: 'Create key' })).toHaveCount(0);
-	await page.getByRole('button', { name: 'Close settings' }).click();
+	await closeSettings(page);
 	await expect(page.locator('.ProseMirror')).toHaveCount(0);
 	await expect(page.getByRole('button', { name: /encrypted notes/ })).toHaveCount(0);
 	await list(page).getByText('hello', { exact: true }).click();
@@ -1649,14 +1658,14 @@ test('encryption on touch: a note encrypted while locked opens after the passphr
 	page
 }) => {
 	await openSettings(page);
-	await openAdvanced(page, 'Encryption');
+	await openSection(page, 'Encryption');
 	await page.getByRole('switch', { name: 'Encrypt notes' }).tap();
 	await page.getByLabel('Passphrase', { exact: true }).fill('correct horse');
 	await page.getByLabel('Repeat passphrase').fill('correct horse');
 	await page.getByRole('button', { name: 'Create key' }).tap();
 	await page.getByRole('button', { name: 'Lock now' }).tap();
 	await expect(page.getByText('Locked', { exact: true })).toBeVisible();
-	await page.getByRole('button', { name: 'Close settings' }).tap();
+	await closeSettings(page);
 
 	// Encrypting needs only the public key: it works while locked.
 	await openFolder(page, /^All Notes/);
@@ -1694,12 +1703,12 @@ test('desktop: a folder can be hidden from the sidebar, shown again, and deleted
 
 	// Settings → General lists it: Open browses it, Show brings it back.
 	await sidebar(page).getByRole('button', { name: 'Settings', exact: true }).click();
-	await page.getByRole('button', { name: 'General' }).click();
+	await openSection(page, 'Folders & storage');
 	await page.getByRole('button', { name: 'Open', exact: true }).click();
 	await expect(list(page).getByText('Plan', { exact: true })).toBeVisible();
 	await sidebar(page).getByRole('button', { name: 'Settings', exact: true }).click();
 	await page.getByRole('button', { name: 'Show', exact: true }).click();
-	await page.getByRole('button', { name: 'Close settings' }).click();
+	await closeSettings(page);
 	await expect(work).toBeVisible();
 
 	// Delete: asks first, then the folder's notes go to the trash.
@@ -1747,7 +1756,7 @@ test('desktop: saved chats list under AI chats; Storage moves old files into .fr
 
 	// Settings → General offers the move, with counts; only chats move, not other notes.
 	await sidebar(page).getByRole('button', { name: 'Settings', exact: true }).click();
-	await page.getByRole('button', { name: 'General' }).click();
+	await openSection(page, 'Folders & storage');
 	const card = page.getByRole('region', { name: 'Storage' });
 	await expect(card).toContainText('Move 1 image and 1 saved chat into .fr5a');
 	await card.getByRole('button', { name: 'Move' }).click();
@@ -1760,9 +1769,9 @@ test('desktop: saved chats list under AI chats; Storage moves old files into .fr
 	const assets = await page.evaluate(() => (window as unknown as { __assets: object }).__assets);
 	expect(Object.keys(assets)).toEqual(['.fr5a/assets/cat.png']);
 	expect(await readFake(page, 'links.md')).toBe('# Links\n\n[the old chat](.fr5a/chats/old.md)');
-	await page.getByRole('button', { name: /Links & maps/ }).click();
+	await openSection(page, 'Links & maps');
 	await page.getByRole('switch', { name: 'Note links & graph', exact: true }).click();
-	await page.getByRole('button', { name: 'Close settings' }).click();
+	await closeSettings(page);
 	await expect(chats).toHaveText(/AI chats\s*2/);
 	// A link to a saved chat still opens it.
 	await sidebar(page)
@@ -1824,13 +1833,13 @@ test('desktop: encrypting a folder encrypts its notes, new notes and notes moved
 }) => {
 	const { ctx, page } = await desktopPage(browser);
 	await sidebar(page).getByRole('button', { name: 'Settings', exact: true }).click();
-	await openAdvanced(page, 'Encryption');
+	await openSection(page, 'Encryption');
 	await page.getByRole('switch', { name: 'Encrypt notes' }).click();
 	await page.getByLabel('Passphrase', { exact: true }).fill('correct horse');
 	await page.getByLabel('Repeat passphrase').fill('correct horse');
 	await page.getByRole('button', { name: 'Create key' }).click();
 	await expect(page.getByText('Unlocked', { exact: true })).toBeVisible();
-	await page.getByRole('button', { name: 'Close settings' }).click();
+	await closeSettings(page);
 
 	const work = sidebar(page).getByRole('button', { name: /^Work \d+$/ });
 	await work.click({ button: 'right' });
@@ -1874,7 +1883,7 @@ test('desktop: a remembered passphrase unlocks without asking; forgetting delete
 			).api.getSecret('pgp:passphrase')
 		);
 	await sidebar(page).getByRole('button', { name: 'Settings', exact: true }).click();
-	await openAdvanced(page, 'Encryption');
+	await openSection(page, 'Encryption');
 	await page.getByRole('switch', { name: 'Encrypt notes' }).click();
 	await page.getByLabel('Passphrase', { exact: true }).fill('correct horse');
 	await page.getByLabel('Repeat passphrase').fill('correct horse');
@@ -1893,7 +1902,7 @@ test('desktop: a remembered passphrase unlocks without asking; forgetting delete
 	expect(await secret()).toBe('correct horse');
 
 	// Encrypt a note, lock, and open it again: no prompt.
-	await page.getByRole('button', { name: 'Close settings' }).click();
+	await closeSettings(page);
 	await sidebar(page)
 		.getByRole('button', { name: /^All Notes/ })
 		.click();
@@ -1943,7 +1952,7 @@ test('desktop: the model picker offers provider defaults and extra shortcuts; mo
 	const toggle = page.getByRole('button', { name: 'Toggle AI harness' });
 	await toggle.click();
 	await sidebar(page).getByRole('button', { name: 'Settings', exact: true }).click();
-	await openAdvanced(page, 'AI assistant');
+	await openSection(page, 'AI');
 	await page.getByRole('button', { name: 'Show DeepSeek details' }).click();
 	const deepseek = page.locator('.provider', { hasText: 'DeepSeek' });
 	await deepseek.locator('#key-deepseek').fill('sk-test');
@@ -1954,7 +1963,7 @@ test('desktop: the model picker offers provider defaults and extra shortcuts; mo
 		.getByRole('group', { name: 'DeepSeek models' })
 		.getByRole('button', { name: /^m\b/ })
 		.click();
-	await page.getByRole('button', { name: 'Close settings' }).click();
+	await closeSettings(page);
 	await toggle.click();
 
 	await expect(picker.locator('option')).toHaveText([
@@ -1976,7 +1985,7 @@ test('desktop: models starred in Settings are offered in the AI pane, per chat',
 }) => {
 	const { ctx, page } = await desktopPage(browser);
 	await sidebar(page).getByRole('button', { name: 'Settings', exact: true }).click();
-	await openAdvanced(page, 'AI assistant');
+	await openSection(page, 'AI');
 
 	// OpenCode: a key, then its list (models.dev says gpt-5-nano is served over the Responses API).
 	await page.getByRole('button', { name: 'Show OpenCode details' }).click();
@@ -2003,7 +2012,7 @@ test('desktop: models starred in Settings are offered in the AI pane, per chat',
 	const fakeModels = fake.getByRole('group', { name: 'Fake models' });
 	await expect(fakeModels.getByRole('button')).toHaveCount(1);
 	await fakeModels.getByRole('button', { name: /gpt-5-nano/ }).click();
-	await page.getByRole('button', { name: 'Close settings' }).click();
+	await closeSettings(page);
 
 	await sidebar(page)
 		.getByRole('button', { name: /^All Notes/ })
@@ -2082,7 +2091,7 @@ test('desktop: model lists and models.dev are fetched once, then read from stora
 	const fetched = (p: Page) => p.evaluate(() => (window as unknown as { __http: string[] }).__http);
 	const openAiSettings = async (p: Page) => {
 		await sidebar(p).getByRole('button', { name: 'Settings', exact: true }).click();
-		await openAdvanced(p, 'AI assistant');
+		await openSection(p, 'AI');
 	};
 	// First visit: the local provider's list and the catalog (for every cloud provider).
 	await openAiSettings(page);
@@ -2111,7 +2120,7 @@ test('desktop: model lists and models.dev are fetched once, then read from stora
 	const fakeModels = next.getByRole('group', { name: 'Fake models' });
 	await expect(fakeModels.locator('.mrow')).toHaveCount(3);
 	await expect(fakeModels.getByRole('button')).toHaveCount(2);
-	await next.getByRole('button', { name: 'Close settings' }).click();
+	await closeSettings(next);
 	await sidebar(next)
 		.getByRole('button', { name: /^All Notes/ })
 		.click();
@@ -2128,7 +2137,7 @@ test('desktop: unlocked encrypted notes reach the AI; such a chat is marked priv
 }) => {
 	const { ctx, page } = await desktopPage(browser);
 	await sidebar(page).getByRole('button', { name: 'Settings', exact: true }).click();
-	await openAdvanced(page, 'Encryption');
+	await openSection(page, 'Encryption');
 	await page.getByRole('switch', { name: 'Encrypt notes' }).click();
 	await page.getByLabel('Passphrase', { exact: true }).fill('correct horse');
 	await page.getByLabel('Repeat passphrase').fill('correct horse');
@@ -2137,7 +2146,7 @@ test('desktop: unlocked encrypted notes reach the AI; such a chat is marked priv
 	const allow = page.getByRole('switch', { name: 'AI can read encrypted notes' });
 	await expect(allow).toHaveAttribute('aria-checked', 'true');
 	await allow.click();
-	await page.getByRole('button', { name: 'Close settings' }).click();
+	await closeSettings(page);
 
 	await sidebar(page)
 		.getByRole('button', { name: /^All Notes/ })
@@ -2173,9 +2182,9 @@ test('desktop: unlocked encrypted notes reach the AI; such a chat is marked priv
 	const toggle = page.getByRole('button', { name: 'Toggle AI harness' });
 	await toggle.click();
 	await sidebar(page).getByRole('button', { name: 'Settings', exact: true }).click();
-	await openAdvanced(page, 'Encryption');
+	await openSection(page, 'Encryption');
 	await allow.click();
-	await page.getByRole('button', { name: 'Close settings' }).click();
+	await closeSettings(page);
 	await toggle.click();
 	await input.fill('context?');
 	await input.press('Enter');
@@ -2368,12 +2377,9 @@ test('desktop: note tabs — every note opened gets a tab, @tabs for the AI', as
 	// Off by default.
 	await expect(tabs).toHaveCount(0);
 	await sidebar(page).getByRole('button', { name: 'Settings', exact: true }).click();
-	await page
-		.getByRole('navigation', { name: 'Settings sections' })
-		.getByRole('button', { name: /Editor/ })
-		.click();
+	await openSection(page, 'Editor');
 	await page.getByRole('switch', { name: 'Tabs' }).click();
-	await page.getByRole('button', { name: 'Close settings' }).click();
+	await closeSettings(page);
 	// The open note is the first tab.
 	await expect(tabs).toHaveText(['Alpha']);
 
@@ -2435,12 +2441,9 @@ test('desktop: note tabs — every note opened gets a tab, @tabs for the AI', as
 
 	// Off: the strip goes.
 	await page.keyboard.press('Control+,');
-	await page
-		.getByRole('navigation', { name: 'Settings sections' })
-		.getByRole('button', { name: /Editor/ })
-		.click();
+	await openSection(page, 'Editor');
 	await page.getByRole('switch', { name: 'Tabs' }).click();
-	await page.getByRole('button', { name: 'Close settings' }).click();
+	await closeSettings(page);
 	await expect(tabs).toHaveCount(0);
 	await ctx.close();
 });
@@ -2689,15 +2692,12 @@ test('desktop: past the tab limit a note opens in the current tab', async ({ bro
 		.click();
 	await list(page).getByText('Alpha', { exact: true }).click();
 	await sidebar(page).getByRole('button', { name: 'Settings', exact: true }).click();
-	await page
-		.getByRole('navigation', { name: 'Settings sections' })
-		.getByRole('button', { name: /Editor/ })
-		.click();
+	await openSection(page, 'Editor');
 	await page.getByRole('switch', { name: 'Tabs' }).click();
 	const limit = page.getByLabel('Tab limit');
 	await expect(limit).toHaveValue('5');
 	await limit.selectOption('2');
-	await page.getByRole('button', { name: 'Close settings' }).click();
+	await closeSettings(page);
 
 	await list(page).getByText('Beta', { exact: true }).click();
 	await expect(tabs).toHaveText(['Alpha', 'Beta']);
@@ -2896,10 +2896,7 @@ test('toolbar on touch: formatting into ⋯, Highlight into Insert, Image a butt
 	page
 }) => {
 	await openSettings(page);
-	await page
-		.getByRole('navigation', { name: 'Settings sections' })
-		.getByRole('button', { name: /Toolbar/ })
-		.tap();
+	await openSection(page, 'Toolbar');
 	await expect(page.getByRole('heading', { name: 'Formatting toolbar' })).toBeVisible();
 	const spot = (item: string, to: string) =>
 		page.getByRole('radiogroup', { name: item, exact: true }).getByRole('radio', { name: to });
@@ -2910,7 +2907,7 @@ test('toolbar on touch: formatting into ⋯, Highlight into Insert, Image a butt
 	await spot('Pin', 'Menu').tap();
 	await spot('Tag', 'Menu').tap();
 	await spot('Undo', 'Menu').tap();
-	await page.getByRole('button', { name: 'Close settings' }).tap();
+	await closeSettings(page);
 
 	await openPlan(page);
 	await edit(page);
@@ -2987,12 +2984,9 @@ test('desktop: a middle click never pastes, but still closes a tab', async ({ br
 
 	// Middle-click on a tab still closes it.
 	await sidebar(page).getByRole('button', { name: 'Settings', exact: true }).click();
-	await page
-		.getByRole('navigation', { name: 'Settings sections' })
-		.getByRole('button', { name: /Editor/ })
-		.click();
+	await openSection(page, 'Editor');
 	await page.getByRole('switch', { name: 'Tabs' }).click();
-	await page.getByRole('button', { name: 'Close settings' }).click();
+	await closeSettings(page);
 	await list(page).getByText('Beta', { exact: true }).click();
 	await expect(tabs).toHaveText(['Alpha', 'Beta']);
 	await tabs.first().click({ button: 'middle' });

@@ -1,41 +1,30 @@
 <script lang="ts">
 	import { getAppState } from '../stores/app.svelte';
-	import { SETTINGS_GROUPS } from '../settingsSections';
 	import Icon from './Icon.svelte';
+	import SettingsRows from './SettingsRows.svelte';
 
-	/** `index`: a phone's full-screen list, with what each section holds. */
+	/** `index`: a phone's full-screen list, with what each page holds. */
 	let { index = false }: { index?: boolean } = $props();
 
 	const app = getAppState();
-	const groups = $derived(
-		SETTINGS_GROUPS.map((label) => ({
-			label,
-			entries: app.settingsEntries.filter((e) => e.group === label)
-		})).filter((g) => g.entries.length)
-	);
 </script>
 
 <nav class={['nav', { index }]} aria-label="Settings sections">
-	{#each groups as group (group.label)}
-		<h3 id="settings-{group.label}">{group.label}</h3>
-		<div class="set" role="group" aria-labelledby="settings-{group.label}">
-			{#each group.entries as sec (sec.id)}
-				{@const on = !index && sec.id === app.settingsSection}
-				<button
-					class={['nav-item', { on }]}
-					aria-current={on ? 'page' : undefined}
-					onclick={() => app.showSettingsSection(sec.id)}
-				>
-					<span class="nav-ico"><Icon name={sec.icon} size={index ? 18 : 17} stroke={1.8} /></span>
-					<span class="nav-text">
-						<span class="nav-label">{sec.label}</span>
-						{#if index}<span class="nav-desc">{sec.desc}</span>{/if}
-					</span>
-					{#if index}<Icon name="chevron" size={16} />{/if}
-				</button>
-			{/each}
-		</div>
-	{/each}
+	{#if index}
+		<SettingsRows rows={app.settingsPages} />
+	{:else}
+		{#each app.settingsPages as page (page.id)}
+			{@const on = page.id === app.settingsAt.page.id}
+			<button
+				class={['nav-item', { on }]}
+				aria-current={on ? 'page' : undefined}
+				onclick={() => app.showSettingsSection(page.id)}
+			>
+				<span class="nav-ico"><Icon name={page.icon} size={17} stroke={1.8} /></span>
+				<span class="nav-text">{page.label}</span>
+			</button>
+		{/each}
+	{/if}
 	<p
 		class="version"
 		title="Version{__APP_COMMIT__ ? ` · built from commit ${__APP_COMMIT__}` : ''}"
@@ -50,24 +39,9 @@
 		flex-direction: column;
 		height: 100%;
 		box-sizing: border-box;
+		gap: 1px;
 		padding: 4px 10px 12px;
 		overflow-y: auto;
-	}
-	h3 {
-		margin: 16px 12px 5px;
-		font-size: 12px;
-		font-weight: 600;
-		line-height: 1.4;
-		color: var(--text-muted);
-	}
-	h3:first-child {
-		margin-top: 8px;
-	}
-	.set {
-		flex: none;
-		display: flex;
-		flex-direction: column;
-		gap: 1px;
 	}
 	.nav-item {
 		display: flex;
@@ -107,45 +81,9 @@
 	.nav-text {
 		flex: 1;
 		min-width: 0;
-		display: flex;
-		flex-direction: column;
-		gap: 1px;
 	}
-
-	/* --- a phone's index: grouped rows on one surface each ------------------ */
 	.index {
-		padding: 4px 16px calc(24px + env(safe-area-inset-bottom, 0px));
-	}
-	.index h3 {
-		margin: 22px 4px 8px;
-		font-size: 13px;
-	}
-	.index h3:first-child {
-		margin-top: 12px;
-	}
-	.index .set {
-		gap: 0;
-		border-radius: 14px;
-		background: var(--bg-hover);
-		overflow: hidden;
-	}
-	.index .nav-item {
-		min-height: 58px;
-		gap: 14px;
-		padding: 8px 12px 8px 14px;
-		border-radius: 0;
-		color: var(--text-muted);
-	}
-	.index .nav-label {
-		font-size: 16px;
-		color: var(--text-strong);
-	}
-	.nav-desc {
-		font-size: 13px;
-		color: var(--text-muted);
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
+		padding: 12px 16px calc(24px + env(safe-area-inset-bottom, 0px));
 	}
 
 	/* Under the sections; selectable, so it can be copied into a bug report. */

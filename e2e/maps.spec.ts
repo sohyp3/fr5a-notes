@@ -1,3 +1,4 @@
+import { openSection } from './settingsHelpers';
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { installFakeApi } from './fakeApi';
 import { enable } from './linkedNotesHelpers';
@@ -444,7 +445,7 @@ async function reopen(page: Page): Promise<void> {
 	await expect(page.locator('.body[data-layout]')).toBeVisible();
 	await drawer(page);
 	await page.getByRole('button', { name: 'Settings', exact: true }).click();
-	await page.getByRole('button', { name: /Links & maps/ }).click();
+	await openSection(page, 'Links & maps');
 	await page.getByRole('button', { name: 'Open mind maps' }).click();
 	await expect(page.getByRole('region', { name: 'Mind map Atlas' })).toBeVisible();
 }
@@ -702,7 +703,7 @@ test('desktop maps: a change on disk asks Reload / Keep mine; Tidy; graph-only M
 	// Mind maps off with this map remembered: Mod+G opens the graph, not a blank view.
 	await map.getByRole('button', { name: 'Close mind maps' }).click();
 	await page.getByRole('button', { name: 'Settings', exact: true }).click();
-	await page.getByRole('button', { name: /Links & maps/ }).click();
+	await openSection(page, 'Links & maps');
 	await page.getByRole('switch', { name: 'Note links & graph', exact: true }).click();
 	await page.getByRole('switch', { name: 'Mind maps', exact: true }).click();
 	await expect(page.getByRole('switch', { name: 'Mind maps', exact: true })).toHaveAttribute(

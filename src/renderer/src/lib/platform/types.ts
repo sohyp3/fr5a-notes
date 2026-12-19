@@ -178,7 +178,7 @@ export interface PlatformApi {
 	 * name gets a numeric suffix). Returns the path written.
 	 */
 	saveAsset?(path: string, data: Uint8Array): Promise<string>;
-	/** Image files under workspace folder `dir`, recursive (Settings → General → Storage). */
+	/** Image files under workspace folder `dir`, recursive (Settings → Advanced → Folders & storage). */
 	listImages?(dir: string): Promise<string[]>;
 	/**
 	 * Run a storage plan (`shared/storageMigration.ts`): rewrite the notes'

@@ -44,11 +44,11 @@ import {
 } from '../../../../shared/paths';
 import type { Layout } from '../layout';
 import { spotOf, type BarItem, type BarPlacement, type BarSpot } from '../noteBar';
-import { settingsEntries, type SettingsEntry } from '../settingsNav';
+import { settingsPages, type SettingsEntry, type SettingsPageEntry } from '../settingsNav';
 import { resolveNoteHref } from '../linkedNotes';
 import type { Editor } from '@tiptap/core';
 import type { Vault } from '../vault/vault.svelte';
-import type { SettingsSection } from '../settingsSections';
+import { LIST_PAGES, type SettingsSection } from '../settingsSections';
 import { createSubscriber } from 'svelte/reactivity';
 import { buildTagTree } from '../../../../main/tags';
 import {
@@ -103,14 +103,10 @@ const DEFAULT_SIDEBAR: SidebarState = {
 
 export type View = 'editor' | 'settings' | 'changes' | 'graph';
 export type Pane = 'nav' | 'list' | 'editor' | 'harness';
-export {
-	BUILTIN_SETTINGS_IDS,
-	type BuiltinSettingsSection,
-	type SettingsSection
-} from '../settingsSections';
-export type AdvancedSettingsSection = 'ai' | 'sync' | 'encryption';
 /** How a note opens: 'auto' = view on touch devices (no keyboard pop-up), edit with a mouse. */
 export type OpenIn = 'auto' | 'view' | 'edit';
+/** The first screen. Chat waits in the notes until there is one (an account). */
+export type StartOn = 'notes' | 'chat';
 
 /** Resizable pane widths (px) and their limits. */
 export const PANE_WIDTHS = {
@@ -182,6 +178,8 @@ export interface Settings {
 	linkedNotes: boolean;
 	/** Mind maps (`.fr5a/maps/*.canvas`). Off: the map chunk is never loaded and no map work runs. */
 	mindMaps: boolean;
+	/** The screen the app opens on. */
+	startOn: StartOn;
 	/** Open notes in view or edit mode. */
 	openIn: OpenIn;
 	/** Note tabs above the editor: every note opened (or created) gets a tab. */
@@ -228,6 +226,7 @@ const DEFAULT_SETTINGS: Settings = {
 	ai: true,
 	linkedNotes: false,
 	mindMaps: false,
+	startOn: 'notes',
 	openIn: 'auto',
 	tabs: false,
 	maxTabs: 5,
@@ -325,11 +324,11 @@ class AppState {
 	/** Text of the open note when it was opened — the "since opened" diff without git. */
 	baseline = $state<{ id: string | null; text: string } | null>(null);
 
-	/** Section Settings shows (transient). */
+	/** The page Settings shows, or a section on one (transient). */
 	settingsSection = $state<SettingsSection>('general');
-	/** Tab shown inside Settings → Advanced (transient). */
-	settingsAdvancedSection = $state<AdvancedSettingsSection>('ai');
-	/** Phones: a section is open (else the list of sections). */
+	/** Opened right at that section from elsewhere, so Back leaves Settings. */
+	private settingsDirect = false;
+	/** Phones: a page is open (else the list of pages). */
 	settingsDrill = $state(false);
 	/** Notes changed since the last commit; null = not a git repo (or not loaded yet). */
 	changes = $state.raw<GitChange[] | null>(null);
@@ -411,10 +410,28 @@ class AppState {
 		return !!shell?.nav && !!shell.sidebar;
 	}
 
-	/** Settings' sections, built-in and added, by group. */
-	get settingsEntries(): SettingsEntry[] {
+	/** Settings' pages with their sections, built-in and added. */
+	get settingsPages(): SettingsPageEntry[] {
 		this.extTrack();
-		return settingsEntries(extensions.settingsSections());
+		return settingsPages(extensions.settingsSections(), { ai: this.settings.ai });
+	}
+
+	/** Where Settings is: a page, and the one section open on a page that lists them. */
+	get settingsAt(): { page: SettingsPageEntry; section: SettingsEntry | null } {
+		const id = this.settingsSection;
+		const pages = this.settingsPages;
+		const page =
+			pages.find((p) => p.id === id) ??
+			pages.find((p) => p.sections.some((s) => s.id === id)) ??
+			pages[0];
+		const section = LIST_PAGES.includes(page.id) && page.id !== id;
+		return { page, section: (section && page.sections.find((s) => s.id === id)) || null };
+	}
+
+	get settingsTitle(): string {
+		if (this.layout === 'phone' && !this.settingsDrill) return 'Settings';
+		const { page, section } = this.settingsAt;
+		return (section ?? page).label;
 	}
 
 	/** An extension's assistant, in place of the AI pane. */
@@ -480,6 +497,31 @@ class AppState {
 		if (id !== 'notes') {
 			this.viewsLoaded = true;
 			this.drawerOpen = false;
+		}
+	}
+
+	/** The chat to start on isn't there yet, and nobody has pressed anything. */
+	private startWaits = false;
+
+	/** There is a chat to start on, now or once signed in. */
+	get startChoice(): boolean {
+		this.extTrack();
+		return !!extensions.shell()?.chatView || this.aiPane;
+	}
+
+	/**
+	 * Go to the chat when the app opens on it. The notes never wait for it: whoever brings it
+	 * later (an account found after the start) calls this again, and a first press ends the wait.
+	 */
+	openStart(): void {
+		if (!this.startWaits) return;
+		const view = extensions.shell()?.chatView;
+		if (view) {
+			this.setPrimaryView(view, false);
+			if (this.primaryView === view) this.startWaits = false;
+		} else if (this.aiPane) {
+			this.startWaits = false;
+			this.openHarness();
 		}
 	}
 
@@ -820,6 +862,10 @@ class AppState {
 		const start = extensions.shell()?.startView() ?? 'notes';
 		if (start !== 'notes') this.setPrimaryView(start, false);
 		else if (!this.labs) this.viewsLoaded = true;
+		this.startWaits = this.settings.startOn === 'chat';
+		for (const press of ['pointerdown', 'keydown'])
+			addEventListener(press, () => (this.startWaits = false), { capture: true, once: true });
+		this.openStart();
 		this.booted = true;
 		void this.refreshChanges();
 		void this.loadSyncStatus();
@@ -1513,9 +1559,16 @@ class AppState {
 			return true;
 		}
 		if (this.view === 'graph' && this.graphDismiss?.()) return true;
-		if (this.view === 'settings' && this.layout === 'phone' && this.settingsDrill) {
-			this.settingsDrill = false;
-			return true;
+		if (this.view === 'settings' && !this.settingsDirect) {
+			const { page, section } = this.settingsAt;
+			if (section) {
+				this.settingsSection = page.id;
+				return true;
+			}
+			if (this.layout === 'phone' && this.settingsDrill) {
+				this.settingsDrill = false;
+				return true;
+			}
 		}
 		if (this.view === 'graph' && this.activeMindMap !== null && this.settings.mindMaps) {
 			this.openMindMap(null);
@@ -2310,7 +2363,7 @@ class AppState {
 	}
 
 	/**
-	 * Run a storage plan (Settings → General → Storage, `lib/storage.ts`):
+	 * Run a storage plan (Settings → Advanced → Folders & storage, `lib/storage.ts`):
 	 * saves wait for it, then moved notes are re-pointed like any move and the
 	 * open note is re-read (its links may have been rewritten).
 	 */
@@ -2475,8 +2528,9 @@ class AppState {
 		else this.openSettings();
 	}
 
-	/** A section picked in Settings' own list, or in the sidebar's. */
+	/** A page or section picked in Settings' own lists, or in the sidebar's. */
 	showSettingsSection(id: SettingsSection): void {
+		this.settingsDirect = false;
 		this.settingsSection = id;
 		this.settingsDrill = true;
 	}
@@ -2490,11 +2544,9 @@ class AppState {
 		this.updateSettings({ bar: { ...this.settings.bar, [id]: spot } });
 	}
 
-	openSettings(section?: SettingsSection | AdvancedSettingsSection): void {
-		if (section === 'ai' || section === 'sync' || section === 'encryption') {
-			this.settingsSection = 'advanced';
-			this.settingsAdvancedSection = section;
-		} else if (section) this.settingsSection = section;
+	openSettings(section?: SettingsSection): void {
+		if (section) this.settingsSection = section;
+		this.settingsDirect = !!section;
 		this.settingsDrill = !!section;
 		this.setView('settings');
 	}

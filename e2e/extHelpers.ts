@@ -1,3 +1,4 @@
+import { closeSettings } from './settingsHelpers';
 import { expect, type Browser, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -79,6 +80,6 @@ export async function installExtensionFile(
 	await dialog.getByRole('button', { name: 'Install', exact: true }).click();
 	await expect(dialog).toHaveCount(0);
 	await expect(settings).toContainText(name);
-	await settings.getByRole('button', { name: 'Close settings' }).click();
+	await closeSettings(page);
 	await expect(settings).toHaveCount(0);
 }

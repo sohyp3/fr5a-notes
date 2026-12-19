@@ -1,3 +1,4 @@
+import { openSection } from './settingsHelpers';
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { installFakeApi } from './fakeApi';
 
@@ -299,13 +300,13 @@ for (const kind of ['phone', 'desktop'] as const) {
 		}
 		const settings = page.locator('.view-overlay .settings');
 		await expect(settings).toBeVisible();
+		await openSection(page, 'Extensions');
 		await settings.getByRole('button', { name: /Mounted section/ }).click();
 		await expect(settings.locator('.ext-mount')).toContainText('mounted settings');
-		if (kind === 'phone') {
-			await settings.getByRole('button', { name: 'All settings' }).click();
-		}
-		await settings.getByRole('button', { name: /General/ }).click();
-		await expect(settings).not.toContainText('Hidden folders');
+		// Back to the page it's listed on, and on a phone to the pages.
+		await page.getByRole('button', { name: 'Back', exact: true }).click();
+		if (kind === 'phone') await page.getByRole('button', { name: 'Back', exact: true }).click();
+		await openSection(page, 'Folders & storage');
 		await expect(settings).not.toContainText('Work');
 		expect(
 			await page.evaluate(

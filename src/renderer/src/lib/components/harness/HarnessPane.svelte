@@ -747,7 +747,7 @@
 							<Icon name="web" size={12} />
 							{searchLabel ? `Search on · ${searchLabel}` : 'Search off — turn on'}
 						</button>
-						<button class="link" onclick={() => app.openSettings('ai')}>Settings…</button>
+						<button class="link" onclick={() => app.openSettings('webSearch')}>Settings…</button>
 					</div>
 					<div class="ctx-row">
 						<span class="k">Access</span>
@@ -814,7 +814,7 @@
 							<strong>{provider.name}</strong> is a cloud provider. {hiddenCount
 								? `${hiddenCount} ${hiddenCount === 1 ? 'note is' : 'notes are'} hidden from cloud AI and never sent.`
 								: 'No notes are hidden from cloud AI.'}
-							<button class="link" onclick={() => app.openSettings('ai')}>Manage…</button>
+							<button class="link" onclick={() => app.openSettings('aiMore')}>Manage…</button>
 						</p>
 					{:else if provider}
 						<p class="privacy">
@@ -838,20 +838,16 @@
 								<p class="muted">
 									Get one at <a href={OPENCODE_KEY_URL} target="_blank" rel="noreferrer"
 										>opencode.ai/console</a
-									>, then paste it in Settings → Advanced → AI & BYOK.
+									>, then paste it in Settings → AI.
 								</p>
 							{/if}
-							<button class="btn" onclick={() => app.openSettings('ai')}
-								>Open AI & BYOK settings</button
-							>
+							<button class="btn" onclick={() => app.openSettings('ai')}>Open AI settings</button>
 						{:else if !ai.config.providers.length}
 							<p class="lead">
 								Add a provider (DeepSeek, OpenRouter, a local llama.cpp / Ollama over VPN…) to
 								start.
 							</p>
-							<button class="btn" onclick={() => app.openSettings('ai')}
-								>Open AI & BYOK settings</button
-							>
+							<button class="btn" onclick={() => app.openSettings('ai')}>Open AI settings</button>
 						{:else}
 							<EmptyState
 								small
@@ -902,7 +898,7 @@
 									<div
 										class="usage"
 										title={recordCost(e.usage, priced(e.usage.provider, e.usage.model)) === null
-											? 'Tokens of this reply (tool steps included). models.dev lists no price for this model: add one under Settings → Advanced → AI & BYOK to see the cost.'
+											? 'Tokens of this reply (tool steps included). models.dev lists no price for this model: add one under Settings → AI to see the cost.'
 											: 'Tokens and cost of this reply, tool steps included'}
 									>
 										{replyUsage(e.usage)}
@@ -962,7 +958,7 @@
 									{#if info.retry}{@render retryBtn()}{/if}
 									{#if info.settings}
 										<button class="chip-btn" onclick={() => app.openSettings('ai')}>
-											<Icon name="settings" size={14} /> AI & BYOK settings
+											<Icon name="settings" size={14} /> AI settings
 										</button>
 									{/if}
 								</div>

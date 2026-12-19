@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { desktopPage, layoutOf, officialFolder, openExtensionsSettings } from './extHelpers';
+import { closeSettings } from './settingsHelpers';
 import { installFakeApi } from './fakeApi';
 
 const helloFixturePath = resolve(import.meta.dirname, 'fixtures/hello.fr5ax');
@@ -119,7 +120,7 @@ for (const kind of ['phone', 'desktop'] as const) {
 		await expect(settings).not.toContainText('No extensions installed.');
 
 		// Close Settings: view appears in the switcher without reload and Work is hidden.
-		await settings.getByRole('button', { name: 'Close settings' }).click();
+		await closeSettings(page);
 		await expect(settings).toHaveCount(0);
 		await expect(views.getByRole('button', { name: 'Hello' })).toBeVisible();
 		await expect(sidebar.getByRole('button', { name: /^All Notes 1$/ })).toBeVisible();
@@ -221,7 +222,7 @@ for (const kind of ['phone', 'desktop'] as const) {
 		await expect(dialog).toHaveCount(0);
 		await expect(settings).toContainText('No extensions installed.');
 
-		await settings.getByRole('button', { name: 'Close settings' }).click();
+		await closeSettings(page);
 		await expect(settings).toHaveCount(0);
 		await expect(views).toHaveCount(0);
 		await expect(page.locator('.primary-views')).toHaveCount(0);
@@ -264,7 +265,7 @@ for (const kind of ['phone', 'desktop'] as const) {
 		// A list somebody changed isn't fr5a's.
 		const folder = await officialFolder('1.0.0');
 		await serve({ ...folder, 'index.json': folder['index.json'].replace('Says', 'Shouts') });
-		await settings.getByRole('button', { name: 'Close settings' }).click();
+		await closeSettings(page);
 		await expect(settings).toHaveCount(0);
 		await openExtensionsSettings(page, kind);
 		await expect(settings).toContainText('aren’t signed by fr5a');
@@ -287,7 +288,7 @@ for (const kind of ['phone', 'desktop'] as const) {
 		// A newer version is offered the next time the page opens.
 		await settings.getByRole('switch', { name: 'Update extensions automatically' }).click();
 		await serve(await officialFolder('1.1.0'));
-		await settings.getByRole('button', { name: 'Close settings' }).click();
+		await closeSettings(page);
 		await expect(settings).toHaveCount(0);
 		await openExtensionsSettings(page, kind);
 		await list.getByRole('button', { name: 'Update Hello' }).click();

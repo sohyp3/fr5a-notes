@@ -36,7 +36,7 @@ export const easeInOut = bezier(0.77, 0, 0.175, 1);
 /** `--ease-drawer`: panes, drawers, sheets. */
 export const easeDrawer = bezier(0.32, 0.72, 0, 1);
 
-/** 1 while animations run, 0 when off (Settings → Appearance, or the OS switch). */
+/** 1 while animations run, 0 when off (Settings → General, or the OS switch). */
 export const motionK = (): number => (reducedMotion() ? 0 : 1);
 
 /** Durations (ms), zero while motion is off (read when a transition starts). */
