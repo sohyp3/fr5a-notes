@@ -10,7 +10,7 @@ Once:
 
 1. `bun run release:key <folder outside the repo>` makes the key pair. **Back up the private key**: without it,
    installed apps refuse every later update. It never goes on the server or into git.
-2. Make a folder the web server serves as plain files over https. Any server works. `*.json` and `*.asc` must not be
+2. Make a folder the web server serves as plain files over https. Any server works. `*.asc` must not be
    cached (`Cache-Control: no-cache`).
 3. Put these in the build's environment:
 

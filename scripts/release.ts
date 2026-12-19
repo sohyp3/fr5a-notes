@@ -128,8 +128,7 @@ for (const [kind, name] of Object.entries(names)) {
 }
 const date = new Date().toISOString();
 const list = { schema: 1, app: from.app, version, date, notes: args.notes.trim(), files };
-const text = JSON.stringify(list, null, '\t') + '\n';
-writeFileSync(join(out, RELEASE_FILE), text);
+const text = JSON.stringify(list, null, '\t');
 writeFileSync(join(out, `${RELEASE_FILE}.asc`), await signFor(text, signingKey, key));
 if (args['dry-run']) {
 	console.log(`\nNothing was uploaded. The release is in ${out}`);
@@ -154,7 +153,7 @@ if (web) {
 }
 // The list last too, so no app sees a file that isn't there yet.
 const move = (name: string) => `mv -f ${quote(`.incoming/${name}`)} ${quote(name)}`;
-const order = [...sent.map((f) => f.name), `${RELEASE_FILE}.asc`, RELEASE_FILE];
+const order = [...sent.map((f) => f.name), `${RELEASE_FILE}.asc`];
 to.run(`chmod 644 .incoming/* && ${order.map(move).join(' && ')} && rmdir .incoming`);
 
 step(`Checking ${url}`);

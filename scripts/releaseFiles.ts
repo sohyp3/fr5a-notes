@@ -1,7 +1,7 @@
 /** The release script's own rules (release.ts), kept apart so they can be tested. */
 import * as pgp from 'openpgp';
 import { compareVersions } from '../src/shared/extPackage';
-import { isSigned } from '../src/shared/signed';
+import { openSigned } from '../src/shared/signed';
 import type { ReleaseKind } from '../src/shared/updates';
 
 const ENDS: Record<ReleaseKind, string> = {
@@ -36,12 +36,11 @@ export function oldFiles(names: string[], keep = 3): string[] {
 
 /** Sign `text` with the armored private key; fails when apps with `publicKey` would refuse it. */
 export async function signFor(text: string, privateKey: string, publicKey: string) {
-	const signature = (await pgp.sign({
-		message: await pgp.createMessage({ binary: new TextEncoder().encode(text) }),
-		signingKeys: await pgp.readPrivateKey({ armoredKey: privateKey }),
-		detached: true
-	})) as string;
-	if (!(await isSigned(pgp, text, signature, publicKey)))
+	const signed = await pgp.sign({
+		message: await pgp.createCleartextMessage({ text }),
+		signingKeys: await pgp.readPrivateKey({ armoredKey: privateKey })
+	});
+	if ((await openSigned(pgp, signed, publicKey)) !== text)
 		throw new Error('FR5A_SIGNING_KEY and FR5A_UPDATE_PUBKEY are not the same key pair.');
-	return signature;
+	return signed;
 }

@@ -23,7 +23,7 @@ describe('releaseNames', () => {
 
 describe('oldFiles', () => {
 	it('keeps the newest three versions and everything that is not a release', () => {
-		const others = ['manifest.json', 'manifest.json.asc', 'README.md'];
+		const others = ['manifest.json.asc', 'README.md'];
 		const all = ['0.9.0', '0.10.0', '0.8.0', '0.7.1', '0.7.0'].flatMap(built);
 		expect(oldFiles([...others, ...all])).toEqual([...built('0.7.1'), ...built('0.7.0')]);
 		expect(oldFiles([...others, ...built('0.9.0')])).toEqual([]);
@@ -34,7 +34,7 @@ describe('signFor', () => {
 	it('refuses a key the apps don’t know', async () => {
 		const make = (name: string) => pgp.generateKey({ userIDs: [{ name }] });
 		const [a, b] = await Promise.all([make('a'), make('b')]);
-		expect(await signFor('x', a.privateKey, a.publicKey)).toContain('BEGIN PGP SIGNATURE');
+		expect(await signFor('x', a.privateKey, a.publicKey)).toContain('BEGIN PGP SIGNED MESSAGE');
 		await expect(signFor('x', a.privateKey, b.publicKey)).rejects.toThrow(/same key pair/);
 	});
 });
