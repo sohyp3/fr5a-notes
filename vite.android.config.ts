@@ -12,8 +12,10 @@ const WEBVIEW_TARGET = 'chrome92';
 // (main window only — conflicts are shown in-app), output to `out/android`.
 export default defineConfig({
 	root: 'src/renderer',
-	// Tidy loads dagre on demand; prebundle it to avoid a first-use dev-server reload.
-	optimizeDeps: { include: ['@dagrejs/dagre'] },
+	// Loaded on demand. Bundled at their first use, they'd make the dev server reload every open page.
+	optimizeDeps: {
+		include: ['@dagrejs/dagre', '@marp-team/marp-core', 'jspreadsheet-ce', 'papaparse']
+	},
 	base: './',
 	define: buildInfo(),
 	resolve: {
