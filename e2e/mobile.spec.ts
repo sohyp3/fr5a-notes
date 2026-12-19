@@ -484,13 +484,7 @@ test('settings: a few pages, one Back, and Advanced opens one thing at a time', 
 	const nav = page.getByRole('navigation', { name: 'Settings sections' });
 	const title = phone ? page.locator('.screen-title') : settings.getByRole('heading', { level: 1 });
 	const back = page.getByRole('button', { name: 'Back', exact: true });
-	await expect(nav.getByRole('button')).toHaveText([
-		/^General/,
-		/^Sync/,
-		/^AI/,
-		/^Extensions/,
-		/^Advanced/
-	]);
+	await expect(nav.getByRole('button')).toHaveText([/^General/, /^AI/, /^Extensions/, /^Advanced/]);
 	await expect(back).toHaveCount(1);
 
 	await nav.getByRole('button', { name: /^General/ }).tap();
@@ -1456,9 +1450,9 @@ test('desktop: hiding a folder or a note from cloud AI shows where it applies', 
 		.poll(() => readFake(page, 'hello.md'))
 		.toMatch(/^<!-- ai: local -->\n-----BEGIN PGP MESSAGE-----/);
 
-	// Settings → Advanced → AI lists both, with what each folder inherits.
+	// Settings → Advanced → AI privacy lists both, with what each folder inherits.
 	await sidebar(page).getByRole('button', { name: 'Settings', exact: true }).click();
-	await openSection(page, 'AI');
+	await openSection(page, 'AI privacy');
 	const tree = page.getByRole('group', { name: 'Folders hidden from cloud AI' });
 	await expect(tree.locator('.prow.on')).toHaveText(/Work.*Hidden/);
 	await expect(page.locator('.psum')).toContainText('2 of 2 notes hidden');
@@ -1954,7 +1948,7 @@ test('desktop: the model picker offers provider defaults and extra shortcuts; mo
 	await sidebar(page).getByRole('button', { name: 'Settings', exact: true }).click();
 	await openSection(page, 'AI');
 	await page.getByRole('button', { name: 'Show DeepSeek details' }).click();
-	const deepseek = page.locator('.provider', { hasText: 'DeepSeek' });
+	const deepseek = page.locator('.provider', { has: page.locator('#key-deepseek') });
 	await deepseek.locator('#key-deepseek').fill('sk-test');
 	await deepseek.getByRole('button', { name: 'Save', exact: true }).click();
 	await expect(deepseek.locator('.badge.warn')).toHaveCount(0);

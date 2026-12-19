@@ -33,6 +33,8 @@
 	const showIndex = $derived(phone && !app.settingsDrill);
 	/** A page that opens its sections one at a time. */
 	const lists = $derived(!at.section && LIST_PAGES.includes(at.page.id));
+	/** One of them is open, and the page it came from is a step back. */
+	const up = $derived(!!at.section && !app.settingsDirect);
 	const shown = $derived(
 		at.section
 			? [at.section]
@@ -95,12 +97,15 @@
 {/snippet}
 
 <div class={['settings', { phone }]}>
-	<!-- Phones have the title bar's Back and title. -->
+	<!-- Phones have the title bar's Back and title; a sidebar with the pages has its own Back. -->
 	{#if !phone}
 		<header class="head">
-			<button class="icon-btn" aria-label="Back" title="Back" onclick={() => app.back()}>
-				<Icon name="back" size={18} />
-			</button>
+			{#if nav || up}
+				{@const label = nav ? 'Back' : `Back to ${at.page.label}`}
+				<button class="icon-btn" aria-label={label} title={label} onclick={() => app.back()}>
+					<Icon name="back" size={18} />
+				</button>
+			{/if}
 			<h1>{app.settingsTitle}</h1>
 		</header>
 	{/if}

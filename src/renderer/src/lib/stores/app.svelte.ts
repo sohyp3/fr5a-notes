@@ -327,7 +327,7 @@ class AppState {
 	/** The page Settings shows, or a section on one (transient). */
 	settingsSection = $state<SettingsSection>('general');
 	/** Opened right at that section from elsewhere, so Back leaves Settings. */
-	private settingsDirect = false;
+	settingsDirect = $state(false);
 	/** Phones: a page is open (else the list of pages). */
 	settingsDrill = $state(false);
 	/** Notes changed since the last commit; null = not a git repo (or not loaded yet). */
