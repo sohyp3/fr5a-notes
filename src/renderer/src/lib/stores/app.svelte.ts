@@ -2975,7 +2975,8 @@ class AppState {
 					problem = 'Some notes changed here and on another device. Press Sync to choose.';
 			}
 		} catch (err) {
-			out = { status: 'error' };
+			const offline = (err as { code?: unknown } | null)?.code === 'network';
+			out = { status: 'error', ...(offline ? { code: 'network' as const } : {}) };
 			problem = err instanceof Error ? err.message : String(err);
 		}
 		const shown = this.syncing === 'shown';
