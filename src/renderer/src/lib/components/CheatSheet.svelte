@@ -88,8 +88,7 @@
 		display: grid;
 		place-items: center;
 		padding: 24px;
-		background: rgba(0, 0, 0, 0.34);
-		backdrop-filter: blur(2px);
+		background: var(--scrim-modal);
 		cursor: default;
 	}
 	.sheet {
@@ -170,7 +169,7 @@
 		font-size: 11px;
 		color: var(--text);
 		background: var(--bg-hover);
-		box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.12);
+		box-shadow: var(--shadow-kbd);
 		padding: 2px 6px;
 		border-radius: 5px;
 		min-width: 18px;

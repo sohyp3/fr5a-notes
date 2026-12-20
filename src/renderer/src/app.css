@@ -1,3 +1,7 @@
+/* Hallmark · checked: 2026-12-19 · genre: editorial · shape: app screen
+ * floor: 0 real FAIL (2 false-positive 47a on Electron .titlebar) · fixed: 131 · reflex: 1 waived (2b)
+ * finish-review: subagent · 5 findings · 5 resolved · built: the project · redesign: polish · v2.0.0 */
+/* Hallmark · waive 2b · single-hue ink sweep from --text-faint to --text-strong tokens · the fr5a AI Thinking indicator sweeps neutral ink only */
 /* ============================================================
    fr5a — global styles & design tokens
    Bear-inspired: no internal borders, panes separated by
@@ -95,7 +99,7 @@
 :root,
 :root[data-theme='light'] {
 	--bg-primary: #f2f1ef; /* the window backdrop */
-	--bg-secondary: #ffffff; /* the panes (editor / list) */
+	--bg-secondary: #fefdfb; /* the panes (editor / list) */
 	--text-main: #33312d;
 
 	--bg-app: var(--bg-primary);
@@ -110,7 +114,7 @@
 	/* Text greys pass 4.5:1 (muted) / ~4:1 (faint, small metadata) on every
 	   accent-tinted surface; strokes use --rule so lines stay quiet. */
 	--text-muted: #66625b;
-	--text-faint: #78746c;
+	--text-faint: #635f58;
 	--rule: #b3afa6;
 
 	/* Accent is set at runtime from Settings (see accents.ts); the value here is
@@ -122,18 +126,65 @@
 	--accent-ink: #775c0d;
 	--focus-ring: #a37c06;
 	--selection: rgba(240, 180, 0, 0.26);
-	--bg-elevated: #ffffff;
+	--bg-elevated: #fefdfb;
 	--bg-selected: rgba(0, 0, 0, 0.075);
 	/* Ink on filled accent / danger / ok surfaces. applyPalette re-derives the
 	   accent one per theme; these defaults match the default palette. */
 	--on-accent: #1e1d1b;
-	--on-danger: #ffffff;
-	--on-ok: #ffffff;
+	--on-danger: #fefdfb;
+	--on-ok: #fefdfb;
 	--on-muted: #1e1d1b;
 	--on-faint: #1e1d1b;
 
 	--md-syntax: #c26b62;
+	--syntax-num: #6e60e0;
 	--shadow-pane: 0 1px 3px rgba(0, 0, 0, 0.04), 0 6px 20px rgba(0, 0, 0, 0.05);
+	--shadow-box: 0 1px 4px rgba(0, 0, 0, 0.04);
+	--shadow-node: 0 1px 3px rgba(0, 0, 0, 0.06);
+	--shadow-seg: 0 1px 2px rgba(0, 0, 0, 0.12);
+	--shadow-tab: 0 1px 2px rgba(0, 0, 0, 0.1);
+	--shadow-swatch: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
+	--shadow-kbd: inset 0 -1px 0 rgba(0, 0, 0, 0.12);
+	--shadow-knob: 0 1px 3px rgba(0, 0, 0, 0.25);
+	--shadow-card: 0 1px 6px rgba(0, 0, 0, 0.12);
+	--shadow-bar: 0 4px 16px rgba(0, 0, 0, 0.12);
+	--shadow-dock: 0 -10px 28px rgba(0, 0, 0, 0.08);
+	--shadow-inspector: 0 -6px 18px rgba(0, 0, 0, 0.06);
+	--shadow-drawer: 8px 0 24px rgba(0, 0, 0, 0.12);
+	--shadow-edge: -10px 0 28px rgba(0, 0, 0, 0.12);
+	--shadow-sheet: 0 -8px 28px rgba(0, 0, 0, 0.16);
+	--shadow-sheet-handle: 0 -8px 28px rgba(0, 0, 0, 0.12);
+	--shadow-sheet-tall: 0 -10px 34px rgba(0, 0, 0, 0.2);
+	--shadow-menu: 0 12px 32px rgba(0, 0, 0, 0.18);
+	--shadow-popover: 0 8px 28px rgba(0, 0, 0, 0.18);
+	--shadow-mentions: 0 8px 24px rgba(0, 0, 0, 0.12);
+	--shadow-history: 0 14px 36px rgba(0, 0, 0, 0.2);
+	--shadow-jump: 0 6px 18px rgba(0, 0, 0, 0.2);
+	--shadow-ghost: 0 6px 20px rgba(0, 0, 0, 0.25);
+	--shadow-notice: 0 8px 24px rgba(0, 0, 0, 0.22);
+	--shadow-dialog: 0 18px 48px rgba(0, 0, 0, 0.28);
+	--shadow-latest: 0 4px 12px rgba(0, 0, 0, 0.1);
+	--scrim-dim: rgba(0, 0, 0, 0.1);
+	--scrim-soft: rgba(0, 0, 0, 0.14);
+	--scrim: rgba(0, 0, 0, 0.22);
+	--scrim-side: rgba(0, 0, 0, 0.28);
+	--scrim-sheet: rgba(0, 0, 0, 0.32);
+	--scrim-modal: rgba(0, 0, 0, 0.34);
+	--pane-shade: #181715;
+	--knob-bg: #fbfaf8;
+	--search-hit-bg: rgba(224, 165, 32, 0.3);
+	--search-hit-ring: rgba(224, 165, 32, 0.14);
+	--search-hit-active-bg: #e0a520;
+	--search-hit-active-fg: #1f1705;
+	--badge-bg: rgba(24, 23, 21, 0.68);
+	--badge-fg: #f8f7f4;
+	--stage-bg: #141413;
+	--stage-fg: #f8f7f4;
+	--stage-border: rgba(248, 247, 244, 0.3);
+	--win-min: #f5bd4f;
+	--win-max: #61c554;
+	--win-close: #ed6a5e;
+	--mask-solid: #181715;
 	--code-bg: rgba(0, 0, 0, 0.05);
 
 	--danger: #d4433a;
@@ -170,7 +221,7 @@
 	--text-strong: #f3f1ee;
 	--text: var(--text-main);
 	--text-muted: #a19e95;
-	--text-faint: #8a867e;
+	--text-faint: #9c9890;
 	--rule: #605d57;
 
 	--accent: #f0b429;
@@ -184,10 +235,53 @@
 	--on-danger: #1e1d1b;
 	--on-ok: #1e1d1b;
 	--on-muted: #1e1d1b;
-	--on-faint: #ffffff;
+	--on-faint: #f3f1ee;
 
 	--md-syntax: #e08a80;
+	--syntax-num: #9a8ef5;
 	--shadow-pane: 0 1px 3px rgba(0, 0, 0, 0.25), 0 8px 26px rgba(0, 0, 0, 0.35);
+	--shadow-box: 0 1px 4px rgba(0, 0, 0, 0.22);
+	--shadow-node: 0 1px 3px rgba(0, 0, 0, 0.26);
+	--shadow-seg: 0 1px 2px rgba(0, 0, 0, 0.3);
+	--shadow-tab: 0 1px 2px rgba(0, 0, 0, 0.28);
+	--shadow-swatch: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+	--shadow-kbd: inset 0 -1px 0 rgba(0, 0, 0, 0.35);
+	--shadow-knob: 0 1px 3px rgba(0, 0, 0, 0.38);
+	--shadow-card: 0 1px 6px rgba(0, 0, 0, 0.3);
+	--shadow-bar: 0 4px 16px rgba(0, 0, 0, 0.34);
+	--shadow-dock: 0 -10px 28px rgba(0, 0, 0, 0.3);
+	--shadow-inspector: 0 -6px 18px rgba(0, 0, 0, 0.24);
+	--shadow-drawer: 8px 0 24px rgba(0, 0, 0, 0.36);
+	--shadow-edge: -10px 0 28px rgba(0, 0, 0, 0.36);
+	--shadow-sheet: 0 -8px 28px rgba(0, 0, 0, 0.4);
+	--shadow-sheet-handle: 0 -8px 28px rgba(0, 0, 0, 0.32);
+	--shadow-sheet-tall: 0 -10px 34px rgba(0, 0, 0, 0.44);
+	--shadow-menu: 0 12px 32px rgba(0, 0, 0, 0.44);
+	--shadow-popover: 0 8px 28px rgba(0, 0, 0, 0.44);
+	--shadow-mentions: 0 8px 24px rgba(0, 0, 0, 0.36);
+	--shadow-history: 0 14px 36px rgba(0, 0, 0, 0.46);
+	--shadow-jump: 0 6px 18px rgba(0, 0, 0, 0.42);
+	--shadow-ghost: 0 6px 20px rgba(0, 0, 0, 0.48);
+	--shadow-notice: 0 8px 24px rgba(0, 0, 0, 0.44);
+	--shadow-dialog: 0 18px 48px rgba(0, 0, 0, 0.52);
+	--shadow-latest: 0 4px 12px rgba(0, 0, 0, 0.32);
+	--scrim-dim: rgba(0, 0, 0, 0.22);
+	--scrim-soft: rgba(0, 0, 0, 0.28);
+	--scrim: rgba(0, 0, 0, 0.42);
+	--scrim-side: rgba(0, 0, 0, 0.48);
+	--scrim-sheet: rgba(0, 0, 0, 0.52);
+	--scrim-modal: rgba(0, 0, 0, 0.56);
+	--pane-shade: #0e0e0f;
+	--knob-bg: #f3f1ee;
+	--search-hit-bg: rgba(240, 180, 41, 0.28);
+	--search-hit-ring: rgba(240, 180, 41, 0.18);
+	--search-hit-active-bg: #e8b028;
+	--search-hit-active-fg: #1b1506;
+	--badge-bg: rgba(14, 14, 15, 0.78);
+	--badge-fg: #f3f1ee;
+	--stage-bg: #101011;
+	--stage-fg: #f3f1ee;
+	--stage-border: rgba(243, 241, 238, 0.3);
 	--code-bg: rgba(255, 255, 255, 0.07);
 
 	--danger: #f0675c;
@@ -251,7 +345,7 @@ body {
 	background: var(--bg-app);
 	-webkit-font-smoothing: antialiased;
 	text-rendering: optimizeLegibility;
-	overflow: hidden;
+	overflow: clip;
 	user-select: none;
 }
 
@@ -309,15 +403,15 @@ button.scrim {
 }
 
 .note-search-hit {
-	background: rgba(224, 165, 32, 0.3);
+	background: var(--search-hit-bg);
 	border-radius: 2px;
-	box-shadow: 0 0 0 1px rgba(224, 165, 32, 0.14);
+	box-shadow: 0 0 0 1px var(--search-hit-ring);
 }
 
 .note-search-hit.active {
-	background: #e0a520;
-	color: #1f1705;
-	box-shadow: 0 0 0 1px #e0a520;
+	background: var(--search-hit-active-bg);
+	color: var(--search-hit-active-fg);
+	box-shadow: 0 0 0 1px var(--search-hit-active-bg);
 }
 
 /* Placeholder (from @tiptap Placeholder extension) on the first empty line. */
@@ -567,7 +661,7 @@ button.scrim {
 	top: 10%;
 	width: 28%;
 	height: 52%;
-	border: solid var(--bg-primary);
+	border: solid var(--on-accent);
 	border-width: 0 2px 2px 0;
 	transform: rotate(45deg);
 }
@@ -819,8 +913,8 @@ button.scrim {
 	inset-inline-end: 8px;
 	padding: 2px 8px;
 	border-radius: 999px;
-	background: rgba(0, 0, 0, 0.6);
-	color: #fff;
+	background: var(--badge-bg);
+	color: var(--badge-fg);
 	font: 600 11px/1.6 var(--font-ui);
 	font-variant-numeric: tabular-nums;
 	opacity: 0;
@@ -850,7 +944,7 @@ button.scrim {
 	pointer-events: none;
 	opacity: 0.9;
 	border-radius: 6px;
-	box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+	box-shadow: var(--shadow-ghost);
 	line-height: 0;
 }
 .md-image-ghost img {
@@ -976,6 +1070,26 @@ html.md-image-dragging * {
 	padding: 0.05em 0.3em;
 	font-weight: 500;
 }
+/* ProseMirror splits `#` (.md-syntax.md-tag) from the tag word (.md-tag).
+   Join only the `#` prefix span to its own tag word when `#` is visible so
+   `#` never floats in its own pill, while separate tags keep separate chips. */
+.md-tag.md-syntax {
+	padding-inline-end: 0;
+	border-start-end-radius: 0;
+	border-end-end-radius: 0;
+}
+.md-tag.md-syntax.md-active + .md-tag:not(.md-syntax),
+:root[data-ghost='off'] .md-tag.md-syntax + .md-tag:not(.md-syntax),
+:root:not([data-ghost='off']):not([data-hover='none'])
+	.scroll:not([data-scrolling])
+	.ProseMirror
+	p:hover
+	.md-tag.md-syntax
+	+ .md-tag:not(.md-syntax) {
+	padding-inline-start: 0;
+	border-start-start-radius: 0;
+	border-end-start-radius: 0;
+}
 
 /* ============================================================
    Tag autocomplete dropdown (TagSuggest.ts) — floating, Bear-style
@@ -990,7 +1104,7 @@ html.md-image-dragging * {
 	background: var(--bg-elevated);
 	box-shadow:
 		0 0 0 1px var(--bg-active),
-		0 8px 28px rgba(0, 0, 0, 0.18);
+		var(--shadow-popover);
 	/* Typed `#` opens it: a fade only — keyboard UI shouldn't travel. */
 	animation: tag-suggest-in var(--dur-fast) var(--ease-out);
 }
@@ -1056,6 +1170,7 @@ html.md-image-dragging * {
 	   RTL only changes flow + rhythm. */
 	direction: rtl;
 	text-align: justify;
+	hyphens: auto;
 	/* Arabic script needs more vertical breathing room. */
 	line-height: 1.8;
 	font-size: 19px;
@@ -1139,23 +1254,24 @@ html.md-image-dragging * {
 	}
 	:root[data-theme],
 	:root:not([data-theme]) {
-		--bg-editor: #fff;
-		--text-strong: #111;
-		--text: #222;
-		--text-muted: #666;
-		--text-faint: #777;
-		--rule: #aaa;
+		--bg-app: #fefdfb;
+		--bg-editor: #fefdfb;
+		--text-strong: #141413;
+		--text: #22211e;
+		--text-muted: #66625b;
+		--text-faint: #78746c;
+		--rule: #aaa69e;
 		--accent-ink: #8a6800;
 		--accent: #8a6800;
 		--accent-soft: rgba(138, 104, 0, 0.11);
-		--on-accent: #ffffff;
-		--on-danger: #ffffff;
-		--on-ok: #ffffff;
-		--on-muted: #ffffff;
+		--on-accent: #fefdfb;
+		--on-danger: #fefdfb;
+		--on-ok: #fefdfb;
+		--on-muted: #fefdfb;
 		--on-faint: #1e1d1b;
-		--code-bg: #f3f3f3;
-		--table-line: #ccc;
-		--table-head: #f5f5f5;
+		--code-bg: #f3f2ef;
+		--table-line: #ccc8c0;
+		--table-head: #f5f4f0;
 		color-scheme: light;
 	}
 
@@ -1185,7 +1301,7 @@ html.md-image-dragging * {
 		margin: 0 !important;
 		padding: 0 !important;
 		overflow: visible !important;
-		background: #fff !important;
+		background: var(--bg-editor) !important;
 		box-shadow: none !important;
 	}
 
@@ -1211,7 +1327,7 @@ html.md-image-dragging * {
 	.ProseMirror {
 		max-width: none !important;
 		padding: 0 !important;
-		color: #222 !important;
+		color: var(--text) !important;
 		caret-color: transparent !important;
 	}
 

@@ -201,7 +201,7 @@
 	.scrim {
 		position: absolute;
 		inset: 0;
-		background: rgba(0, 0, 0, 0.34);
+		background: var(--scrim-modal);
 		cursor: default;
 	}
 	.dialog {
@@ -209,7 +209,7 @@
 		width: min(420px, 100%);
 		border-radius: var(--dialog-radius);
 		background: var(--bg-editor);
-		box-shadow: 0 18px 48px rgba(0, 0, 0, 0.28);
+		box-shadow: var(--shadow-dialog);
 	}
 	.inner {
 		display: flex;

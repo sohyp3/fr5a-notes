@@ -271,7 +271,7 @@
 				aria-expanded={!!moreAt}
 				onclick={openMore}
 			>
-				<Icon name="more" size={20} />
+				<Icon name="menu" size={19} />
 				{#if app.syncWaits && showSync}<span class="sync-dot" aria-hidden="true"></span>{/if}
 			</button>
 		{:else}
@@ -537,7 +537,7 @@
 	}
 	.icon-btn:disabled {
 		opacity: 0.45;
-		cursor: default;
+		cursor: not-allowed;
 	}
 	.icon-btn.busy {
 		opacity: 1;
@@ -653,12 +653,12 @@
 		filter: brightness(0.9);
 	}
 	.win-btn.min {
-		--win-color: #f5bd4f;
+		--win-color: var(--win-min);
 	}
 	.win-btn.max {
-		--win-color: #61c554;
+		--win-color: var(--win-max);
 	}
 	.win-btn.close {
-		--win-color: #ed6a5e;
+		--win-color: var(--win-close);
 	}
 </style>

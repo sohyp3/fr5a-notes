@@ -136,7 +136,7 @@
 		inset: 0;
 		width: 100%;
 		height: 100%;
-		background: rgba(0, 0, 0, 0.34);
+		background: var(--scrim-modal);
 		cursor: default;
 	}
 	.dialog {
@@ -145,7 +145,7 @@
 		padding: 18px 18px 14px;
 		border-radius: var(--dialog-radius);
 		background: var(--bg-editor);
-		box-shadow: 0 18px 48px rgba(0, 0, 0, 0.28);
+		box-shadow: var(--shadow-dialog);
 	}
 	.sheet .dialog {
 		width: 100%;

@@ -73,7 +73,7 @@
 			<div class="row">
 				<div class="label">
 					<span class="name">Vim motions</span>
-					<span class="desc">Modal editing (normal · insert · visual)</span>
+					<span class="desc">Modal editing (normal, insert, visual)</span>
 				</div>
 				<Toggle on={s.vim} label="Vim motions" onflip={() => app.updateSettings({ vim: !s.vim })} />
 			</div>

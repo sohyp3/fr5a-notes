@@ -518,7 +518,7 @@
 		box-shadow: inset 0 0 0 2px var(--focus-ring);
 	}
 	.swipe.open .card {
-		box-shadow: 0 1px 6px rgba(0, 0, 0, 0.12);
+		box-shadow: var(--shadow-card);
 	}
 	.card.active {
 		background: var(--bg-selected);
@@ -616,7 +616,7 @@
 		margin-top: 6px;
 	}
 	.chip {
-		font-size: 10.5px;
+		font-size: 11.5px;
 		color: var(--accent-ink);
 		background: var(--accent-soft);
 		padding: 1px 6px;

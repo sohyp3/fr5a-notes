@@ -657,8 +657,8 @@
 				{:else if !selected}
 					<p class="hint">
 						{app.touch
-							? 'Tap a note or tag to see what it connects to · pinch to zoom'
-							: 'Click a note or tag to see what it connects to · scroll to zoom, drag to move'}
+							? 'Tap a note or tag to see what it connects to; pinch to zoom.'
+							: 'Click a note or tag to see what it connects to; scroll to zoom, drag to move.'}
 					</p>
 				{/if}
 			</div>
@@ -1227,7 +1227,7 @@
 		max-height: 42%;
 		box-shadow:
 			inset 0 1px 0 var(--bg-hover),
-			0 -6px 18px rgba(0, 0, 0, 0.06);
+			var(--shadow-inspector);
 	}
 	.detail-head {
 		flex: 0 0 auto;

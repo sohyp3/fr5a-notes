@@ -269,7 +269,7 @@
 	.error {
 		margin-right: auto;
 		font-size: 12px;
-		color: #d4513f;
+		color: var(--danger);
 	}
 	.btn {
 		font-size: 13px;
@@ -308,5 +308,6 @@
 	}
 	.btn:disabled {
 		opacity: 0.5;
+		cursor: not-allowed;
 	}
 </style>

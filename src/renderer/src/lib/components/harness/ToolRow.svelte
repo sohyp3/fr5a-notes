@@ -285,7 +285,7 @@
 	}
 	.json :global(.j-num),
 	.json :global(.j-lit) {
-		color: #7c6ff0;
+		color: var(--syntax-num);
 	}
 	@keyframes spin {
 		to {

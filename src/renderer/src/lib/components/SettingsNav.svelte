@@ -7,6 +7,8 @@
 	let { index = false }: { index?: boolean } = $props();
 
 	const app = getAppState();
+	const appVersion = __APP_VERSION__;
+	const appCommit = __APP_COMMIT__;
 </script>
 
 <nav class={['nav', { index }]} aria-label="Settings sections">
@@ -25,11 +27,8 @@
 			</button>
 		{/each}
 	{/if}
-	<p
-		class="version"
-		title="Version{__APP_COMMIT__ ? ` · built from commit ${__APP_COMMIT__}` : ''}"
-	>
-		fr5a {__APP_VERSION__}{#if __APP_COMMIT__}<span class="commit">· {__APP_COMMIT__}</span>{/if}
+	<p class="version" title="Version{appCommit ? ` (${appCommit})` : ''}">
+		fr5a {appVersion}{#if appCommit}<span class="commit"> ({appCommit})</span>{/if}
 	</p>
 </nav>
 

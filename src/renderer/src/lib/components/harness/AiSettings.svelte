@@ -677,7 +677,7 @@
 					<input type="checkbox" bind:checked={draft.tools} />
 					<span
 						><span class="name">Tool calling</span><span class="desc"
-							>Questions, note reading/writing and web search. Turn off for models that don't
+							>Questions, note reading/writing and web search. Turn off for models that don’t
 							support tools.</span
 						></span
 					>
@@ -712,7 +712,7 @@
 							>
 						</div>
 						<span class="desc"
-							>Empty: models.dev's price for the model{draftAuto
+							>Empty: models.dev’s price for the model{draftAuto
 								? ` (${priceText(draftAuto.input, draftAuto.output)})`
 								: ', when it lists one'}. Shows what each chat costs. Not needed for OpenRouter,
 							which reports the cost itself. Local providers are free.</span
@@ -846,7 +846,7 @@
 									{/each}
 								</datalist>
 								<span class="desc"
-									>Company, people, news, publications, financial reports—or a custom hint.</span
+									>Company, people, news, publications, financial reports, or a custom hint.</span
 								>
 							</label>
 							<label class="field">
@@ -909,7 +909,7 @@
 										})}
 								/>
 								<span class="desc"
-									>Blank: automatic · 0: fetch fresh · -1: cache only · up to 720.</span
+									>Blank: automatic; 0: fetch fresh; -1: cache only; up to 720.</span
 								>
 							</label>
 							<label class="field wide">
@@ -990,7 +990,7 @@
 	<section class="group">
 		<h3>Hidden from cloud AI</h3>
 		<p class="lead">
-			Cloud providers never receive these notes — not as context, not through tools. Providers that
+			Cloud providers never receive these notes: not as context, not through tools. Providers that
 			run on your hardware can read everything.
 		</p>
 		<p class="psum" role="status">

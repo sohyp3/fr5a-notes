@@ -323,13 +323,13 @@
 			<div class="explain">
 				<EmptyState compact src={mascotHistory} title="Start your note history" />
 				<p>
-					This notes folder isn't under git, so there is no "last sync" to compare with. Set up sync
+					This notes folder isn’t under git, so there is no “last sync” to compare with. Set up sync
 					in
 					<button class="link" onclick={() => app.openSettings('sync')}>Git sync settings</button> to
 					get a full history of every note.
 				</p>
 				{#if sinceOpened}
-					<h2>{sinceOpened.path} — since you opened it</h2>
+					<h2>{sinceOpened.path} (since you opened it)</h2>
 					<p class="counts">
 						<span class="add">+{sinceOpened.added}</span>
 						<span class="del">−{sinceOpened.removed}</span>
@@ -414,9 +414,7 @@
 									<span class="fname">
 										<span class="name">{s.message}</span>
 										<span class="dir"
-											>{when(s.date)} · {plural(s.files.length)}{s.repo
-												? ` · ${s.repo}/`
-												: ''}</span
+											>{when(s.date)}, {plural(s.files.length)}{s.repo ? `, ${s.repo}/` : ''}</span
 										>
 									</span>
 								</button>
@@ -467,25 +465,25 @@
 						<div class="diff-scroll" in:fade={{ duration: ms.fast }}>
 							{#each stashRows as f (f.path)}
 								{@const p = split(f.path)}
-								<h3 class="fhead">
+								<div class="fhead">
 									<span class="badge {f.status}" title={f.status}>{STATUS[f.status]}</span>
-									<span class="fname">
-										<span class="name">{p.name}</span>
+									<div class="fname">
+										<p class="name">{p.name}</p>
 										{#if p.dir}<span class="dir">{p.dir}</span>{/if}
-									</span>
+									</div>
 									<span class="counts">
 										{#if f.added}<span class="add">+{f.added}</span>{/if}
 										{#if f.removed}<span class="del">−{f.removed}</span>{/if}
 									</span>
-								</h3>
+								</div>
 								{#if f.sealed}
-									<p class="muted">Encrypted. Unlock your notes to see what changed.</p>
+									<p class="muted">Encrypted. Enter your passphrase to see what changed.</p>
 								{:else}
 									<DiffView lines={f.lines} />
 								{/if}
 							{:else}
 								<p class="muted">
-									No notes in this stash — it holds other files only (a <code>git stash</code> made elsewhere).
+									No notes in this stash: it holds other files only (a <code>git stash</code> made elsewhere).
 								</p>
 							{/each}
 						</div>
@@ -541,7 +539,7 @@
 								<p class="muted">To edit this map, open its repository folder as your workspace.</p>
 							{/if}
 							{#if current.sealed}
-								<p class="muted">Encrypted. Unlock your notes to see what changed.</p>
+								<p class="muted">Encrypted. Enter your passphrase to see what changed.</p>
 							{:else if current.map}
 								{#if mapTools}
 									{@const MapDiff = mapTools.Component}
@@ -602,6 +600,7 @@
 		margin: 0;
 		font-size: 20px;
 		font-weight: 700;
+		text-wrap: balance;
 		color: var(--text-strong);
 	}
 	.sub {
@@ -696,6 +695,7 @@
 	.mini:disabled,
 	.btn:disabled {
 		opacity: 0.5;
+		cursor: not-allowed;
 		pointer-events: none;
 	}
 	.files {
@@ -730,7 +730,7 @@
 		width: 20px;
 		height: 20px;
 		border-radius: 5px;
-		font-family: var(--font-mono);
+		font-family: var(--font-ui);
 		font-size: 11px;
 		font-weight: 700;
 		color: var(--text);
@@ -758,6 +758,7 @@
 		flex-direction: column;
 	}
 	.name {
+		margin: 0;
 		font-size: 13.5px;
 		font-weight: 600;
 		color: var(--text-strong);

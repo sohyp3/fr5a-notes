@@ -183,7 +183,7 @@
 				{#if v.unlocked}
 					<button class="btn" onclick={() => app.lockVault()}>Lock now</button>
 				{:else}
-					<button class="btn primary" onclick={() => app.ensureUnlocked()}>Unlock…</button>
+					<button class="btn primary" onclick={() => app.ensureUnlocked()}>Open vault…</button>
 				{/if}
 			</div>
 			{#if plainHidden}
@@ -218,7 +218,7 @@
 				<div class="label">
 					<span class="name">Remember passphrase</span>
 					<span class="desc"
-						>Kept in the {keyStoreName} so notes unlock without typing it, also after an auto-lock. Anyone
+						>Kept in the {keyStoreName} so notes open without typing it, also after an auto-lock. Anyone
 						who can use this device can then read them. Turning it off deletes it from this device.</span
 					>
 				</div>
@@ -257,7 +257,7 @@
 			<p class="lead">
 				Copy the key here and add it on your other devices under “Use a key you already have”. It
 				stays protected by your passphrase. Keep a copy somewhere safe, such as a password manager:
-				without the key, encrypted notes can't be opened. Never put it in your notes folder.
+				without the key, encrypted notes can’t be opened. Never put it in your notes folder.
 			</p>
 			<div class="actions">
 				<button class="btn" onclick={copyKey}>
@@ -430,6 +430,11 @@
 		width: 50px;
 		height: 30px;
 	}
+	:global(html[data-touch]) .toggle::after {
+		content: '';
+		position: absolute;
+		inset: -7px 0;
+	}
 	.toggle.on {
 		background: var(--accent);
 	}
@@ -440,8 +445,8 @@
 		width: 18px;
 		height: 18px;
 		border-radius: 50%;
-		background: #fff;
-		box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+		background: var(--knob-bg);
+		box-shadow: var(--shadow-knob);
 		transition: transform var(--dur-pop) var(--ease-out);
 	}
 	:global(html[data-touch]) .knob {
@@ -540,6 +545,7 @@
 	}
 	.btn:disabled {
 		opacity: 0.5;
+		cursor: not-allowed;
 	}
 	.msg {
 		margin: 0;

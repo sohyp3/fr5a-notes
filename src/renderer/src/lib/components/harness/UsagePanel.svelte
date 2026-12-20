@@ -134,9 +134,9 @@
 					{#each report.byModel as m (`${m.provider}/${m.model}`)}
 						<div class="trow">
 							<span class="name"
-								>{m.model}<span class="dim"> · {providerName(m.provider)}</span></span
+								>{m.model}<span class="dim"> ({providerName(m.provider)})</span></span
 							>
-							<span class="num">{formatTokens(m.input)} in · {formatTokens(m.output)} out</span>
+							<span class="num">{formatTokens(m.input)} in, {formatTokens(m.output)} out</span>
 							<span class="cost">{money(m)}</span>
 						</div>
 					{/each}
@@ -173,7 +173,7 @@
 	.scrim {
 		position: absolute;
 		inset: 0;
-		background: rgba(0, 0, 0, 0.34);
+		background: var(--scrim-modal);
 		cursor: default;
 	}
 	.panel {
@@ -184,7 +184,7 @@
 		max-height: min(720px, 100%);
 		border-radius: var(--dialog-radius);
 		background: var(--bg-editor);
-		box-shadow: 0 18px 48px rgba(0, 0, 0, 0.28);
+		box-shadow: var(--shadow-dialog);
 		overflow: hidden;
 	}
 	.sheet .panel {

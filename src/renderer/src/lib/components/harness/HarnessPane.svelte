@@ -576,7 +576,7 @@
 					<p class="muted pad">Loading…</p>
 				{:else if h.sessionsError}
 					<div class="pad">
-						<p class="err-text">Couldn't list sessions: {h.sessionsError}</p>
+						<p class="err-text">Couldn’t list sessions: {h.sessionsError}</p>
 						<button class="chip-btn" onclick={() => h.refreshSessions()}>
 							<Icon name="retry" size={14} /> Try again
 						</button>
@@ -862,10 +862,9 @@
 									: 'You’re offline'}
 							/>
 							<p class="muted">
-								<kbd>/</kbd> skills · <kbd>@</kbd> note · <kbd>@/</kbd> folder · <kbd>@#</kbd> tag
-								{#if app.settings.tabs}· <kbd>@tabs</kbd> open tabs{/if}
-								{#if !searchLabel}
-									· <button class="link" onclick={toggleWeb}>turn on web search</button>
+								<kbd>/</kbd> skills, <kbd>@</kbd> note, <kbd>@/</kbd> folder, <kbd>@#</kbd>
+								tag{#if app.settings.tabs}, <kbd>@tabs</kbd> open tabs{/if}{#if !searchLabel},
+									<button class="link" onclick={toggleWeb}>turn on web search</button>
 								{/if}
 							</p>
 							<div class="skills">
@@ -992,7 +991,7 @@
 
 		{#if !online.current}
 			<div class="offline" role="status" transition:slide={{ duration: ms.pop }}>
-				You're offline — messages will fail until the connection is back.
+				You’re offline. Messages will fail until the connection is back.
 			</div>
 		{/if}
 
@@ -1252,7 +1251,7 @@
 		background: var(--bg-editor);
 		box-shadow:
 			0 0 0 1px var(--bg-active),
-			0 14px 36px rgba(0, 0, 0, 0.2);
+			var(--shadow-history);
 	}
 	:global(html[data-touch]) .history {
 		top: 52px;
@@ -1510,11 +1509,11 @@
 	}
 	.chip.dir,
 	.chip.tag {
-		font-family: var(--font-mono);
+		font-weight: 500;
 	}
 	.chip.skill {
 		background: var(--accent-soft);
-		font-family: var(--font-mono);
+		font-weight: 500;
 	}
 	.chip button {
 		display: grid;
@@ -1628,6 +1627,7 @@
 	}
 	.acts button:disabled {
 		opacity: 0.4;
+		cursor: not-allowed;
 	}
 	.acts button.primary {
 		background: var(--accent-soft);
@@ -1707,6 +1707,7 @@
 	}
 	.chip-btn:disabled {
 		opacity: 0.5;
+		cursor: not-allowed;
 	}
 	@media (hover: hover) {
 		.chip-btn:hover:not(:disabled) {
@@ -1739,7 +1740,7 @@
 		color: var(--bg-editor);
 		font-size: 12px;
 		font-weight: 600;
-		box-shadow: 0 6px 18px rgba(0, 0, 0, 0.2);
+		box-shadow: var(--shadow-jump);
 	}
 	:global(html[data-touch]) .jump {
 		min-height: 40px;
@@ -1843,7 +1844,7 @@
 		background: var(--bg-editor);
 		box-shadow:
 			0 -1px 0 var(--bg-active),
-			0 -10px 28px rgba(0, 0, 0, 0.08);
+			var(--shadow-dock);
 	}
 	.dock-head {
 		display: flex;
@@ -1997,6 +1998,7 @@
 	}
 	.send:disabled {
 		opacity: 0.35;
+		cursor: not-allowed;
 	}
 	.send.stop {
 		background: var(--text-strong);

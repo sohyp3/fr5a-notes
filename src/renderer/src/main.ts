@@ -19,6 +19,8 @@ import App from './App.svelte';
 import { setupExtensions } from './lib/extensions/setup';
 
 setupExtensions();
+document.documentElement.classList.add('js');
+document.documentElement.dataset.js = '';
 
 // WebKit (iOS) only applies :active to touched elements when some touch
 // listener exists; passive, so it never holds up scrolling.

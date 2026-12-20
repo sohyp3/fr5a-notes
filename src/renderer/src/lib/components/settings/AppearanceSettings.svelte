@@ -103,7 +103,7 @@
 			</select>
 		</div>
 		<div class="preview" dir="rtl">
-			<span style="font-family:var(--font-editor)">نموذج للخط العربي — the quick brown fox</span>
+			<span style="font-family:var(--font-editor)">نموذج للخط العربي / the quick brown fox</span>
 		</div>
 	</section>
 </div>

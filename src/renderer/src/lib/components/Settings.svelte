@@ -162,10 +162,13 @@
 	}
 	.head h1 {
 		flex: 1;
+		min-width: 0;
 		margin: 0;
 		font-size: 20px;
 		font-weight: 650;
 		letter-spacing: -0.012em;
+		overflow-wrap: break-word;
+		text-wrap: balance;
 		color: var(--text-strong);
 	}
 	.icon-btn {

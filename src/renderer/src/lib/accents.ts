@@ -29,7 +29,7 @@ export function accentById(id: string): Accent {
 
 /** Untinted surface colors per theme — must mirror the bases in app.css. */
 const SURFACES = {
-	light: { primary: '#f2f1ef', secondary: '#ffffff', text: '#33312d' },
+	light: { primary: '#f2f1ef', secondary: '#fefdfb', text: '#33312d' },
 	dark: { primary: '#161617', secondary: '#202022', text: '#d7d4cf' }
 } as const;
 

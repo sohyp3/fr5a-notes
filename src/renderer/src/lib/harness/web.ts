@@ -28,7 +28,7 @@ export async function webSearch(
 	const exa = exaOptions(profile);
 	const limit = Math.max(1, Math.min(max ?? (profile.kind === 'exa' ? exa.numResults : 6), 100));
 	if (kind?.needsKey && !apiKey?.trim())
-		throw new Error(`${kind.label} needs an API key: paste it in Settings → AI → Web search.`);
+		throw new Error(`${kind.label} needs an API key: paste it in Settings → Advanced → Web search.`);
 	let res;
 	if (profile.kind === 'duckduckgo') {
 		// The no-JavaScript results page: no key, no account.
@@ -144,11 +144,11 @@ export function searchError(body: string): string {
 			const field = e.meta?.errors?.[0];
 			const where = field?.loc ? ` (${field.loc.join(' ')}: ${field.msg})` : '';
 			if (e.code === 'SUBSCRIPTION_TOKEN_INVALID')
-				return `${e.detail} Check the key in Settings → AI → Web search.`;
+				return `${e.detail} Check the key in Settings → Advanced → Web search.`;
 			if (e.detail) return `${e.detail}${where}`;
 		}
 		if (j?.tag === 'INVALID_API_KEY')
-			return 'Invalid API key. Check the key in Settings → AI → Web search.';
+			return 'Invalid API key. Check the key in Settings → Advanced → Web search.';
 		const d = j?.detail;
 		if (typeof d === 'string') return d;
 		if (d?.error) return String(d.error);

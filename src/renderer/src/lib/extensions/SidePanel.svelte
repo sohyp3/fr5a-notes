@@ -435,7 +435,7 @@
 		position: fixed;
 		inset: 0;
 		z-index: 25;
-		background: rgba(0, 0, 0, 0.28);
+		background: var(--scrim-side);
 	}
 
 	.side-sheet {
@@ -448,7 +448,7 @@
 		display: flex;
 		flex-direction: column;
 		background: var(--bg-editor);
-		box-shadow: -8px 0 28px rgba(0, 0, 0, 0.18);
+		box-shadow: var(--shadow-edge);
 		overflow: hidden;
 	}
 

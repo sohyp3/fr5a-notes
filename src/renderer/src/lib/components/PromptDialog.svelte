@@ -134,7 +134,7 @@
 	.scrim {
 		position: absolute;
 		inset: 0;
-		background: rgba(0, 0, 0, 0.34);
+		background: var(--scrim-modal);
 		cursor: default;
 	}
 	.dialog {
@@ -143,7 +143,7 @@
 		padding: 20px 20px 16px;
 		border-radius: var(--dialog-radius);
 		background: var(--bg-editor);
-		box-shadow: 0 18px 48px rgba(0, 0, 0, 0.28);
+		box-shadow: var(--shadow-dialog);
 	}
 	.sheet .dialog {
 		width: 100%;

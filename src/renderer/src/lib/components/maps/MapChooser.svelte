@@ -226,6 +226,7 @@
 		margin: 0 0 7px;
 		font-size: 28px;
 		letter-spacing: -0.025em;
+		text-wrap: balance;
 	}
 	header p {
 		margin: 0;

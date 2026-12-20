@@ -81,6 +81,7 @@
 	.md :global(h6) {
 		margin: 1em 0 0.4em;
 		line-height: 1.3;
+		text-wrap: balance;
 		color: var(--text-strong);
 	}
 	.md :global(h1) {
@@ -234,6 +235,6 @@
 	}
 	.md :global(.j-num),
 	.md :global(.j-lit) {
-		color: #7c6ff0;
+		color: var(--syntax-num);
 	}
 </style>

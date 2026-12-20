@@ -85,10 +85,8 @@
 					<div class="label">
 						<span class="name">{storageLabel(scan)}</span>
 						{#if scan.locked && scan.assets.length}<span class="desc"
-								>{plural(scan.locked, 'encrypted note')} can’t be read now: unlock them to move the {plural(
-									scan.assets.length,
-									'image'
-								)} too.</span
+								>{plural(scan.locked, 'encrypted note')} can’t be read now: enter your passphrase to move
+								the {plural(scan.assets.length, 'image')} too.</span
 							>{/if}
 					</div>
 					<button

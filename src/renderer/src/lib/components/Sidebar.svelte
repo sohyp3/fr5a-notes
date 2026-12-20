@@ -15,7 +15,13 @@
 	// Hidden folders (Settings → General) stay out of the tree and the All Notes count.
 	const noteCount = $derived(app.listedNotes.length);
 	const folders = $derived(buildFolderTree(app.listedNotes, app.listedFolders));
-	const allSelected = $derived(app.selectedTag === null && app.selectedFolder === null);
+	const allSelected = $derived(
+		app.view === 'editor' &&
+			!app.trashOpen &&
+			!app.chatsOpen &&
+			app.selectedTag === null &&
+			app.selectedFolder === null
+	);
 
 	// Inline "new folder" input, revealed by the + button in the Folders header.
 	let adding = $state(false);
@@ -298,6 +304,7 @@
 		justify-content: space-between;
 	}
 	.section-toggle {
+		position: relative;
 		display: flex;
 		align-items: center;
 		gap: 5px;
@@ -305,6 +312,11 @@
 		color: inherit;
 		padding: 0;
 		transition: color var(--dur-fast) ease;
+	}
+	:global(html[data-touch]) .section-toggle::after {
+		content: '';
+		position: absolute;
+		inset: -14px -8px;
 	}
 	.section-toggle:hover {
 		color: var(--text);
@@ -324,6 +336,7 @@
 		margin: -4px -6px -4px 0;
 	}
 	.hdr-btn {
+		position: relative;
 		display: grid;
 		place-items: center;
 		width: 20px;
@@ -333,6 +346,11 @@
 		transition:
 			background var(--dur-fast) ease,
 			color var(--dur-fast) ease;
+	}
+	:global(html[data-touch]) .hdr-btn::after {
+		content: '';
+		position: absolute;
+		inset: -6px;
 	}
 	.hdr-btn:hover {
 		background: var(--bg-hover);
@@ -367,7 +385,7 @@
 		flex: 1;
 		min-height: 0;
 		overflow-y: auto;
-		overflow-x: hidden;
+		overflow-x: clip;
 	}
 	.tree {
 		display: flex;

@@ -218,7 +218,7 @@
 		border-radius: 11px;
 		box-shadow:
 			0 0 0 1px var(--bg-active),
-			0 12px 32px rgba(0, 0, 0, 0.18);
+			var(--shadow-menu);
 	}
 	.head {
 		display: flex;
@@ -287,7 +287,7 @@
 	.scrim {
 		position: absolute;
 		inset: 0;
-		background: rgba(0, 0, 0, 0.32);
+		background: var(--scrim-sheet);
 	}
 	.sheet {
 		--cell: 40px;
@@ -298,7 +298,7 @@
 		bottom: 0;
 		padding: 6px 16px calc(10px + env(safe-area-inset-bottom, 0px));
 		border-radius: var(--sheet-radius) var(--sheet-radius) 0 0;
-		box-shadow: 0 -10px 34px rgba(0, 0, 0, 0.2);
+		box-shadow: var(--shadow-sheet-tall);
 	}
 	.sheet .head {
 		font-size: 14px;

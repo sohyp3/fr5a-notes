@@ -1306,19 +1306,20 @@
 		padding: 0 8px;
 		border: 1px solid var(--bg-active);
 		border-radius: 7px;
-		outline: none;
+		outline: 2px solid transparent;
+		outline-offset: -2px;
 		background: var(--bg-editor);
 		color: var(--text);
 		font: inherit;
 	}
-	.findbar input:focus {
-		border-color: var(--accent);
+	.findbar input:focus-visible {
+		outline-color: var(--focus-ring);
 	}
 	.find-count {
 		flex: 0 0 auto;
 		min-width: 46px;
 		font-family: var(--font-mono);
-		font-size: 10.5px;
+		font-size: 11.5px;
 		text-align: center;
 		color: var(--text-faint);
 	}
@@ -1342,6 +1343,7 @@
 	}
 	.find-step:disabled {
 		opacity: 0.35;
+		cursor: not-allowed;
 	}
 	:global(html[data-touch]) .findbar {
 		min-height: 52px;
@@ -1420,7 +1422,7 @@
 		padding: 1px 7px;
 		border-radius: 999px;
 		background: var(--bg-hover);
-		font-size: 10.5px;
+		font-size: 11.5px;
 		font-weight: 600;
 		color: var(--text-muted);
 	}
@@ -1562,10 +1564,10 @@
 		z-index: 5;
 		padding: 3px 9px;
 		border-radius: 6px;
-		font-family: var(--font-mono);
-		font-size: 10.5px;
+		font-family: var(--font-ui);
+		font-size: 11px;
 		font-weight: 600;
-		letter-spacing: 0.06em;
+		letter-spacing: 0.02em;
 		color: var(--on-muted);
 		background: var(--text-muted);
 	}
@@ -1574,7 +1576,8 @@
 		color: var(--on-accent);
 	}
 	.vim-badge.visual {
-		background: #7c6ff0;
+		background: var(--syntax-num);
+		color: var(--on-danger);
 	}
 	.file-input {
 		display: none;

@@ -210,7 +210,7 @@
 	}
 	button:disabled {
 		opacity: 0.4;
-		cursor: default;
+		cursor: not-allowed;
 	}
 	button:focus-visible {
 		outline: 2px solid var(--focus-ring);

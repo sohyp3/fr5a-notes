@@ -19,11 +19,13 @@
 		height: 24px;
 		border-radius: 999px;
 		background: var(--bg-active);
+		box-shadow: inset 0 0 0 1px var(--table-line);
 		position: relative;
 		transition: background var(--dur-pane) ease;
 	}
 	.toggle.on {
 		background: var(--accent);
+		box-shadow: inset 0 0 0 1px var(--accent-ink);
 	}
 	.toggle:focus-visible {
 		outline: 2px solid var(--focus-ring);
@@ -44,8 +46,10 @@
 		width: 18px;
 		height: 18px;
 		border-radius: 50%;
-		background: #fff;
-		box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+		background: var(--knob-bg);
+		box-shadow:
+			var(--shadow-knob),
+			0 0 0 1px var(--table-line);
 		transition: transform var(--dur-pop) var(--ease-out);
 	}
 	.toggle.on .knob {
@@ -54,6 +58,11 @@
 	:global(html[data-touch]) .toggle {
 		width: 50px;
 		height: 30px;
+	}
+	:global(html[data-touch]) .toggle::after {
+		content: '';
+		position: absolute;
+		inset: -7px 0;
 	}
 	:global(html[data-touch]) .knob {
 		width: 24px;

@@ -231,6 +231,7 @@
 	}
 	.btn:disabled {
 		opacity: 0.5;
+		cursor: not-allowed;
 	}
 	.msg {
 		margin: 0;
@@ -242,7 +243,7 @@
 		line-height: 1.5;
 	}
 	.msg.error {
-		color: #c0392b;
+		color: var(--danger);
 	}
 	code {
 		font-family: var(--font-mono);

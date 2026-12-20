@@ -194,7 +194,7 @@
 		background: var(--bg-editor);
 		box-shadow:
 			0 -1px 0 var(--bg-active),
-			0 -10px 28px rgba(0, 0, 0, 0.08);
+			var(--shadow-dock);
 		outline: none;
 	}
 	.steps {
@@ -409,6 +409,7 @@
 	}
 	.primary:disabled {
 		opacity: 0.4;
+		cursor: not-allowed;
 	}
 	@media (hover: hover) {
 		.primary:hover:not(:disabled) {

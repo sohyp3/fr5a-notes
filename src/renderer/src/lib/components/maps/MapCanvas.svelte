@@ -1551,7 +1551,7 @@
 		border-radius: 10px;
 		background: var(--bg-secondary);
 		color: var(--text);
-		box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+		box-shadow: var(--shadow-node);
 		transition:
 			border-color var(--dur-fast) ease,
 			box-shadow var(--dur-fast) ease;
@@ -1769,7 +1769,7 @@
 		border: 1px solid var(--rule);
 		border-radius: 12px;
 		background: var(--bg-elevated);
-		box-shadow: 0 6px 22px rgba(0, 0, 0, 0.12);
+		box-shadow: var(--shadow-bar);
 	}
 	.name {
 		max-width: 180px;
@@ -1832,6 +1832,7 @@
 	}
 	.ib:disabled {
 		opacity: 0.38;
+		cursor: not-allowed;
 	}
 	.ib.on,
 	.tb.on {

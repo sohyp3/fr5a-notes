@@ -1100,7 +1100,7 @@
 		z-index: 20;
 		width: min(320px, 80vw);
 		background: var(--bg-primary);
-		box-shadow: 8px 0 24px rgba(0, 0, 0, 0.12);
+		box-shadow: var(--shadow-drawer);
 		transform: translateX(-105%);
 		transition: transform var(--dur-exit) var(--ease-out);
 	}
@@ -1123,11 +1123,11 @@
 		position: absolute;
 		inset: 0;
 		z-index: 15;
-		background: rgba(0, 0, 0, 0.22);
+		background: var(--scrim);
 	}
 	.sheet-scrim {
 		z-index: 17;
-		background: rgba(0, 0, 0, 0.14);
+		background: var(--scrim-soft);
 	}
 
 	/* --- AI harness: side split / bottom sheet / own pane ----------------- */
@@ -1154,25 +1154,21 @@
 		flex-direction: column;
 		padding: 0 8px;
 		transform: translateY(105%);
-		transition:
-			transform var(--dur-exit) var(--ease-out),
-			height var(--dur-sheet) var(--ease-in-out);
+		transition: transform var(--dur-exit) var(--ease-out);
 	}
 	.layout-tablet.sheet-expanded .harness-wrap {
 		height: calc(100% - 12px);
 	}
 	.layout-tablet.harness-open .harness-wrap {
 		transform: none;
-		transition:
-			transform var(--dur-sheet) var(--ease-drawer),
-			height var(--dur-sheet) var(--ease-in-out);
+		transition: transform var(--dur-sheet) var(--ease-drawer);
 	}
 	.layout-tablet .harness-wrap > :global(.harness) {
 		flex: 1;
 		min-height: 0;
 		height: auto;
 		border-radius: 0;
-		box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.16);
+		box-shadow: var(--shadow-sheet);
 	}
 	.sheet-handle {
 		position: relative;
@@ -1182,7 +1178,7 @@
 		height: 24px;
 		border-radius: var(--sheet-radius) var(--sheet-radius) 0 0;
 		background: var(--bg-editor);
-		box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.12);
+		box-shadow: var(--shadow-sheet-handle);
 		touch-action: none;
 		cursor: ns-resize;
 	}
@@ -1233,7 +1229,7 @@
 		inset: 0;
 		z-index: 10;
 		pointer-events: none;
-		background: #000;
+		background: var(--pane-shade);
 		opacity: 0;
 		transition: opacity var(--dur-pane) var(--ease-drawer);
 	}
@@ -1254,12 +1250,12 @@
 		position: absolute;
 		inset: 0;
 		z-index: 1; /* after the wrappers: above "before" (1), below "current" (2) */
-		background: rgba(0, 0, 0, 0.1);
+		background: var(--scrim-dim);
 		opacity: 0;
 		pointer-events: none;
 	}
 	.layout-phone :global(.edge-drag) {
-		box-shadow: -10px 0 28px rgba(0, 0, 0, 0.12);
+		box-shadow: var(--shadow-edge);
 	}
 	/* Horizontal drags reach the edge swipe instead of becoming a pan (up to the
 	   nearest scroller, so the scrollers say it too; wide tables keep theirs). */
@@ -1288,16 +1284,16 @@
 			transform var(--dur-pane) var(--ease-drawer),
 			visibility 0s linear 0s;
 	}
-	.layout-phone [data-pos='before'] {
+	:global(html[data-js]) .layout-phone [data-pos='before'] {
 		z-index: 1;
 		transform: translateX(-28%);
 		visibility: hidden;
 	}
-	.layout-phone [data-pos='after'] {
+	:global(html[data-js]) .layout-phone [data-pos='after'] {
 		z-index: 3;
 		transform: translateX(100%);
 		visibility: hidden;
-		box-shadow: -10px 0 28px rgba(0, 0, 0, 0.12);
+		box-shadow: var(--shadow-edge);
 	}
 	.layout-phone .view-overlay {
 		inset: 0;

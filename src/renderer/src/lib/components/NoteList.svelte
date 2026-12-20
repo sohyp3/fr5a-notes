@@ -324,7 +324,7 @@
 		margin-left: auto;
 		padding: 3px 7px;
 		border-radius: 6px;
-		font-size: 10.5px;
+		font-size: 11.5px;
 		color: var(--danger);
 		background: var(--danger-soft);
 	}

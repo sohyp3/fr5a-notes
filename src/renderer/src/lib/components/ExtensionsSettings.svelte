@@ -644,6 +644,7 @@
 	}
 	.btn:disabled {
 		opacity: 0.5;
+		cursor: not-allowed;
 	}
 	.toggle {
 		flex: 0 0 auto;
@@ -658,6 +659,11 @@
 		width: 50px;
 		height: 30px;
 	}
+	:global(html[data-touch]) .toggle::after {
+		content: '';
+		position: absolute;
+		inset: -7px 0;
+	}
 	.toggle.on {
 		background: var(--accent);
 	}
@@ -668,8 +674,8 @@
 		width: 18px;
 		height: 18px;
 		border-radius: 50%;
-		background: #fff;
-		box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+		background: var(--knob-bg);
+		box-shadow: var(--shadow-knob);
 		transition: transform var(--dur-pop) var(--ease-out);
 	}
 	:global(html[data-touch]) .knob {
@@ -704,6 +710,7 @@
 	}
 	.more:disabled {
 		opacity: 0.5;
+		cursor: not-allowed;
 	}
 	@media (hover: hover) {
 		.btn:hover:not(:disabled) {

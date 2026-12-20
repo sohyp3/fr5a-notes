@@ -147,7 +147,7 @@
 		outline: none;
 	}
 	.marp.presenting {
-		background: #000;
+		background: var(--stage-bg);
 		justify-content: center;
 		padding: 12px;
 	}
@@ -192,7 +192,7 @@
 	}
 	button:disabled {
 		opacity: 0.4;
-		cursor: default;
+		cursor: not-allowed;
 	}
 	@media (hover: hover) {
 		button:hover:not(:disabled) {
@@ -208,8 +208,8 @@
 	}
 	.presenting .bar button,
 	.presenting .count {
-		color: #fff;
-		border-color: rgb(255 255 255 / 0.3);
+		color: var(--stage-fg);
+		border-color: var(--stage-border);
 	}
 	.note {
 		margin: 0;

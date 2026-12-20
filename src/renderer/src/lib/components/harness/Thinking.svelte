@@ -140,8 +140,8 @@
 	/* While it streams: a short window onto the newest lines, older ones fading out. */
 	.body.live p {
 		max-height: 7.75em;
-		-webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 2.4em);
-		mask-image: linear-gradient(to bottom, transparent 0, #000 2.4em);
+		-webkit-mask-image: linear-gradient(to bottom, transparent 0, var(--mask-solid) 2.4em);
+		mask-image: linear-gradient(to bottom, transparent 0, var(--mask-solid) 2.4em);
 	}
 	@keyframes shimmer {
 		from {

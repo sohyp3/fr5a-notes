@@ -232,13 +232,13 @@
 		position: fixed;
 		z-index: 120;
 		min-width: 190px;
-		max-width: min(320px, calc(100vw - 16px));
+		max-width: min(320px, calc(100% - 16px));
 		padding: 5px;
 		border-radius: 11px;
 		background: var(--bg-elevated);
 		box-shadow:
 			0 0 0 1px var(--bg-active),
-			0 12px 32px rgba(0, 0, 0, 0.18);
+			var(--shadow-menu);
 	}
 	.item {
 		display: flex;
@@ -253,6 +253,9 @@
 		color: var(--text);
 		text-align: start;
 		transition: background var(--dur-fast) ease;
+	}
+	:global(html[data-touch]) .item {
+		min-height: var(--tap);
 	}
 	.item :global(.icon) {
 		color: var(--text-muted);
@@ -323,19 +326,19 @@
 	.scrim {
 		position: absolute;
 		inset: 0;
-		background: rgba(0, 0, 0, 0.32);
+		background: var(--scrim-sheet);
 	}
 	.sheet {
 		position: absolute;
 		left: 0;
 		right: 0;
 		bottom: 0;
-		max-height: 80vh;
+		max-height: 80dvh;
 		overflow-y: auto;
 		padding: 6px 10px calc(10px + env(safe-area-inset-bottom, 0px));
 		border-radius: var(--sheet-radius) var(--sheet-radius) 0 0;
 		background: var(--bg-elevated);
-		box-shadow: 0 -10px 34px rgba(0, 0, 0, 0.2);
+		box-shadow: var(--shadow-sheet-tall);
 	}
 	.grip {
 		touch-action: none;

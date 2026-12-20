@@ -152,7 +152,7 @@
 		background: var(--bg-elevated);
 		box-shadow:
 			0 0 0 1px var(--bg-active),
-			0 12px 32px rgba(0, 0, 0, 0.18);
+			var(--shadow-menu);
 	}
 	:global(html[data-touch]) .picker {
 		--size: 44px;
@@ -204,5 +204,6 @@
 	}
 	.erase:disabled {
 		opacity: 0.35;
+		cursor: not-allowed;
 	}
 </style>
