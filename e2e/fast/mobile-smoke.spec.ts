@@ -1,0 +1,66 @@
+import { expect, test } from '@playwright/test';
+import { bootFake, collectErrors, editorPane, layoutOf, list, pm, sidebar } from '../lib/helpers';
+
+test.describe('@mobile phone layout smoke', () => {
+	test.use({
+		viewport: { width: 390, height: 844 },
+		isMobile: true,
+		hasTouch: true,
+		deviceScaleFactor: 2
+	});
+
+	test('@mobile phone stacked navigation folder -> note -> back -> back', async ({ page }) => {
+		const errors = collectErrors(page);
+		await bootFake(page);
+		expect(await layoutOf(page)).toBe('phone');
+
+		await expect(sidebar(page)).toBeVisible();
+		await expect(list(page)).toBeHidden();
+
+		await sidebar(page)
+			.getByRole('button', { name: /^Work \d+$/ })
+			.tap();
+		await expect(list(page)).toBeVisible();
+
+		await list(page).getByText('Plan', { exact: true }).tap();
+		await expect(editorPane(page)).toBeVisible();
+		await expect(pm(page)).toContainText('first line');
+		await expect(pm(page)).toHaveAttribute('contenteditable', 'false');
+
+		await page.getByRole('button', { name: 'Back' }).tap();
+		await expect(list(page)).toBeVisible();
+		await page.getByRole('button', { name: 'Back' }).tap();
+		await expect(sidebar(page)).toBeVisible();
+
+		errors.check();
+	});
+});
+
+test.describe('@mobile tablet portrait drawer smoke', () => {
+	test.use({
+		viewport: { width: 800, height: 1280 },
+		isMobile: true,
+		hasTouch: true,
+		deviceScaleFactor: 2
+	});
+
+	test('@mobile tablet opens folders drawer and filters notes', async ({ page }) => {
+		const errors = collectErrors(page);
+		await bootFake(page);
+		expect(await layoutOf(page)).toBe('tablet');
+
+		const drawer = page.getByRole('button', { name: 'Open folders' });
+		await expect(drawer).toHaveAttribute('aria-expanded', 'false');
+		await drawer.tap();
+		await expect(drawer).toHaveAttribute('aria-expanded', 'true');
+
+		await sidebar(page)
+			.getByRole('button', { name: /^Work \d+$/ })
+			.tap();
+		await expect(drawer).toHaveAttribute('aria-expanded', 'false');
+		await expect(list(page).getByText('Plan', { exact: true })).toBeVisible();
+		await expect(list(page).getByText('Hello', { exact: true })).toHaveCount(0);
+
+		errors.check();
+	});
+});
