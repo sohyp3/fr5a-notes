@@ -81,7 +81,7 @@ function targetOf(p: string, root: string, into: string): string {
 
 /** Why a planned move isn't one the executors may run, or null. */
 export function storageMoveError(m: StorageMove): string | null {
-	if (!m.from || isHiddenPath(m.from)) return `Not movable: ${m.from}`;
+	if (!m.from || (isHiddenPath(m.from) && !isAppAssetPath(m.from))) return `Not movable: ${m.from}`;
 	if (isImagePath(m.from)) return isAppAssetPath(m.to) ? null : `Not an image target: ${m.to}`;
 	if (noteExt(m.from) && isAppNotePath(m.to) && noteExt(m.to)) return null;
 	return `Not a storage move: ${m.from} → ${m.to}`;

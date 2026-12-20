@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { SyncOptions } from '../shared/multiSync';
+import { modeOf, notSent, type SyncPolicy } from '../shared/syncPolicy';
 import {
 	MARKERS,
 	type ConflictFile,
@@ -111,16 +112,23 @@ export interface GitSyncOptions {
 	getAuthHeader?: () => string | null | Promise<string | null>;
 	/** A pull wrote notes from the remote (whatever comes of the push after it). */
 	onReceive?: () => void;
+	/** Which files git may send (read again for every step); null = all of them. */
+	policy?: () => Promise<SyncPolicy | null>;
 }
 
 export function createGitSync(root: string, opts: GitSyncOptions = {}) {
 	/** `remote`: a command that talks to the remote, so it gets the auth header (if any). */
-	async function run(args: string[], allowFail = false, remote = false): Promise<RunResult> {
+	async function run(
+		args: string[],
+		allowFail = false,
+		remote = false,
+		extra: { input?: string; env?: NodeJS.ProcessEnv } = {}
+	): Promise<RunResult> {
 		const header = remote ? await opts.getAuthHeader?.() : null;
-		const env = { ...process.env, ...GIT_ENV };
+		const env = { ...process.env, ...GIT_ENV, ...extra.env };
 		if (header) Object.assign(env, authEnv(header, env));
 		return new Promise((resolve, reject) => {
-			execFile(
+			const child = execFile(
 				'git',
 				args,
 				{ cwd: root, env, maxBuffer: 64 * 1024 * 1024 },
@@ -139,6 +147,10 @@ export function createGitSync(root: string, opts: GitSyncOptions = {}) {
 					resolve({ code, stdout, stderr });
 				}
 			);
+			if (extra.input !== undefined) {
+				child.stdin?.on('error', () => {}); // git ended first: its exit code says why
+				child.stdin?.end(extra.input);
+			}
 		});
 	}
 
@@ -332,9 +344,78 @@ export function createGitSync(root: string, opts: GitSyncOptions = {}) {
 		await restoreTimes(Object.fromEntries(fresh), head);
 	}
 
+	// --- files git may not send ------------------------------------------------
+
+	const split = (out: string) => out.split('\0').filter(Boolean);
+	/** Paths go through stdin: no limit on how many, and none is read as an option or a pattern. */
+	const byStdin = ['--pathspec-from-file=-', '--pathspec-file-nul'];
+	const UNTRACK = ['--literal-pathspecs', 'rm', '-f', '--cached', '--quiet', '--ignore-unmatch'];
+
+	async function policyNow(): Promise<SyncPolicy | null> {
+		try {
+			return (await opts.policy?.()) ?? null;
+		} catch (err) {
+			throw new GitSyncError('git', (err as Error).message);
+		}
+	}
+
+	/** Stage what git may send. The rest leaves the index and stays on disk. */
+	async function stageAllowed(policy: SyncPolicy): Promise<void> {
+		const ai = (p: string) => modeOf(policy, p) === 'ai';
+		const status = ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--no-renames'];
+		const changed = split((await run(status)).stdout)
+			.filter((row) => row[1] !== ' ')
+			.map((row) => row.slice(3))
+			.filter(ai);
+		if (changed.length)
+			await run(['--literal-pathspecs', 'add', '-A', ...byStdin], false, false, {
+				input: changed.join('\0')
+			});
+		const kept = split((await run(['ls-files', '-z'])).stdout).filter((p) => !ai(p));
+		if (kept.length) await run([...UNTRACK, ...byStdin], false, false, { input: kept.join('\0') });
+	}
+
+	/**
+	 * `theirs` without the files git may not send: what there is to merge. Merging them would
+	 * stop on a conflict (changed there, gone from git here) or write over the ones on disk.
+	 */
+	async function withoutPrivate(theirs: string): Promise<string> {
+		const policy = await policyNow();
+		if (!policy) return theirs;
+		const files = split((await run(['ls-tree', '-r', '-z', '--name-only', theirs])).stdout);
+		const out = files.filter((p) => modeOf(policy, p) !== 'ai');
+		if (!out.length) return theirs;
+		const index = path.resolve(root, await gitPath('fr5a-index'));
+		const env = { GIT_INDEX_FILE: index };
+		try {
+			await run(['read-tree', theirs], false, false, { env });
+			await run([...UNTRACK, ...byStdin], false, false, { env, input: out.join('\0') });
+			const tree = (await run(['write-tree'], false, false, { env })).stdout.trim();
+			const message = `sync: ${new Date().toISOString()}`;
+			const args = ['commit-tree', '-p', theirs, '-m', message, tree];
+			return (await run([...(await identityArgs()), ...args])).stdout.trim();
+		} finally {
+			await fs.rm(index, { force: true });
+		}
+	}
+
+	/** The last look before a push: no commit it sends may hold a file that isn't for git. */
+	async function checkSent(remoteHead: string | null): Promise<void> {
+		const policy = await policyNow();
+		if (!policy) return;
+		const log = ['log', '-m', '--format=', '--name-only', '--no-renames', '-z', '--root'];
+		const not = remoteHead ? ['--not', remoteHead] : [];
+		const added = split((await run([...log, '--diff-filter=AMT', 'HEAD', ...not])).stdout);
+		const tree = split((await run(['ls-tree', '-r', '-z', '--name-only', 'HEAD'])).stdout);
+		const bad = [...added, ...tree].find((p) => modeOf(policy, p) !== 'ai');
+		if (bad !== undefined) throw new GitSyncError('git', notSent(bad));
+	}
+
 	/** Stage everything and commit it as `sync: <timestamp>`; no-op on a clean tree. */
 	async function commitAll(): Promise<void> {
-		await run(['add', '-A']);
+		const policy = await policyNow();
+		if (policy) await stageAllowed(policy);
+		else await run(['add', '-A']);
 		const staged = await run(['diff', '--cached', '--quiet'], true);
 		if (staged.code === 0) return;
 		await run([
@@ -388,8 +469,8 @@ export function createGitSync(root: string, opts: GitSyncOptions = {}) {
 		const { remote, branch } = await upstream();
 		await commitAll();
 		await run(['fetch', '--quiet', remote], false, true);
-		const theirs = `refs/remotes/${remote}/${branch}`;
-		const theirsOid = await revParse(theirs);
+		let theirs = `refs/remotes/${remote}/${branch}`;
+		let theirsOid = await revParse(theirs);
 		if (theirsOid === null) return { status: 'ok' }; // remote branch not created yet
 		const joining = (await run(['config', JOIN], true)).stdout.trim() !== '';
 		const joined = async (): Promise<SyncResult> => {
@@ -400,6 +481,8 @@ export function createGitSync(root: string, opts: GitSyncOptions = {}) {
 		if (await isAncestor(theirsOid, 'HEAD')) return joined();
 		// What was saved while it fetched: git doesn't merge over uncommitted edits.
 		await commitAll();
+		const allowed = await withoutPrivate(theirsOid);
+		if (allowed !== theirsOid) theirs = theirsOid = allowed;
 		await joinIgnoreFiles();
 		const unrelated = joining ? ['--allow-unrelated-histories'] : [];
 		if (quiet) {
@@ -478,6 +561,7 @@ export function createGitSync(root: string, opts: GitSyncOptions = {}) {
 		await squashUnpushed(remoteHead);
 		const head = await revParse('HEAD');
 		if (head === null || head === remoteHead) return { status: 'ok', sent: false };
+		await checkSent(remoteHead);
 		const local = await currentBranch();
 		const hasUpstream = (await run(['config', `branch.${local}.merge`], true)).stdout.trim() !== '';
 		await run(

@@ -13,6 +13,7 @@ import type {
 	SyncStatus,
 	TagNode
 } from '../../../../shared/types';
+import type { SyncFile, SyncMode, SyncPolicy } from '../../../../shared/syncPolicy';
 import type { StoragePlan, StorageResult } from '../../../../shared/storageMigration';
 import type { UpdateCheck, UpdateResult } from '../../../../shared/updates';
 import type {
@@ -130,6 +131,12 @@ export interface PlatformApi {
 	syncSetup?(url: string, token: string, replace?: boolean): Promise<SyncResponse>;
 	syncStatus?(): Promise<SyncStatus>;
 	syncForgetToken?(): Promise<void>;
+	/**
+	 * Which files git may send (`shared/syncPolicy.ts`), kept with this copy of the notes. Null:
+	 * none is set and everything is synced. A damaged one rejects, and so does every sync.
+	 */
+	getSyncPolicy?(): Promise<SyncPolicy | null>;
+	setSyncPolicy?(policy: SyncPolicy | null): Promise<void>;
 
 	/** AI harness: outbound HTTP (http/https only). Non-2xx comes back as data, not a throw. */
 	httpFetch(req: HttpRequest): Promise<HttpResponse>;
@@ -180,6 +187,18 @@ export interface PlatformApi {
 	saveAsset?(path: string, data: Uint8Array): Promise<string>;
 	/** Image files under workspace folder `dir`, recursive (Settings → Advanced → Folders & storage). */
 	listImages?(dir: string): Promise<string[]>;
+	/**
+	 * Every file of the notes folder whose sync mode is `mode`, dot-folders included; not git's
+	 * files, links and nested repos. Rejects when a folder can't be read: a short list would look
+	 * like deleted files.
+	 */
+	listFilesOf?(mode: SyncMode): Promise<SyncFile[]>;
+	/** A file's bytes; null = no such file. */
+	readFileBytes?(path: string): Promise<Uint8Array | null>;
+	/** Write a file whole or not at all, with its time; the note list follows. */
+	writeFileBytes?(path: string, data: Uint8Array, mtime: number): Promise<void>;
+	/** Remove a file for good, and the folders that leaves empty. */
+	removeFile?(path: string): Promise<void>;
 	/**
 	 * Run a storage plan (`shared/storageMigration.ts`): rewrite the notes'
 	 * links, then move the files into `.fr5a/`, every mtime kept.

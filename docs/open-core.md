@@ -22,4 +22,10 @@ Paid modules plug in only through the extension registry (never a second registr
 - Settings sections (added in open-core step 03).
 - Primary views and the Labs switch that can turn the notes UI off (step 04).
 - `shell.nav`: the extension's own navigation bar instead of the title bar's view switcher.
+- `beforeSync(quiet)`: runs in every sync before git; a rejection stops the sync and shows its message.
+- `folderMenu(path)`, `folderBadge(path)`: entries in a folder's menu, and a mark on it in the sidebar.
+- `aiBlocksPath(path)`, `aiKeepsOnDevice(path)`: paths no AI chat may see, and paths whose text marks a chat as not to be saved in a synced note unasked.
+- `imageFolder(noteDir)`: where a note's new images go, at or below `.fr5a/assets`.
+- `noteMoving(from, to)`, `folderMoving(from, to)`, `folderMoved(from, to)`: a note or folder is moved in the app. Answering false, or a rejection, stops the move.
+- The host's `getSyncPolicy` / `setSyncPolicy` (which files git may send, `src/shared/syncPolicy.ts`) and `listFilesOf`, `readFileBytes`, `writeFileBytes`, `removeFile`: with these an extension can sync the files git doesn't. Only bundled extensions get these hooks, not installable ones.
 - Extra network origins from a build variable: CSP + Android allow-list (step 05).

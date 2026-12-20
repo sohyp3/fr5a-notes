@@ -5,7 +5,9 @@ import type { Tool } from '../harness/tools';
 import type { LoopOptions } from '../harness/loop';
 import { parseFrontmatter, type FrontValue } from '../harness/frontmatter';
 import type { IconName } from '../icons';
+import type { MenuItem } from '../components/ActionMenu.svelte';
 import type { PlatformApi } from '../platform/types';
+import { APP_ASSETS_DIR as ASSETS_DIR } from '../../../../shared/paths';
 import type { SettingsPage, SettingsSection } from '../settingsSections';
 
 export interface DocumentContext {
@@ -153,6 +155,27 @@ export interface AppExtension {
 	tools?(hostTools: readonly Tool[], runtime?: ExtensionToolRuntime): readonly Tool[];
 	/** Workspace folders no AI chat may see (any provider); read reactively. */
 	aiBlockedFolders?(): readonly string[];
+	/** Like `aiBlockedFolders`, for one path (note, folder or map): no AI chat may see it. Reactive. */
+	aiBlocksPath?(path: string): boolean;
+	/**
+	 * Runs in every sync once edits are on disk, before git does. A rejection stops the sync and
+	 * shows its message. `quiet`: in the background, so it may ask nothing.
+	 */
+	beforeSync?(quiet: boolean): Promise<void>;
+	/** More entries for a folder's menu; read reactively. */
+	folderMenu?(path: string): readonly MenuItem[];
+	/** A mark on a folder of the sidebar; read reactively. */
+	folderBadge?(path: string): { icon: IconName; label: string } | undefined;
+	/** Where a new image of a note in `noteDir` goes (below `.fr5a/assets`); undefined = there. */
+	imageFolder?(noteDir: string): string | undefined;
+	/** Text an AI chat read from this note makes the chat one that isn't saved in a synced note unasked. */
+	aiKeepsOnDevice?(path: string): boolean;
+	/** A note is about to move; false = the user said no. */
+	noteMoving?(from: string, to: string): Promise<boolean>;
+	/** A folder is about to move: a rejection stops it and shows its message. */
+	folderMoving?(from: string, to: string): Promise<void>;
+	/** The folder moved. */
+	folderMoved?(from: string, to: string): Promise<void>;
 	/** Views its tools draw in the chat, by name; a `ToolView.kind` is `<extension id>.<name>`. */
 	chatViews?: Readonly<Record<string, ChatViewMount>>;
 	/** Register resources here and release them when unregistered. */
@@ -279,6 +302,41 @@ export class ExtensionRegistry {
 			.flatMap((e) => e.aiBlockedFolders?.() ?? [])
 			.map((f) => f.replace(/^\/+|\/+$/g, ''))
 			.filter(Boolean);
+	}
+	aiBlocksPath(path: string): boolean {
+		return this.all().some((e) => e.aiBlocksPath?.(path));
+	}
+	async beforeSync(quiet: boolean): Promise<void> {
+		for (const e of this.all()) await e.beforeSync?.(quiet);
+	}
+	folderMenu(path: string): MenuItem[] {
+		return this.all().flatMap((e) => e.folderMenu?.(path) ?? []);
+	}
+	folderBadge(path: string): { icon: IconName; label: string } | undefined {
+		for (const e of this.all()) {
+			const badge = e.folderBadge?.(path);
+			if (badge) return badge;
+		}
+		return undefined;
+	}
+	/** Only the app's image folder and those below it count. */
+	imageFolder(noteDir: string): string | undefined {
+		return this.all()
+			.map((e) => e.imageFolder?.(noteDir))
+			.find((dir) => dir && (dir === ASSETS_DIR || dir.startsWith(`${ASSETS_DIR}/`)));
+	}
+	async noteMoving(from: string, to: string): Promise<boolean> {
+		for (const e of this.all()) if (!((await e.noteMoving?.(from, to)) ?? true)) return false;
+		return true;
+	}
+	async folderMoving(from: string, to: string): Promise<void> {
+		for (const e of this.all()) await e.folderMoving?.(from, to);
+	}
+	async folderMoved(from: string, to: string): Promise<void> {
+		for (const e of this.all()) await e.folderMoved?.(from, to);
+	}
+	aiKeepsOnDevice(path: string): boolean {
+		return this.all().some((e) => e.aiKeepsOnDevice?.(path));
 	}
 	/** The chat view a `ToolView.kind` names, if its extension is loaded. */
 	chatView(kind: string): ChatViewMount | undefined {

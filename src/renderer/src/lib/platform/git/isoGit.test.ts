@@ -6,6 +6,8 @@ import git, { type GitHttpRequest } from 'isomorphic-git';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createIsoGitSync, type IsoGitSync } from './isoGit';
 import { cgiHttp, TOKEN } from './testRemote';
+import { createGitSync } from '../../../../../main/gitSync';
+import type { SyncPolicy } from '../../../../../shared/syncPolicy';
 
 let tmp: string;
 let remoteUrl: string;
@@ -577,4 +579,173 @@ it('reports map changes on mobile while keeping map destructive operations out o
 	await expect(a.sync.stashPush(['.fr5a/maps/Trade.canvas'], 'map')).rejects.toThrow(/Only notes/);
 	await expect(a.sync.revert(['.fr5a/maps/Trade.canvas'])).rejects.toThrow(/Only notes/);
 	expect(read(a.dir, '.fr5a/maps/Trade.canvas')).toBe('{"nodes":[{"id":"node"}]}');
+});
+
+describe('with a sync policy', () => {
+	type Folders = SyncPolicy['folders'];
+	const policy = (fallback: 'ai' | 'private', folders: Folders = {}): SyncPolicy => ({
+		schema: 1,
+		default: fallback,
+		folders
+	});
+	const HEALTH = policy('ai', { Health: 'private' });
+	const bareDir = () => path.join(tmp, 'remote.git');
+	const gitOut = (...args: string[]) =>
+		execFileSync('git', ['--git-dir', bareDir(), ...args], { encoding: 'utf8' });
+	const remoteFiles = () =>
+		gitOut('ls-tree', '-r', '-z', '--name-only', 'main').split('\0').filter(Boolean).sort();
+
+	/** Two devices; each can be given a policy at any time. */
+	async function two() {
+		const make = (name: string) => {
+			const dir = path.join(tmp, name);
+			fs.mkdirSync(dir, { recursive: true });
+			const at = { dir, rules: null as SyncPolicy | null, sync: null as unknown as IsoGitSync };
+			at.sync = createIsoGitSync({
+				fs,
+				http: cgiHttp(tmp, requests),
+				dir,
+				getToken: async () => token,
+				policy: async () => at.rules
+			});
+			return at;
+		};
+		const a = make('a');
+		await a.sync.connect(remoteUrl);
+		write(a.dir, 'note.md', '# Note\n');
+		await a.sync.push();
+		const b = make('b');
+		await b.sync.connect(remoteUrl);
+		return { a, b };
+	}
+
+	it('never sends what is not for git', async () => {
+		const { a } = await two();
+		a.rules = policy('ai', { Health: 'private', 'Health/Shared': 'ai', صحة: 'device' });
+		const secret = ['Health/a b.md', 'Health/*.md', 'صحة/سر.md', '.fr5a_trash/Health/o.md'];
+		for (const f of secret) write(a.dir, f, 'SECRET');
+		write(a.dir, 'Health/Shared/ok.md', 'ok');
+		expect(await a.sync.push()).toEqual({ status: 'ok', sent: true });
+		expect(remoteFiles()).toEqual(['Health/Shared/ok.md', 'note.md']);
+		for (const f of secret) expect(read(a.dir, f)).toBe('SECRET');
+		expect(await a.sync.push()).toEqual({ status: 'ok', sent: false });
+		a.rules = policy('private', { 'note.md': 'ai' });
+		await a.sync.push();
+		expect(remoteFiles()).toEqual(['note.md']);
+		expect(read(a.dir, 'Health/Shared/ok.md')).toBe('ok');
+	});
+
+	it('a folder that turns private leaves the remote and stays on every device', async () => {
+		const { a, b } = await two();
+		write(a.dir, 'Health/a.md', 'one');
+		write(a.dir, 'Health/same.md', 'same');
+		await a.sync.push();
+		await b.sync.pull();
+		a.rules = b.rules = HEALTH;
+		write(a.dir, 'Health/a.md', 'two, private now');
+		await a.sync.push();
+		expect(remoteFiles()).toEqual(['note.md']);
+		expect(await b.sync.push()).toMatchObject({ status: 'ok' });
+		expect(read(a.dir, 'Health/a.md')).toBe('two, private now');
+		expect(read(b.dir, 'Health/a.md')).toBe('one');
+		expect(read(b.dir, 'Health/same.md')).toBe('same');
+		expect(remoteFiles()).toEqual(['note.md']);
+		expect(gitOut('log', '-p', 'main')).not.toContain('two, private now');
+	});
+
+	it('an edit the other device sent before it knew is no conflict and changes nothing here', async () => {
+		const { a, b } = await two();
+		write(a.dir, 'Health/a.md', 'one\n');
+		await a.sync.push();
+		await b.sync.pull();
+		write(a.dir, 'Health/a.md', 'late edit\n');
+		write(a.dir, 'Health/new.md', 'new\n');
+		write(a.dir, 'note.md', 'written on A\n');
+		await a.sync.push();
+		write(b.dir, 'Health/a.md', 'mine\n');
+		write(b.dir, 'Health/new.md', 'mine too\n');
+		b.rules = HEALTH;
+		expect(await b.sync.push({ quiet: true })).toEqual({ status: 'ok', sent: true });
+		expect(read(b.dir, 'Health/a.md')).toBe('mine\n');
+		expect(read(b.dir, 'Health/new.md')).toBe('mine too\n');
+		expect(read(b.dir, 'note.md')).toBe('written on A\n');
+		expect(remoteFiles()).toEqual(['note.md']);
+		expect(await b.sync.changes()).toEqual([]);
+	});
+
+	it('keeps private files through a conflict, settled or cancelled', async () => {
+		const { a, b } = await two();
+		b.rules = a.rules = HEALTH;
+		write(b.dir, 'Health/b.md', 'private');
+		write(a.dir, 'note.md', 'A\n');
+		await a.sync.push();
+		write(b.dir, 'note.md', 'B\n');
+		expect(await b.sync.push()).toMatchObject({ status: 'conflict' });
+		await b.sync.abort();
+		expect(read(b.dir, 'Health/b.md')).toBe('private');
+		expect(await b.sync.push()).toMatchObject({ status: 'conflict' });
+		await b.sync.resolve([{ path: 'note.md', pick: 'mine' }]);
+		expect(await b.sync.push()).toMatchObject({ status: 'ok' });
+		expect(read(b.dir, 'Health/b.md')).toBe('private');
+		expect(remoteFiles()).toEqual(['note.md']);
+	});
+
+	it('what was committed but not sent before the folder turned private never leaves', async () => {
+		const { a } = await two();
+		write(a.dir, 'Health/a.md', 'SECRET');
+		await a.sync.pull(); // commits it
+		write(a.dir, 'note.md', 'x');
+		a.rules = HEALTH;
+		await a.sync.push();
+		expect(gitOut('log', '-m', '--format=', '--name-only', 'main')).not.toContain('Health');
+	});
+
+	it('refuses to send history that holds a private file', async () => {
+		const { a } = await two();
+		// A first push to an empty remote sends every commit as it is.
+		fs.rmSync(bareDir(), { recursive: true });
+		execFileSync('git', ['init', '--quiet', '--bare', '--initial-branch=main', bareDir()]);
+		fs.rmSync(path.join(a.dir, '.git'), { recursive: true });
+		await a.sync.connect(remoteUrl);
+		write(a.dir, 'Health/a.md', 'SECRET');
+		await a.sync.pull();
+		a.rules = HEALTH;
+		await expect(a.sync.push()).rejects.toThrow('"Health/a.md" is private and was not sent.');
+		expect(gitOut('for-each-ref')).toBe('');
+	});
+
+	it('works together with the desktop engine, both ways', async () => {
+		const { a, b } = await two();
+		write(a.dir, 'Health/a.md', 'one');
+		write(a.dir, 'Work/w.md', 'w');
+		await a.sync.push();
+		await b.sync.pull();
+		// B's folder through system git, over the plain path of the same remote.
+		execFileSync('git', ['remote', 'set-url', 'origin', bareDir()], { cwd: b.dir });
+		const desktop = createGitSync(b.dir, { policy: async () => b.rules });
+		a.rules = b.rules = HEALTH;
+		await desktop.push();
+		await a.sync.push();
+		expect(read(a.dir, 'Health/a.md')).toBe('one');
+		a.rules = b.rules = policy('ai', { Health: 'private', Work: 'private' });
+		await a.sync.push();
+		await desktop.push();
+		expect(read(b.dir, 'Work/w.md')).toBe('w');
+		expect(read(b.dir, 'Health/a.md')).toBe('one');
+		expect(remoteFiles()).toEqual(['note.md']);
+	});
+
+	it('a damaged policy stops the sync', async () => {
+		const { a } = await two();
+		const broken = createIsoGitSync({
+			fs,
+			http: cgiHttp(tmp, requests),
+			dir: a.dir,
+			getToken: async () => token,
+			policy: () => Promise.reject(new Error('damaged'))
+		});
+		write(a.dir, 'x.md', 'x');
+		await expect(broken.push()).rejects.toThrow('damaged');
+		expect(remoteFiles()).toEqual(['note.md']);
+	});
 });

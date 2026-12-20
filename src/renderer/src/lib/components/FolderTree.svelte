@@ -18,6 +18,7 @@
 	const hasChildren = $derived(node.children.length > 0);
 	const selected = $derived(app.selectedFolder === node.path);
 	const hidden = $derived(app.folderHidden(node.path));
+	const badge = $derived(app.extFolderBadge(node.path));
 	// Only looked up while encryption is on.
 	const sealed = $derived(!!app.vault && app.folderEncrypted(node.path));
 
@@ -147,6 +148,11 @@
 	>
 		<span class="ico"><Icon name="folder" size={14} /></span>
 		<span class="name" dir="auto">{node.name}</span>
+		{#if badge}
+			<span class="shield" title={badge.label} role="img" aria-label={badge.label}
+				><Icon name={badge.icon} size={11} stroke={2} /></span
+			>
+		{/if}
 		{#if sealed}
 			<span
 				class="shield"

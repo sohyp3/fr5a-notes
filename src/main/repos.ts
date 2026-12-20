@@ -11,6 +11,7 @@ import {
 	withNestedIgnored
 } from '../shared/multiSync';
 import type { SyncResult } from '../shared/types';
+import { readPolicy } from './syncPolicy';
 
 /**
  * Workspace repos for desktop sync: the root (if it is a repo) plus nested
@@ -73,7 +74,7 @@ export async function workspaceSync(root: string, opts: GitSyncOptions = {}) {
 		rel,
 		sync: createGitSync(
 			rel ? path.join(root, rel) : root,
-			rel ? { onReceive: opts.onReceive } : opts
+			rel ? { onReceive: opts.onReceive } : { policy: () => readPolicy(root), ...opts }
 		),
 		readOnly: isReadOnlyRepo(rel)
 	}));

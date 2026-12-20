@@ -269,6 +269,16 @@ function fakeApi(): void {
 	(window as unknown as { __deleted: string[] }).__deleted = deleted;
 	/** Notes moved to the trash (deleteNote). */
 	const trashed: string[] = [];
+	const syncPolicy: { now: { default: string; folders: Record<string, string> } | null } = {
+		now: null
+	};
+	(window as unknown as Record<string, unknown>).__syncPolicy = syncPolicy;
+	const fileTimes: Record<string, number> = {};
+	const textFiles = (): Record<string, string> => ({
+		...files,
+		...trash,
+		...Object.fromEntries(Object.entries(metaFiles).map(([k, v]) => [`.fr5a/${k}`, v]))
+	});
 	(window as unknown as { __trashed: string[] }).__trashed = trashed;
 	const ok = async () => ({ ok: true, result: { status: 'ok' } });
 	/** git status: notes that differ from the last commit. */
@@ -677,6 +687,48 @@ function fakeApi(): void {
 			for (let n = 2; p in assets; n++) p = path.replace(/(\.\w+)$/, ` ${n}$1`);
 			assets[p] = data.length;
 			return p;
+		},
+		getSyncPolicy: async () => syncPolicy.now,
+		setSyncPolicy: async (policy: unknown) => {
+			syncPolicy.now = policy as typeof syncPolicy.now;
+		},
+		// Every text file this fake keeps, by the rules of `shared/syncPolicy.ts` (folders only).
+		listFilesOf: async (mode: string) => {
+			const p = syncPolicy.now;
+			const modeOf = (path: string): string => {
+				if (!p) return 'ai';
+				const at = path.replace(/^\.fr5a_trash\//, '');
+				if (at.startsWith('.fr5a/sessions/device/')) return 'device';
+				if (/^\.fr5a\/(maps|assets\/private)\//.test(at)) return 'private';
+				if (at.startsWith('.fr5a/')) return 'ai';
+				const best = Object.keys(p.folders)
+					.filter((f) => at === f || at.startsWith(`${f}/`))
+					.sort((a, b) => b.length - a.length)[0];
+				return best ? p.folders[best] : p.default;
+			};
+			return Object.entries(textFiles())
+				.filter(([path]) => modeOf(path) === mode)
+				.map(([path, text]) => ({ path, mtime: fileTimes[path] ?? 1, size: text.length }));
+		},
+		readFileBytes: async (path: string) => {
+			const text = textFiles()[path];
+			return text === undefined ? null : new TextEncoder().encode(text);
+		},
+		writeFileBytes: async (path: string, data: Uint8Array, mtime: number) => {
+			const text = new TextDecoder().decode(data);
+			if (path.startsWith('.fr5a/') && !path.startsWith('.fr5a/chats/'))
+				metaFiles[path.slice(6)] = text;
+			else if (path.startsWith('.fr5a_trash/')) trash[path] = text;
+			else {
+				files[path] = text;
+				parentDirs(path);
+			}
+			fileTimes[path] = mtime;
+		},
+		removeFile: async (path: string) => {
+			delete files[path];
+			delete trash[path];
+			delete metaFiles[path.replace(/^\.fr5a\//, '')];
 		},
 		listImages: async (dir: string) =>
 			Object.keys(assets)

@@ -47,6 +47,7 @@ import { spotOf, type BarItem, type BarPlacement, type BarSpot } from '../noteBa
 import { settingsPages, type SettingsEntry, type SettingsPageEntry } from '../settingsNav';
 import { resolveNoteHref } from '../linkedNotes';
 import type { Editor } from '@tiptap/core';
+import type { MenuItem } from '../components/ActionMenu.svelte';
 import type { Vault } from '../vault/vault.svelte';
 import { LIST_PAGES, type SettingsSection } from '../settingsSections';
 import { createSubscriber } from 'svelte/reactivity';
@@ -694,7 +695,27 @@ class AppState {
 	});
 	/** True when `id` sits in a folder an extension keeps from the AI. */
 	aiBlockedNote(id: string): boolean {
-		return this.aiBlockedFolders.some((f) => id.startsWith(`${f}/`));
+		return this.aiBlockedFolders.some((f) => id.startsWith(`${f}/`)) || this.aiBlockedPath(id);
+	}
+	/** An extension keeps this very path from the AI (`AppExtension.aiBlocksPath`). */
+	aiBlockedPath(path: string): boolean {
+		this.extTrack();
+		return extensions.aiBlocksPath(path);
+	}
+	/** A chat that reads this note isn't saved in a synced one unasked. */
+	aiKeepsOnDevice(id: string | null): boolean {
+		this.extTrack();
+		return extensions.aiKeepsOnDevice(id ?? joinPath(this.activeDir, 'draft.md'));
+	}
+	/** An extension's entries for a folder's menu. */
+	extFolderMenu(path: string): readonly MenuItem[] {
+		this.extTrack();
+		return extensions.folderMenu(path);
+	}
+	/** An extension's mark on a folder in the sidebar. */
+	extFolderBadge(path: string): ReturnType<typeof extensions.folderBadge> {
+		this.extTrack();
+		return extensions.folderBadge(path);
 	}
 	/** Notes the AI harness may see: encrypted ones only while `aiReadsEncrypted`. */
 	aiNotes = $derived(
@@ -703,7 +724,8 @@ class AppState {
 	/** The open note or draft is encrypted (or blocked) and the AI may not read it. */
 	aiBlocksActive = $derived(
 		(this.activeEncrypted && !this.aiReadsEncrypted) ||
-			(!!this.activeId && this.aiBlockedNote(this.activeId))
+			((!!this.activeId || this.draft) &&
+				this.aiBlockedNote(this.activeId ?? joinPath(this.activeDir, 'draft.md')))
 	);
 	/** The open note, unless the AI may not read it. */
 	aiActiveId = $derived(this.aiBlocksActive ? null : this.activeId);
@@ -2343,6 +2365,7 @@ class AppState {
 	private async relocateNote(id: string, to: string): Promise<void> {
 		const note = this.notes.find((n) => n.id === id);
 		if (note && !(await this.keepsPrivacy(note.title, note.aiLocal ? null : id, to))) return;
+		if (note && !(await extensions.noteMoving(id, to))) return;
 		// Into a folder whose notes are all encrypted: this one is encrypted too.
 		const v = this.vault;
 		const seal = !!note && !note.encrypted && !isCsvPath(id) && this.sealsNew(parentOf(to));
@@ -2370,10 +2393,16 @@ class AppState {
 		const v = this.vault;
 		const seal = this.sealsNew(parentOf(to));
 		await this.flush();
-		const next = await this.runMove(() => platform.moveFolder(from, to));
+		const next = await this.runMove(async () => {
+			await extensions.folderMoving(from, to);
+			return platform.moveFolder(from, to);
+		});
 		if (next === null) return;
 		// Re-point first: a save waiting on the move writes as soon as it ends.
 		this.pathMoved(from, next);
+		await extensions
+			.folderMoved(from, next)
+			.catch((err) => this.notify('error', err instanceof Error ? err.message : String(err)));
 		await getAiSettings().folderMoved(from, next);
 		await this.refresh();
 		// Now inside (or itself) a folder hidden from AI: its notes carry the marker too.
@@ -2509,11 +2538,12 @@ class AppState {
 		}
 		try {
 			const data = new Uint8Array(await file.arrayBuffer());
+			const own = extensions.imageFolder(this.activeDir);
 			const path = await platform.saveAsset(
-				joinPath(ASSETS_DIR, assetName(file.name, file.type)),
+				joinPath(own ?? ASSETS_DIR, assetName(file.name, file.type)),
 				data
 			);
-			if (this.activeEncrypted && !this.warnedPlainImage) {
+			if (this.activeEncrypted && !own && !this.warnedPlainImage) {
 				this.warnedPlainImage = true;
 				this.notify('ok', `Image saved in ${ASSETS_DIR}/ — images aren’t encrypted.`);
 			}
@@ -2931,6 +2961,7 @@ class AppState {
 				const { savedAll } = await import('../maps/files');
 				await savedAll();
 			}
+			await extensions.beforeSync(quiet);
 			const res = await platform.syncNow(quiet);
 			if (!res.ok) {
 				const { code } = res.error;
@@ -2944,7 +2975,8 @@ class AppState {
 					problem = 'Some notes changed here and on another device. Press Sync to choose.';
 			}
 		} catch (err) {
-			out = { status: 'error' };
+			const offline = (err as { code?: unknown } | null)?.code === 'network';
+			out = { status: 'error', ...(offline ? { code: 'network' as const } : {}) };
 			problem = err instanceof Error ? err.message : String(err);
 		}
 		const shown = this.syncing === 'shown';

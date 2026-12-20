@@ -1,6 +1,8 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { modeOf } from '../shared/syncPolicy';
+import { readPolicy } from './syncPolicy';
 import { isTrackedChange, type ChangeStatus, type GitChange } from '../shared/types';
 
 /**
@@ -98,10 +100,10 @@ export async function workspaceChanges(
 	root: string,
 	nested: string[]
 ): Promise<GitChange[] | null> {
-	const all = [
-		await repoChanges(root),
-		...(await Promise.all(nested.map((n) => repoChanges(path.join(root, n), n))))
-	];
+	// Files git may not send have no committed text to compare with.
+	const policy = await readPolicy(root).catch(() => null);
+	const own = (await repoChanges(root))?.filter((c) => modeOf(policy, c.path) === 'ai') ?? null;
+	const all = [own, ...(await Promise.all(nested.map((n) => repoChanges(path.join(root, n), n))))];
 	if (all.every((c) => c === null)) return null;
 	return all.flatMap((c) => c ?? []).sort((a, b) => a.path.localeCompare(b.path));
 }

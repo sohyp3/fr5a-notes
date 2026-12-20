@@ -223,6 +223,8 @@ export const Channels = {
 	syncSetup: 'sync:setup',
 	syncStatus: 'sync:status',
 	syncForgetToken: 'sync:forgetToken',
+	syncPolicyGet: 'sync:policyGet',
+	syncPolicySet: 'sync:policySet',
 	/** Notes changed since the last commit (git status + committed text). */
 	gitChanges: 'git:changes',
 	// Stash changed notes, list / apply / drop stashes, revert notes to the last commit.
@@ -247,6 +249,11 @@ export const Channels = {
 	assetSave: 'asset:save',
 	/** Image files under a workspace folder (the storage migration counts `assets/`). */
 	assetList: 'asset:list',
+	/** The notes folder's files as bytes, by sync mode (`PlatformApi.listFilesOf` and friends). */
+	filesOf: 'files:of',
+	fileRead: 'files:read',
+	fileWrite: 'files:write',
+	fileRemove: 'files:remove',
 	/** Run a storage plan: move app files into `.fr5a/`, rewrite links, keep mtimes. */
 	storageMigrate: 'storage:migrate',
 	// Installable extensions (per-device under userData/extensions/).
