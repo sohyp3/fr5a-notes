@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream, promises as fs } from 'node:fs';
 import path from 'node:path';
@@ -85,6 +85,19 @@ const STALLED = 60_000;
 
 const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err));
 const lastLine = (text: string) => text.trim().split('\n').pop() ?? '';
+
+/**
+ * Start `file` once the process `pid` is gone, with these arguments. Electron's own
+ * `app.relaunch` goes through the running program's file, which an update has just replaced:
+ * then nothing starts.
+ */
+export function startAfter(pid: number, file: string, args: string[]): void {
+	const script = 'while kill -0 "$0" 2>/dev/null; do sleep 0.2; done; exec "$@"';
+	spawn('/bin/sh', ['-c', script, String(pid), file, ...args], {
+		detached: true,
+		stdio: 'ignore'
+	}).unref();
+}
 
 export function createUpdater(host: UpdaterHost): Updater {
 	let kind: Promise<ReleaseKind | null> | null = null;

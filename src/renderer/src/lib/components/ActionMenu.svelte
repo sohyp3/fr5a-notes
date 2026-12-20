@@ -333,6 +333,7 @@
 		left: 0;
 		right: 0;
 		bottom: 0;
+		max-height: 80vh; /* before Chromium 108 */
 		max-height: 80dvh;
 		overflow-y: auto;
 		padding: 6px 10px calc(10px + env(safe-area-inset-bottom, 0px));

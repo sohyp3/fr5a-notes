@@ -912,7 +912,7 @@ export function createHost(manifest: ExtManifest, hooks?: HostHooks): ExtensionH
 				const marked = folderPrivacy(dir, getAiSettings().config.localOnlyFolders) !== null;
 				const withMarker = marked ? setAiLocal(text, true) : text;
 				let body = withMarker;
-				if (app.folderEncrypted(dir) || isPendingEncrypted(dir)) {
+				if (app.sealsNew(dir) || app.folderEncrypted(dir) || isPendingEncrypted(dir)) {
 					if (!app.vault?.hasKey)
 						throw new Error('Encryption key is required to create a note in an encrypted folder.');
 					body = await app.vault.encrypt(withMarker);

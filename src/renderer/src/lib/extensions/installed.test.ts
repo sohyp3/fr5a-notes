@@ -79,6 +79,7 @@ const mocks = vi.hoisted(() => {
 		refresh: vi.fn(async () => {}),
 		folderExists: vi.fn(() => false),
 		folderEncrypted: vi.fn(() => false),
+		sealsNew: vi.fn(() => false),
 		setFolderEncrypted: vi.fn(async () => true),
 		hideFolderFromAi: vi.fn(async () => true),
 		unhideFolderFromAi: vi.fn(async () => {}),

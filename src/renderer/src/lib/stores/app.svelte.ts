@@ -190,6 +190,8 @@ export interface Settings {
 	bar: BarPlacement;
 	/** Encrypted notes. Off: no crypto code loaded, no key in memory, no buttons. */
 	encryption: boolean;
+	/** Every new note on this device is encrypted, whatever its folder (set by "Encrypt all notes"). */
+	encryptNew: boolean;
 	/** Lock encrypted notes after this many idle / background minutes (0 = never). */
 	autoLockMinutes: number;
 	/**
@@ -232,6 +234,7 @@ const DEFAULT_SETTINGS: Settings = {
 	maxTabs: 5,
 	bar: {},
 	encryption: false,
+	encryptNew: false,
 	autoLockMinutes: 15,
 	aiReadsEncrypted: true,
 	hiddenFolders: [],
@@ -327,7 +330,7 @@ class AppState {
 	/** The page Settings shows, or a section on one (transient). */
 	settingsSection = $state<SettingsSection>('general');
 	/** Opened right at that section from elsewhere, so Back leaves Settings. */
-	private settingsDirect = false;
+	settingsDirect = $state(false);
 	/** Phones: a page is open (else the list of pages). */
 	settingsDrill = $state(false);
 	/** Notes changed since the last commit; null = not a git repo (or not loaded yet). */
@@ -1093,8 +1096,7 @@ class AppState {
 		await this.flush(); // persist the outgoing note (or materialise a draft)
 		// New notes land in the folder currently in view ('' = workspace root).
 		this.draftFolder = this.trashOpen || this.chatsOpen ? '' : (this.selectedFolder ?? '');
-		// A folder whose notes are all encrypted keeps new ones encrypted.
-		const sealed = !!this.vault?.hasKey && this.folderEncrypted(this.draftFolder);
+		const sealed = this.sealsNew(this.draftFolder);
 		// No file yet: open an in-memory draft on an empty H1 line. The first
 		// save derives the filename from the typed title.
 		this.view = 'editor';
@@ -2029,10 +2031,16 @@ class AppState {
 	}
 
 	/** Convert notes one by one; returns how many failed (e.g. encrypted with another key). */
-	private async convertAll(ids: string[], on: boolean, v: Vault): Promise<number> {
+	private async convertAll(
+		ids: string[],
+		on: boolean,
+		v: Vault,
+		onProgress?: (n: number) => void
+	): Promise<number> {
 		if (this.activeId && ids.includes(this.activeId)) await this.flush();
 		let failed = 0;
-		for (const id of ids) {
+		for (const [i, id] of ids.entries()) {
+			onProgress?.(i + 1);
 			try {
 				await this.convertNote(id, on, v);
 			} catch {
@@ -2055,6 +2063,14 @@ class AppState {
 	folderEncrypted(path: string): boolean {
 		const notes = this.notesUnder(path);
 		return notes.length > 0 && notes.every((n) => n.encrypted);
+	}
+
+	/**
+	 * A note made in (or moved into) `folder` is encrypted: every note is
+	 * (Settings → Encryption), or every note of that folder. Needs a key.
+	 */
+	sealsNew(folder: string): boolean {
+		return !!this.vault?.hasKey && (this.settings.encryptNew || this.folderEncrypted(folder));
 	}
 
 	/** Some note in the folder is (`encrypted`) / isn't (`!encrypted`) encrypted. */
@@ -2103,6 +2119,34 @@ class AppState {
 			);
 		else this.notify('ok', on ? `Encrypted ${count} in “${name}”` : `${count} saved as plain text`);
 		return !failed;
+	}
+
+	/** The notes "Encrypt all notes" would encrypt: every plain one, except CSV tables. */
+	plainNotes(): NoteMeta[] {
+		return this.notes.filter((n) => !n.encrypted && !isCsvPath(n.id));
+	}
+
+	/** "Encrypt all notes" (Settings → Encryption): every note now, and every new one. */
+	async encryptAllNotes(): Promise<void> {
+		const v = this.vault;
+		if (!v?.hasKey) return;
+		const ids = this.plainNotes().map((n) => n.id);
+		const count = `${ids.length} ${ids.length === 1 ? 'note' : 'notes'}`;
+		const ok = await this.confirm({
+			title: 'Encrypt all notes?',
+			body: `${ids.length ? `${count}, and every new one on this device,` : 'Every new note on this device'} will be readable only with your key. Without the key and its passphrase they’re gone for good, so copy the key somewhere safe first. Titles and search need an unlock, and AI that runs on a server can’t read them. File names, pictures, CSV tables, mind maps and versions already in git stay readable.`,
+			confirm: 'Encrypt all'
+		});
+		if (!ok) return;
+		// First, so a note made meanwhile is encrypted as well.
+		this.updateSettings({ encryptNew: true });
+		if (this.draft) this.draftEncrypted = true;
+		const failed = await this.convertAll(ids, true, v, (n) =>
+			this.notify('ok', `Encrypting ${n} of ${ids.length}…`)
+		);
+		await this.refresh();
+		if (failed) this.notify('error', `${failed} of ${count} couldn’t be encrypted`);
+		else this.notify('ok', ids.length ? `Encrypted ${count}` : 'New notes are encrypted');
 	}
 
 	/** The open draft will be written encrypted from its first save. */
@@ -2301,12 +2345,7 @@ class AppState {
 		if (note && !(await this.keepsPrivacy(note.title, note.aiLocal ? null : id, to))) return;
 		// Into a folder whose notes are all encrypted: this one is encrypted too.
 		const v = this.vault;
-		const seal =
-			!!v?.hasKey &&
-			!!note &&
-			!note.encrypted &&
-			!isCsvPath(id) &&
-			this.folderEncrypted(parentOf(to));
+		const seal = !!note && !note.encrypted && !isCsvPath(id) && this.sealsNew(parentOf(to));
 		if (id === this.activeId) await this.flush();
 		const next = await this.runMove(() => platform.moveNote(id, to));
 		if (next === null) return;
@@ -2329,7 +2368,7 @@ class AppState {
 		const self = getAiSettings().config.localOnlyFolders.includes(from);
 		if (!self && !(await this.keepsPrivacy(baseOf(from), from, to))) return;
 		const v = this.vault;
-		const seal = !!v?.hasKey && this.folderEncrypted(parentOf(to));
+		const seal = this.sealsNew(parentOf(to));
 		await this.flush();
 		const next = await this.runMove(() => platform.moveFolder(from, to));
 		if (next === null) return;

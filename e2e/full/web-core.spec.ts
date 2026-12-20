@@ -17,6 +17,9 @@ const remoteUrl = () => `http://127.0.0.1:${gitPort()}/${DEFAULT_REPO}`;
 
 const isPhone = (page: Page) => page.locator('.body[data-layout="phone"]').count().then(Boolean);
 
+/** The navigation bar an extension may add; such an app opens spaces by itself. */
+const appNav = (page: Page) => page.getByRole('navigation', { name: 'Main' });
+
 async function bootWeb(page: Page) {
 	await page.goto('/');
 	await expect(page.locator('.body[data-layout]')).toBeVisible();
@@ -44,9 +47,15 @@ async function syncNow(page: Page) {
 		await page.getByRole('button', { name: 'More', exact: true }).click();
 		await page.getByRole('menuitem', { name: /^Sync/ }).click();
 	} else {
-		await page.getByRole('button', { name: 'Sync', exact: true }).click();
+		const button = page.getByRole('button', { name: 'Sync', exact: true });
+		const opensMenu = await button.getAttribute('aria-haspopup');
+		await button.click();
+		if (opensMenu) await page.getByRole('menuitem', { name: /^Sync/ }).click();
 	}
-	await expect(page.locator('.sync-msg', { hasText: /ing…/ })).toHaveCount(0, { timeout: 20_000 });
+	// Its end, not just the push: pressing it while one still shows does nothing.
+	await expect(page.locator('.sync-msg', { hasText: /Synced|Up to date/ })).toBeVisible({
+		timeout: 20_000
+	});
 }
 
 async function connectGit(page: Page) {
@@ -65,7 +74,8 @@ async function connectGit(page: Page) {
 		await expect(page.getByRole('navigation', { name: 'Settings sections' })).toBeVisible();
 		await back.click();
 	} else {
-		await page.locator('.view-overlay').getByRole('button', { name: 'Back', exact: true }).click();
+		// In the overlay, or in the sidebar of an app with a navigation bar of its own.
+		await page.getByRole('button', { name: 'Back', exact: true }).click();
 	}
 	await expect(page.locator('.view-overlay')).toHaveCount(0);
 	await toList(page);
@@ -117,6 +127,7 @@ test('real web build git sync connects, pushes local edit, and pulls remote comm
 test('real web build spaces isolate IndexedDB notes across reloads', async ({ page }) => {
 	const errors = collectErrors(page);
 	await bootWeb(page);
+	test.skip((await appNav(page).count()) > 0, 'accounts open the spaces there');
 	await toList(page);
 	await list(page).getByRole('button', { name: 'New note' }).click();
 	await page.keyboard.type('Default space note');

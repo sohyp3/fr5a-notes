@@ -1,0 +1,14 @@
+{
+	"format": "fr5a-extension",
+	"manifest": {
+		"id": "hello",
+		"name": "Hello",
+		"version": "1.0.0",
+		"api": 1,
+		"main": "main.js",
+		"description": "Playwright fixture extension"
+	},
+	"files": {
+		"main.js": "(function () {\n\tglobalThis.__fr5a.define({\n\t\tactivate: function (host) {\n\t\t\thost.notes.own(['Work']);\n\t\t},\n\t\tviews: [\n\t\t\t{\n\t\t\t\tid: 'hello',\n\t\t\t\tlabel: 'Hello',\n\t\t\t\ticon: 'nonexistent-icon',\n\t\t\t\tmount: function (el, host) {\n\t\t\t\t\tvar wrap = document.createElement('div');\n\t\t\t\t\tvar p = document.createElement('p');\n\t\t\t\t\tvar render = function () {\n\t\t\t\t\t\tp.textContent = 'Hello \\u00b7 ' + host.notes.list().length + ' notes';\n\t\t\t\t\t};\n\t\t\t\t\trender();\n\t\t\t\t\tvar off = host.notes.onChanged(render);\n\t\t\t\t\tvar btn = document.createElement('button');\n\t\t\t\t\tbtn.type = 'button';\n\t\t\t\t\tbtn.textContent = 'Create note';\n\t\t\t\t\tbtn.addEventListener('click', function () {\n\t\t\t\t\t\tvoid host.notes.create('Work', 'x.md', '# X');\n\t\t\t\t\t});\n\t\t\t\t\twrap.appendChild(p);\n\t\t\t\t\twrap.appendChild(btn);\n\t\t\t\t\tel.appendChild(wrap);\n\t\t\t\t\treturn function () {\n\t\t\t\t\t\toff();\n\t\t\t\t\t\twrap.remove();\n\t\t\t\t\t};\n\t\t\t\t}\n\t\t\t}\n\t\t]\n\t});\n})();\n"
+	}
+}

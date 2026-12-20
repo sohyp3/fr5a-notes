@@ -18,12 +18,13 @@
 	const encryptedCount = $derived(app.notes.filter((n) => n.encrypted).length);
 	/** Hidden from AI before hiding encrypted: still plain until "Encrypt them". */
 	const plainHidden = $derived(app.settings.encryption ? app.plainHiddenNotes().length : 0);
+	const plain = $derived(app.plainNotes().length);
 	let encrypting = $state(false);
 
-	async function encryptHidden(): Promise<void> {
+	async function encrypt(run: () => Promise<void>): Promise<void> {
 		encrypting = true;
 		try {
-			await app.encryptPlainHidden();
+			await run();
 		} finally {
 			encrypting = false;
 		}
@@ -186,6 +187,40 @@
 					<button class="btn primary" onclick={() => app.ensureUnlocked()}>Open vault…</button>
 				{/if}
 			</div>
+			{#if plain || !app.settings.encryptNew}
+				<div class="row">
+					<div class="label">
+						<span class="name">Encrypt all notes</span>
+						<span class="desc"
+							>{#if plain}{plain}
+								{plain === 1 ? 'note isn’t' : 'notes aren’t'} encrypted yet. Encrypts {plain === 1
+									? 'it'
+									: 'them'} now, and every new note from then on.{:else}Every note is encrypted.
+								This keeps new ones encrypted too.{/if}</span
+						>
+					</div>
+					<button
+						class="btn"
+						disabled={encrypting}
+						onclick={() => encrypt(() => app.encryptAllNotes())}
+						>{encrypting ? 'Encrypting…' : 'Encrypt all…'}</button
+					>
+				</div>
+			{/if}
+			<div class="row">
+				<div class="label">
+					<span class="name">Encrypt new notes</span>
+					<span class="desc">Every note you make on this device starts encrypted.</span>
+				</div>
+				<button
+					class={['toggle', { on: app.settings.encryptNew }]}
+					role="switch"
+					aria-checked={app.settings.encryptNew}
+					aria-label="Encrypt new notes"
+					onclick={() => app.updateSettings({ encryptNew: !app.settings.encryptNew })}
+					><span class="knob"></span></button
+				>
+			</div>
 			{#if plainHidden}
 				<div class="row">
 					<div class="label">
@@ -196,8 +231,10 @@
 							could still read {plainHidden === 1 ? 'it' : 'them'}.</span
 						>
 					</div>
-					<button class="btn primary" disabled={encrypting} onclick={encryptHidden}
-						>Encrypt them</button
+					<button
+						class="btn primary"
+						disabled={encrypting}
+						onclick={() => encrypt(() => app.encryptPlainHidden())}>Encrypt them</button
 					>
 				</div>
 			{/if}

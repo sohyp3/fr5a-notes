@@ -47,6 +47,8 @@ export function cgiHttp(projectRoot: string, log: GitHttpRequest[] = []): HttpCl
 					CONTENT_LENGTH: String(input.length)
 				}
 			});
+			// Git may answer and close before it has read everything.
+			child.stdin.on('error', () => {});
 			child.stdin.end(input);
 			const out = await collect(child.stdout as unknown as AsyncIterableIterator<Uint8Array>);
 			await new Promise((r) => child.on('close', r));

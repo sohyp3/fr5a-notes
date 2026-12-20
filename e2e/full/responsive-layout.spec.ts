@@ -61,7 +61,10 @@ test('tablet portrait: drawer slides over list and closes on scrim tap', async (
 	await bootFake(page);
 
 	const drawer = page.getByRole('button', { name: 'Open folders' });
-	await expect.poll(() => leftEdge(page, '.sidebar-wrap')).toBeLessThanOrEqual(0);
+	// Closed, it ends where the list starts: the screen's edge, or an extension's navigation bar.
+	const bar = page.getByRole('navigation', { name: 'Main' });
+	const closed = (await bar.count()) ? (await bar.boundingBox())!.width + 1 : 0;
+	await expect.poll(() => leftEdge(page, '.sidebar-wrap')).toBeLessThanOrEqual(closed);
 
 	await drawer.tap();
 	await expect(drawer).toHaveAttribute('aria-expanded', 'true');
@@ -69,7 +72,7 @@ test('tablet portrait: drawer slides over list and closes on scrim tap', async (
 
 	await page.getByRole('button', { name: 'Close folders' }).tap({ position: { x: 700, y: 400 } });
 	await expect(drawer).toHaveAttribute('aria-expanded', 'false');
-	await expect.poll(() => leftEdge(page, '.sidebar-wrap')).toBeLessThanOrEqual(0);
+	await expect.poll(() => leftEdge(page, '.sidebar-wrap')).toBeLessThanOrEqual(closed);
 	errors.check();
 });
 

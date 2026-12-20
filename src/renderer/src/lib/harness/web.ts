@@ -28,7 +28,9 @@ export async function webSearch(
 	const exa = exaOptions(profile);
 	const limit = Math.max(1, Math.min(max ?? (profile.kind === 'exa' ? exa.numResults : 6), 100));
 	if (kind?.needsKey && !apiKey?.trim())
-		throw new Error(`${kind.label} needs an API key: paste it in Settings → Advanced → Web search.`);
+		throw new Error(
+			`${kind.label} needs an API key: paste it in Settings → Advanced → Web search.`
+		);
 	let res;
 	if (profile.kind === 'duckduckgo') {
 		// The no-JavaScript results page: no key, no account.

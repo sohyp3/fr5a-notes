@@ -190,8 +190,7 @@ export async function prepareWrite(
 			async apply() {
 				// Not into `.fr5a/chats` while the AI chats list is open: it's the user's note.
 				const folder = app.chatsOpen ? '' : (app.selectedFolder ?? '');
-				// A folder whose notes are all encrypted keeps new ones encrypted.
-				const seal = app.vault?.hasKey && app.folderEncrypted(folder);
+				const seal = app.sealsNew(folder);
 				const body = seal ? await app.vault!.encrypt(after) : after;
 				const meta = await platform.createNote(title, folder, body);
 				await app.refresh();

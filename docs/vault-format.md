@@ -172,6 +172,9 @@ wV4D…
 - Writers MUST NOT write plain text over an encrypted file, and MUST keep the clear metadata
   lines when moving one.
 
+"Encrypt all notes" in the app does this to every note except CSV notes, so a reader must expect a
+vault with no readable note at all.
+
 Fixtures: `Secret.md`, `Private/Diary.md`.
 
 ## 5. AI privacy
