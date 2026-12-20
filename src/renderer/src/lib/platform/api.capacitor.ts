@@ -18,7 +18,7 @@ import type {
 } from '../../../../shared/types';
 import webHttp from 'isomorphic-git/http/web';
 import { createCapFs, isWeb, moveDir, setFileMtime } from './git/capFs';
-import { createCapHttp, toBase64 } from './git/capHttp';
+import { createCapHttp, toBase64, fromBase64 } from './git/capHttp';
 import { classify, createIsoGitSync, GitSyncError } from './git/isoGit';
 import { createLock, LOCK_WAIT } from '../../../../shared/lock';
 import {
@@ -51,6 +51,18 @@ import {
 	storageRewriteError,
 	type StorageResult
 } from '../../../../shared/storageMigration';
+import {
+	DAMAGED_POLICY,
+	filePathError,
+	INCOMING,
+	INCOMING_DIR,
+	modeOf,
+	neverSynced,
+	parsePolicy,
+	POLICY_FILE,
+	type SyncFile,
+	type SyncPolicy
+} from '../../../../shared/syncPolicy';
 import type { PlatformApi } from './types';
 import { updateApi } from './updates';
 import type {
@@ -534,6 +546,27 @@ export function createCapacitorPlatform(): PlatformApi {
 		return typeof data === 'string' ? data : await data.text();
 	}
 
+	/** Null when there is no such file; any other failure throws. */
+	const orNull = (err: unknown): null => {
+		const { code, message } = (err ?? {}) as { code?: string; message?: string };
+		if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'OS-PLUG-FILE-0008') return null;
+		// Capacitor's web Filesystem says it in words only.
+		if (web && !code && /^(File|Entry) does not exist\.?$/.test(message ?? '')) return null;
+		throw err;
+	};
+	const textOrNull = (id: string): Promise<string | null> => readRaw(id).catch(orNull);
+
+	/** Refuses paths outside the notes, git's files and nested repos (there are no links here). */
+	async function filePath(path: string): Promise<string> {
+		const err = filePathError(path);
+		if (err) throw new Error(err);
+		for (let dir = dirname(path); dir; dir = dirname(dir))
+			if (await exists(join(dir, '.git'))) throw new Error(`Not a file of your notes: ${path}`);
+		// A name that came from a Mac may be spelled its way (NFD).
+		const other = path.normalize('NFD');
+		return other !== path && !(await exists(path)) && (await exists(other)) ? other : path;
+	}
+
 	async function metaFor(id: string, mtime?: number): Promise<NoteMeta> {
 		const raw = await readRaw(id);
 		const m = mtime ?? (await Filesystem.stat({ path: rel(id), directory: DIR })).mtime;
@@ -652,6 +685,20 @@ export function createCapacitorPlatform(): PlatformApi {
 	const getToken = async () => (await secrets.getItem(TOKEN_KEY)) || null;
 	/** The running sync wrote notes from elsewhere; null = another operation, which always does. */
 	let received: boolean | null = null;
+	/** Which files git may send, kept in the root repo's git dir (never synced). */
+	const POLICY = `.git/${POLICY_FILE}`;
+	async function readPolicy(): Promise<SyncPolicy | null> {
+		const text = await textOrNull(POLICY);
+		if (text === null) return null;
+		let policy: SyncPolicy | null = null;
+		try {
+			policy = parsePolicy(JSON.parse(text));
+		} catch {
+			// Reported below: never guess what may be sent.
+		}
+		if (!policy) throw new Error(DAMAGED_POLICY);
+		return policy;
+	}
 	/** The working copy at workspace folder `path` ('' = the root). */
 	function engine(path: string, token: () => Promise<string | null>) {
 		return createIsoGitSync({
@@ -661,7 +708,8 @@ export function createCapacitorPlatform(): PlatformApi {
 			dir: `/${join(root, path)}`,
 			getToken: token,
 			onReceive: () => (received = true),
-			alone
+			alone,
+			policy: path ? undefined : readPolicy
 		});
 	}
 	/** The root working copy; set by `useSpace`, so only after `opened` (or `ready`). */
@@ -1273,6 +1321,87 @@ export function createCapacitorPlatform(): PlatformApi {
 			return id;
 		},
 
+		async listFilesOf(mode) {
+			await ready;
+			const policy = await readPolicy();
+			const out: SyncFile[] = [];
+			const walk = async (dir: string): Promise<void> => {
+				// Not `list`: a folder that can't be read must not look empty.
+				const { files } = await Filesystem.readdir({ path: rel(dir), directory: DIR });
+				// A nested repo is synced by itself.
+				if (dir && files.some((f) => f.name === '.git')) return;
+				for (const f of files) {
+					if (neverSynced(f.name)) continue;
+					const id = join(dir, f.name);
+					if (f.type === 'directory') await walk(id);
+					else if (!id.startsWith(INCOMING) && modeOf(policy, id) === mode)
+						out.push({ path: id.normalize('NFC'), mtime: f.mtime, size: f.size });
+				}
+			};
+			await walk('');
+			return out;
+		},
+		async readFileBytes(name) {
+			await ready;
+			const path = await filePath(name);
+			try {
+				const { data } = await Filesystem.readFile({ path: rel(path), directory: DIR });
+				if (!web) return fromBase64(data as string);
+				return typeof data === 'string'
+					? new TextEncoder().encode(data)
+					: new Uint8Array(await data.arrayBuffer());
+			} catch (err) {
+				return orNull(err);
+			}
+		},
+		async writeFileBytes(name, data, mtime) {
+			await ready;
+			const path = await filePath(name);
+			await alone(async () => {
+				if (web) {
+					// One IndexedDB entry: whole or not at all. Binary goes in as a Blob (capFs.ts).
+					await Filesystem.writeFile({
+						path: rel(path),
+						directory: DIR,
+						data: new Blob([data as BlobPart]),
+						recursive: true
+					});
+				} else {
+					const tmp = `${INCOMING}${crypto.randomUUID()}`;
+					await ensureDir(INCOMING_DIR);
+					await ensureDir(dirname(path));
+					try {
+						await Filesystem.writeFile({ path: rel(tmp), directory: DIR, data: toBase64(data) });
+						await setFileMtime(rel(tmp), mtime);
+						await Filesystem.rename({
+							from: rel(tmp),
+							to: rel(path),
+							directory: DIR,
+							toDirectory: DIR
+						});
+					} catch (err) {
+						await Filesystem.deleteFile({ path: rel(tmp), directory: DIR }).catch(() => {});
+						throw err;
+					}
+				}
+				if (isNote(path) && isScannedPath(path)) await reindexFile(path);
+			});
+			emitChange();
+		},
+		async removeFile(name) {
+			await ready;
+			const path = await filePath(name);
+			await alone(async () => {
+				if (await exists(path)) await Filesystem.deleteFile({ path: rel(path), directory: DIR });
+				for (let dir = dirname(path); dir; dir = dirname(dir)) {
+					const { files } = await Filesystem.readdir({ path: rel(dir), directory: DIR });
+					if (files.length) break;
+					await Filesystem.rmdir({ path: rel(dir), directory: DIR });
+				}
+				index.delete(path);
+			});
+			emitChange();
+		},
 		async listImages(path) {
 			await ready;
 			const from = safeSubdir(path);
@@ -1358,13 +1487,7 @@ export function createCapacitorPlatform(): PlatformApi {
 
 		async readMeta(path) {
 			await ready;
-			try {
-				return await readRaw(metaId(path));
-			} catch (err) {
-				const code = (err as { code?: string })?.code;
-				if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'OS-PLUG-FILE-0008') return null;
-				throw err;
-			}
+			return textOrNull(metaId(path));
 		},
 		async writeMeta(path, content) {
 			await ready;
@@ -1523,6 +1646,27 @@ export function createCapacitorPlatform(): PlatformApi {
 				hasToken: (await getToken()) !== null,
 				unsent: await git.unsent()
 			};
+		},
+		async getSyncPolicy() {
+			await ready;
+			return readPolicy();
+		},
+		async setSyncPolicy(value) {
+			await ready;
+			const policy = value === null ? null : parsePolicy(value);
+			if (value !== null && !policy) throw new Error('Not a valid sync policy.');
+			if (!(await exists('.git'))) throw new Error('Connect this folder first.');
+			if (!policy) {
+				if (await exists(POLICY))
+					await Filesystem.deleteFile({ path: rel(POLICY), directory: DIR });
+				return;
+			}
+			await Filesystem.writeFile({
+				path: rel(POLICY),
+				directory: DIR,
+				data: JSON.stringify(policy),
+				encoding: Encoding.UTF8
+			});
 		},
 		async syncForgetToken() {
 			await secrets.remove(TOKEN_KEY);

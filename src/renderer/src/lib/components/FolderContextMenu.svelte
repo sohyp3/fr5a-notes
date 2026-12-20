@@ -36,6 +36,9 @@
 			{ label: 'Rename…', icon: 'rename', action: () => void app.renameFolder(path) },
 			{ label: 'Move to…', icon: 'move', action: () => app.openMove('folder', path) }
 		];
+		items.push(
+			...app.extFolderMenu(path).map((item, i) => (i ? item : { ...item, divider: true }))
+		);
 		if (app.settings.ai)
 			items.push({
 				label: !hidden

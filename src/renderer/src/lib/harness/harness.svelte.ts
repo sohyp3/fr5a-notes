@@ -539,7 +539,7 @@ class HarnessState {
 		if (tab.sensitive && !seal) {
 			const ok = await app.confirm({
 				title: 'Save as plain text?',
-				body: 'This chat read encrypted notes, and encryption is off now: the note is saved as plain text and syncs like any other.',
+				body: 'This chat read private or encrypted notes. The note is saved as plain text and syncs like any other.',
 				confirm: 'Save'
 			});
 			if (!ok) return '';
@@ -726,7 +726,8 @@ class HarnessState {
 				throw new Error(`${why} Pick a local provider or detach it.`);
 			if (why) skipped.push(id);
 			else {
-				if (run.notes.find((n) => n.id === id)?.encrypted) tab.keepOnDevice();
+				if (run.notes.find((n) => n.id === id)?.encrypted || getAppState().aiKeepsOnDevice(id))
+					tab.keepOnDevice();
 				notes.push({ id, content });
 			}
 		}
@@ -762,7 +763,7 @@ class HarnessState {
 			});
 		// An unsaved draft is still "the open note".
 		if (tab.useCurrent && run.current?.id === null) {
-			if (run.current.encrypted) tab.keepOnDevice();
+			if (run.current.encrypted || getAppState().aiKeepsOnDevice(null)) tab.keepOnDevice();
 			notes.unshift({ id: '(unsaved draft)', content: run.current.content });
 		}
 		return notes;
@@ -954,7 +955,10 @@ class HarnessState {
 							return `"${clean}" is hidden from cloud AI. Switch to a local provider to access it.`;
 						}
 						const app = getAppState();
-						if (app.aiBlockedFolders.some((f) => clean === f || clean.startsWith(`${f}/`))) {
+						if (
+							app.aiBlockedFolders.some((f) => clean === f || clean.startsWith(`${f}/`)) ||
+							app.aiBlockedPath(clean)
+						) {
 							return `"${clean}" is kept out of AI chats by its extension.`;
 						}
 						if (app.folderEncrypted(clean)) {
@@ -990,7 +994,8 @@ class HarnessState {
 				notes: () => run.notes,
 				allowedNoteIds: tab.readAll ? null : allowedNoteIds,
 				readNote: (id) => {
-					if (run.notes.find((n) => n.id === id)?.encrypted) tab.keepOnDevice();
+					if (run.notes.find((n) => n.id === id)?.encrypted || getAppState().aiKeepsOnDevice(id))
+						tab.keepOnDevice();
 					return id === run.current?.id
 						? Promise.resolve(run.current.content)
 						: platform.readNote(id);

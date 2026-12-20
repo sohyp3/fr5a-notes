@@ -3,6 +3,7 @@ import { Channels } from '../shared/types';
 import type { ExtPackageFile, InstalledExt } from '../shared/extApi';
 import { EXT_ID_RE, isValidExtFileName } from '../shared/extPackage';
 import type { StoragePlan, StorageResult } from '../shared/storageMigration';
+import type { SyncFile, SyncMode, SyncPolicy } from '../shared/syncPolicy';
 import type { UpdateCheck, UpdateResult } from '../shared/updates';
 import type {
 	ConflictFile,
@@ -115,6 +116,9 @@ const api = {
 		ipcRenderer.invoke(Channels.syncSetup, url, token, replace),
 	syncStatus: (): Promise<SyncStatus> => ipcRenderer.invoke(Channels.syncStatus),
 	syncForgetToken: (): Promise<void> => ipcRenderer.invoke(Channels.syncForgetToken),
+	getSyncPolicy: (): Promise<SyncPolicy | null> => ipcRenderer.invoke(Channels.syncPolicyGet),
+	setSyncPolicy: (policy: SyncPolicy | null): Promise<void> =>
+		ipcRenderer.invoke(Channels.syncPolicySet, policy),
 	/** Notes changed since the last commit; null when the folder isn't under git. */
 	gitChanges: (): Promise<GitChange[] | null> => ipcRenderer.invoke(Channels.gitChanges),
 	gitStash: (paths: string[], message: string): Promise<GitOpResponse> =>
@@ -165,6 +169,12 @@ const api = {
 	saveAsset: (path: string, data: Uint8Array): Promise<string> =>
 		ipcRenderer.invoke(Channels.assetSave, path, data),
 	listImages: (dir: string): Promise<string[]> => ipcRenderer.invoke(Channels.assetList, dir),
+	listFilesOf: (mode: SyncMode): Promise<SyncFile[]> => ipcRenderer.invoke(Channels.filesOf, mode),
+	readFileBytes: (path: string): Promise<Uint8Array | null> =>
+		ipcRenderer.invoke(Channels.fileRead, path),
+	writeFileBytes: (path: string, data: Uint8Array, mtime: number): Promise<void> =>
+		ipcRenderer.invoke(Channels.fileWrite, path, data, mtime),
+	removeFile: (path: string): Promise<void> => ipcRenderer.invoke(Channels.fileRemove, path),
 	migrateStorage: (plan: StoragePlan): Promise<StorageResult> =>
 		ipcRenderer.invoke(Channels.storageMigrate, plan),
 

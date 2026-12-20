@@ -12,6 +12,7 @@ import {
 	type SyncResult
 } from '../../../../../shared/types';
 import type { SyncOptions } from '../../../../../shared/multiSync';
+import { modeOf, notSent, type SyncPolicy } from '../../../../../shared/syncPolicy';
 import { mergeDriver } from './mergeDriver';
 
 /**
@@ -45,6 +46,8 @@ export interface IsoGitDeps {
 	onReceive?(): void;
 	/** Run a step that rewrites notes while no save does: each waits for the other. */
 	alone?<T>(step: () => Promise<T>): Promise<T>;
+	/** Which files git may send (read again for every step); null = all of them. */
+	policy?(): Promise<SyncPolicy | null>;
 }
 
 const REMOTE = 'origin';
@@ -99,7 +102,8 @@ export function createIsoGitSync({
 	dir,
 	getToken,
 	onReceive,
-	alone = (step) => step()
+	alone = (step) => step(),
+	policy
 }: IsoGitDeps) {
 	const gitdir = `${dir}/.git`;
 	const cache = {};
@@ -388,13 +392,83 @@ export function createIsoGitSync({
 
 	// --- working tree -------------------------------------------------------
 
+	async function policyNow(): Promise<SyncPolicy | null> {
+		try {
+			return (await policy?.()) ?? null;
+		} catch (err) {
+			throw new GitSyncError('git', (err as Error).message);
+		}
+	}
+
+	/** Tree `oid` without the files git may not send; null when nothing is left. */
+	async function allowedTree(rules: SyncPolicy, oid: string, at = ''): Promise<string | null> {
+		const { tree } = await git.readTree({ ...base, oid });
+		const left: typeof tree = [];
+		for (const entry of tree) {
+			const p = at + entry.path;
+			if (entry.type === 'tree') {
+				const sub = await allowedTree(rules, entry.oid, `${p}/`);
+				if (sub) left.push(sub === entry.oid ? entry : { ...entry, oid: sub });
+			} else if (modeOf(rules, p) === 'ai') left.push(entry);
+		}
+		if (!left.length) return null;
+		const same = left.length === tree.length && left.every((e, i) => e === tree[i]);
+		return same ? oid : git.writeTree({ ...base, tree: left });
+	}
+
+	/**
+	 * `theirs` without the files git may not send: what there is to merge. Merging them would
+	 * stop on a conflict (changed there, gone from git here) or write over the ones on disk.
+	 */
+	async function withoutPrivate(theirs: string): Promise<string> {
+		const rules = await policyNow();
+		if (!rules) return theirs;
+		const { tree } = (await git.readCommit({ ...base, oid: theirs })).commit;
+		const allowed = await allowedTree(rules, tree);
+		if (allowed === tree) return theirs;
+		return git.commit({
+			...base,
+			message: `sync: ${new Date().toISOString()}`,
+			author: await author(),
+			tree: allowed ?? EMPTY_TREE,
+			parent: [theirs],
+			noUpdateBranch: true
+		});
+	}
+
+	/** The last look before a push: no commit it sends may hold a file that isn't for git. */
+	async function checkSent(head: string, remoteHead: string | null): Promise<void> {
+		const rules = await policyNow();
+		if (!rules) return;
+		const check = (paths: string[]) => {
+			const bad = paths.find((p) => modeOf(rules, p) !== 'ai');
+			if (bad !== undefined) throw new GitSyncError('git', notSent(bad));
+		};
+		check(await git.listFiles({ ...base, ref: head }));
+		const { parent } = (await git.readCommit({ ...base, oid: head })).commit;
+		// Nearly always the one folded commit on top of the remote.
+		if (parent.every((p) => p === remoteHead)) return;
+		const known = new Set(
+			remoteHead ? (await git.log({ ...base, ref: remoteHead })).map((c) => c.oid) : []
+		);
+		for (const { oid } of await git.log({ ...base, ref: head })) {
+			if (known.has(oid)) continue;
+			check(await git.listFiles({ ...base, ref: oid }));
+		}
+	}
+
 	/** Stage everything (adds, edits, deletions) and commit; no-op on a clean tree. */
 	async function commitAll(): Promise<void> {
+		const rules = await policyNow();
 		const rows = await git.statusMatrix({ ...base });
-		const changed = rows.filter(([, h, w, s]) => !(h === 1 && w === 1 && s === 1));
+		const sendable = (p: string) => modeOf(rules, p) === 'ai';
+		// What git may not send leaves the index and stays on disk.
+		const changed = rows.filter(([p, h, w, s]) =>
+			sendable(p) ? !(h === 1 && w === 1 && s === 1) : h === 1 || s !== 0
+		);
 		if (changed.length === 0) return;
 		for (const [filepath, , w] of changed) {
-			if (w === 0) await git.remove({ ...base, filepath });
+			if (w === 0 || !sendable(filepath)) await git.remove({ ...base, filepath });
 			else await git.add({ ...base, filepath });
 		}
 		const after = await git.statusMatrix({ ...base });
@@ -538,16 +612,17 @@ export function createIsoGitSync({
 	 * before that (a phone stops an app in the background), the notes written so far are this
 	 * device's own edits at the next sync, which merges again.
 	 */
-	async function mergeIn(branch: string, theirs: string, quiet: boolean): Promise<SyncResult> {
+	async function mergeIn(branch: string, fetched: string, quiet: boolean): Promise<SyncResult> {
 		// What was saved during the fetch goes in too.
 		await commitAll();
+		const theirs = await withoutPrivate(fetched);
 		const ours = await resolveRef('HEAD');
 		const times = await timesOf(await changedFiles(ours, theirs));
 		const merge = async (abortOnConflict: boolean) =>
 			git.merge({
 				...base,
 				ours: branch,
-				theirs: `refs/remotes/${REMOTE}/${branch}`,
+				theirs,
 				abortOnConflict,
 				noUpdateBranch: true,
 				allowUnrelatedHistories: true,
@@ -677,6 +752,7 @@ export function createIsoGitSync({
 		await squashUnpushed(branch, remoteHead);
 		const head = await resolveRef('HEAD');
 		if (head === null || head === remoteHead) return { status: 'ok', sent: false };
+		await checkSent(head, remoteHead);
 		let res;
 		try {
 			res = await git.push({
@@ -829,7 +905,12 @@ export function createIsoGitSync({
 	async function changes(): Promise<GitChange[] | null> {
 		if (!(await isRepo())) return null;
 		const head = await resolveRef('HEAD');
-		const rows = await git.statusMatrix({ ...base, filter: (f) => isTrackedChange(f) });
+		// Files git may not send have no committed text to compare with.
+		const rules = await policyNow().catch(() => null);
+		const rows = await git.statusMatrix({
+			...base,
+			filter: (f) => isTrackedChange(f) && modeOf(rules, f) === 'ai'
+		});
 		const out: GitChange[] = [];
 		for (const [filepath, h, w] of rows) {
 			// [HEAD, WORKDIR, STAGE]: 1/1 = unchanged on disk; 0/0 = gone everywhere.

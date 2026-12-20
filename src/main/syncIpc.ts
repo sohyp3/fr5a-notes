@@ -6,6 +6,7 @@ import {
 	workspaceStashDrop,
 	workspaceStashes
 } from './gitStash';
+import { readPolicy, writePolicy } from './syncPolicy';
 import { addRepo, findNestedRepos, ignoreNested, listRepos, URL_RE, workspaceSync } from './repos';
 import { createLock, LOCK_WAIT } from '../shared/lock';
 import { connectRoot } from '../shared/multiSync';
@@ -139,6 +140,7 @@ export function registerSyncHandlers(ipc: IpcLike, deps: SyncIpcDeps) {
 			const root = deps.getRoot()!;
 			const repo = (trial?: string | null) =>
 				createGitSync(root, {
+					policy: () => readPolicy(root),
 					getAuthHeader: trial === undefined ? getAuthHeader : () => header(trial)
 				});
 			await connectRoot(repo, deps.setToken, remote, String(token ?? '').trim(), replace);
@@ -154,6 +156,15 @@ export function registerSyncHandlers(ipc: IpcLike, deps: SyncIpcDeps) {
 			hasToken: !!(await deps.getToken()),
 			unsent: (await git?.unsent()) ?? false
 		};
+	});
+	ipc.handle(Channels.syncPolicyGet, () => {
+		const root = deps.getRoot();
+		return root ? readPolicy(root) : null;
+	});
+	ipc.handle(Channels.syncPolicySet, (_e, policy: unknown) => {
+		const root = deps.getRoot();
+		if (!root) throw new Error('No notes folder is open.');
+		return writePolicy(root, policy);
 	});
 	ipc.handle(Channels.syncForgetToken, () => deps.setToken(null));
 	// Stash / revert (Changes view): one git op at a time, sharing the sync lock.

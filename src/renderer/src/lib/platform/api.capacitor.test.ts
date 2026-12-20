@@ -17,6 +17,7 @@ const mem = vi.hoisted(() => ({
 	failWrite: null as ((path: string, data: string) => boolean) | null,
 	failRead: null as ((path: string) => boolean) | null,
 	failRename: null as ((from: string, to: string) => boolean) | null,
+	failDir: '',
 	/** FileTimes answers like an unregistered plugin (the web build). */
 	timesMissing: false
 }));
@@ -24,11 +25,14 @@ const mem = vi.hoisted(() => ({
 vi.mock('@capacitor/filesystem', () => {
 	const parent = (p: string) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
 	const fail = (msg: string) =>
-		Promise.reject(
-			Object.assign(new Error(msg), {
-				code: msg === 'File does not exist' ? 'OS-PLUG-FILE-0008' : 'EIO'
-			})
-		);
+		// Capacitor's web Filesystem says what went wrong in words only.
+		mem.platform === 'web'
+			? Promise.reject(new Error(`${msg}.`))
+			: Promise.reject(
+					Object.assign(new Error(msg), {
+						code: msg === 'File does not exist' ? 'OS-PLUG-FILE-0008' : 'EIO'
+					})
+				);
 	const mkdirs = (p: string) => {
 		for (let d = p; d; d = parent(d)) mem.dirs.add(d);
 	};
@@ -49,7 +53,7 @@ vi.mock('@capacitor/filesystem', () => {
 				mkdirs(path);
 			},
 			readdir: async ({ path }: { path: string }) => {
-				if (!mem.dirs.has(path)) return fail('Directory does not exist');
+				if (!mem.dirs.has(path) || mem.failDir === path) return fail('Directory does not exist');
 				const kids = new Map<string, { type: string; mtime: number }>();
 				for (const d of mem.dirs)
 					if (parent(d) === path)
@@ -202,6 +206,7 @@ beforeEach(() => {
 	mem.failWrite = null;
 	mem.failRead = null;
 	mem.failRename = null;
+	mem.failDir = '';
 	mem.files.clear();
 	mem.dirs.clear();
 	mem.prefs.clear();
@@ -636,6 +641,42 @@ describe('capacitor platform (android + ios)', () => {
 	});
 });
 
+describe('files as bytes', () => {
+	it('lists, reads, writes and removes files by mode', async () => {
+		seed('.git/HEAD', 'x');
+		seed('a.md', '# A');
+		seed('Health/repo/.git/HEAD', 'x');
+		seed('Health/repo/n.md', 'x');
+		const api = createCapacitorPlatform();
+		expect(await api.getSyncPolicy!()).toBeNull();
+		await api.setSyncPolicy!({ schema: 1, default: 'ai', folders: { Health: 'private' } });
+		const bytes = new Uint8Array([0, 255, 10, 13, 200]);
+		await api.writeFileBytes!('Health/deep/x.png', bytes, 5000);
+		await api.writeFileBytes!('Health/n.md', new TextEncoder().encode('# From afar'), 5000);
+		expect((await api.listFilesOf!('private')).map((f) => f.path).sort()).toEqual([
+			'Health/deep/x.png',
+			'Health/n.md'
+		]);
+		expect(await api.readFileBytes!('Health/deep/x.png')).toEqual(bytes);
+		expect(await api.readFileBytes!('nope.md')).toBeNull();
+		await api.removeFile!('Health/deep/x.png');
+		expect(mem.dirs.has('notes/Health/deep')).toBe(false);
+		for (const p of ['../x', '.git/config', 'Health/repo/n.md'])
+			await expect(api.writeFileBytes!(p, bytes, 1), p).rejects.toThrow(/Not a file/);
+		const notes = await api.listNotes();
+		expect(notes.find((n) => n.id === 'Health/n.md')?.mtime).toBe(5000);
+		expect([...mem.files.keys()].filter((p) => p.includes('incoming'))).toEqual([]);
+	});
+
+	it('listing rejects when a folder can’t be read', async () => {
+		seed('Health/a.md', 'x');
+		const api = createCapacitorPlatform();
+		await api.listNotes();
+		mem.failDir = 'notes/Health';
+		await expect(api.listFilesOf!('ai')).rejects.toThrow();
+	});
+});
+
 describe('capacitor platform (web build)', () => {
 	beforeEach(() => {
 		mem.platform = 'web';
@@ -648,6 +689,29 @@ describe('capacitor platform (web build)', () => {
 			Object.assign(new EventTarget(), { visibilityState: 'visible' as DocumentVisibilityState })
 		);
 		return () => vi.unstubAllGlobals();
+	});
+
+	it('lists, reads, writes and removes files by mode', async () => {
+		seed('.git/HEAD', 'x');
+		seed('a.md', '# A');
+		seed('Health/repo/.git/HEAD', 'x');
+		seed('Health/repo/n.md', 'x');
+		const api = createCapacitorPlatform();
+		expect(await api.getSyncPolicy!()).toBeNull();
+		await api.setSyncPolicy!({ schema: 1, default: 'ai', folders: { Health: 'private' } });
+		const bytes = new Uint8Array([0, 255, 10, 13, 200]);
+		await api.writeFileBytes!('Health/deep/x.png', bytes, 5000);
+		await api.writeFileBytes!('Health/n.md', new TextEncoder().encode('# From afar'), 5000);
+		expect((await api.listFilesOf!('private')).map((f) => f.path).sort()).toEqual([
+			'Health/deep/x.png',
+			'Health/n.md'
+		]);
+		expect(await api.readFileBytes!('Health/deep/x.png')).toEqual(bytes);
+		expect(await api.readFileBytes!('nope.md')).toBeNull();
+		await api.removeFile!('Health/deep/x.png');
+		expect(mem.dirs.has('notes/Health/deep')).toBe(false);
+		for (const p of ['../x', '.git/config', 'Health/repo/n.md'])
+			await expect(api.writeFileBytes!(p, bytes, 1), p).rejects.toThrow(/Not a file/);
 	});
 
 	it('reports itself as web', () => {

@@ -4,6 +4,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { authEnv, basicAuth, createGitSync, GitSyncError } from './gitSync';
+import { workspaceChanges } from './gitChanges';
+import { workspaceSync } from './repos';
+import { readPolicy, writePolicy } from './syncPolicy';
+import type { SyncPolicy } from '../shared/syncPolicy';
 
 // Integration tests: a temp bare repo acting as the remote, and two clones (A, B)
 // acting as two machines syncing the same notes folder.
@@ -407,5 +411,127 @@ describe('auth header env', () => {
 		const sync = createGitSync(a, { getAuthHeader: () => null });
 		write(a, 'x.md', '# X\n');
 		expect(await sync.push()).toEqual({ status: 'ok', sent: true });
+	});
+});
+
+describe('with a sync policy', () => {
+	const policy = (
+		fallback: 'ai' | 'private',
+		folders: Record<string, 'ai' | 'private' | 'device'> = {}
+	): SyncPolicy => ({ schema: 1, default: fallback, folders });
+	const sync = (dir: string, p: SyncPolicy | null) => createGitSync(dir, { policy: async () => p });
+	const remoteFiles = () =>
+		git(tmp, '--git-dir', bare, 'ls-tree', '-r', '-z', '--name-only', 'main')
+			.split('\0')
+			.filter(Boolean)
+			.sort();
+	/** Every path any commit on the remote ever had. */
+	const everSent = () =>
+		git(tmp, '--git-dir', bare, 'log', '-m', '--format=', '--name-only', '-z', 'main');
+	const put = (dir: string, file: string, body: string) => {
+		fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+		write(dir, file, body);
+	};
+
+	it('never sends what is not for git, whatever the name', async () => {
+		const p = policy('ai', { Health: 'private', 'Health/Shared': 'ai', صحة: 'device' });
+		const secret = ['Health/a b.md', 'Health/-x.md', 'Health/*.md', 'Health/"q".md', 'صحة/سر.md'];
+		for (const f of [...secret, '.fr5a_trash/Health/old.md', '.fr5a/maps/m.canvas'])
+			put(a, f, 'SECRET');
+		for (const f of ['Health/Shared/ok.md', 'ملاحظة.md', '-dash.md', 'star*.md']) put(a, f, 'ok');
+		expect(await sync(a, p).push()).toEqual({ status: 'ok', sent: true });
+		expect(remoteFiles()).toEqual(
+			['-dash.md', 'Health/Shared/ok.md', 'note.md', 'star*.md', 'ملاحظة.md'].sort()
+		);
+		for (const f of secret) expect(read(a, f)).toBe('SECRET');
+		expect(await sync(a, p).push()).toEqual({ status: 'ok', sent: false });
+	});
+
+	it('sends only the folders it may when the rest is private', async () => {
+		put(a, 'Work/x.md', 'x');
+		put(a, 'diary.md', 'd');
+		await sync(a, policy('private', { Work: 'ai', 'note.md': 'ai' })).push();
+		expect(remoteFiles()).toEqual(['Work/x.md', 'note.md']);
+	});
+
+	it('a folder that turns private leaves the remote and stays on every device', async () => {
+		put(a, 'Health/a.md', 'one');
+		await sync(a, null).push();
+		await sync(b, null).pull();
+		const p = policy('ai', { Health: 'private' });
+		write(a, 'Health/a.md', 'two, private now');
+		await sync(a, p).push();
+		expect(remoteFiles()).toEqual(['note.md']);
+		expect(await sync(b, p).push()).toMatchObject({ status: 'ok' });
+		expect(read(a, 'Health/a.md')).toBe('two, private now');
+		expect(read(b, 'Health/a.md')).toBe('one');
+		expect(remoteFiles()).toEqual(['note.md']);
+		expect(git(tmp, '--git-dir', bare, 'log', '-p', 'main')).not.toContain('two, private now');
+	});
+
+	it('an edit the other device sent before it knew is no conflict and changes nothing here', async () => {
+		put(a, 'Health/a.md', 'one\n');
+		await sync(a, null).push();
+		await sync(b, null).pull();
+		write(a, 'Health/a.md', 'late edit\n');
+		put(a, 'Health/new.md', 'new\n');
+		write(a, 'note.md', 'from A\n');
+		await sync(a, null).push();
+		write(b, 'Health/a.md', 'mine\n');
+		put(b, 'Health/new.md', 'mine too\n');
+		const p = policy('ai', { Health: 'private' });
+		expect(await sync(b, p).push({ quiet: true })).toEqual({ status: 'ok', sent: true });
+		expect(read(b, 'Health/a.md')).toBe('mine\n');
+		expect(read(b, 'Health/new.md')).toBe('mine too\n');
+		expect(read(b, 'note.md')).toBe('from A\n');
+		expect(remoteFiles()).toEqual(['note.md']);
+		expect(status(b)).toBe('?? Health/\n');
+	});
+
+	it('what was committed but not sent before the folder turned private never leaves', async () => {
+		put(a, 'Health/a.md', 'SECRET');
+		await sync(a, null).pull(); // commits it
+		write(a, 'note.md', 'x');
+		await sync(a, policy('ai', { Health: 'private' })).push();
+		expect(everSent()).not.toContain('Health');
+	});
+
+	it('refuses a commit made by hand that holds a private file', async () => {
+		put(a, 'Health/a.md', 'SECRET');
+		git(a, 'add', '-A');
+		git(a, 'commit', '--quiet', '-m', 'by hand');
+		const before = git(tmp, '--git-dir', bare, 'rev-parse', 'main');
+		await expect(sync(a, policy('ai', { Health: 'private' })).push()).rejects.toThrow(
+			'"Health/a.md" is private and was not sent.'
+		);
+		expect(git(tmp, '--git-dir', bare, 'rev-parse', 'main')).toBe(before);
+		expect(read(a, 'Health/a.md')).toBe('SECRET');
+	});
+
+	it('a folder opened to AI again is sent', async () => {
+		put(a, 'Health/a.md', 'x');
+		await sync(a, policy('ai', { Health: 'private' })).push();
+		await sync(a, policy('ai')).push();
+		expect(remoteFiles()).toContain('Health/a.md');
+	});
+
+	it('is kept in the git dir; a damaged one stops every sync', async () => {
+		const p = policy('ai', { Health: 'private' });
+		expect(await readPolicy(a)).toBeNull();
+		await writePolicy(a, p);
+		expect(await readPolicy(a)).toEqual(p);
+		expect(status(a)).toBe('');
+		await expect(writePolicy(a, { schema: 9 })).rejects.toThrow('Not a valid sync policy.');
+		put(a, 'Health/a.md', 'x');
+		expect((await workspaceChanges(a, []))?.map((c) => c.path)).toEqual([]);
+		await (await workspaceSync(a)).sync();
+		expect(remoteFiles()).toEqual(['note.md']);
+		fs.writeFileSync(path.join(a, '.git/fr5a-policy.json'), '{"schema":1');
+		await expect((await workspaceSync(a)).sync()).rejects.toThrow(
+			'The sync settings of this folder are damaged.'
+		);
+		expect(remoteFiles()).toEqual(['note.md']);
+		await writePolicy(a, null);
+		expect(await readPolicy(a)).toBeNull();
 	});
 });

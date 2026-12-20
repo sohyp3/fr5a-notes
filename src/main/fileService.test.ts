@@ -1,4 +1,16 @@
-import { mkdtemp, mkdir, readFile, rm, stat, utimes, writeFile, access } from 'node:fs/promises';
+import {
+	access,
+	chmod,
+	mkdir,
+	mkdtemp,
+	readdir,
+	readFile,
+	rm,
+	stat,
+	symlink,
+	utimes,
+	writeFile
+} from 'node:fs/promises';
 import { promises as fsp } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -325,5 +337,118 @@ describe('FileService app files under .fr5a/', () => {
 		await expect(svc.migrateStorage(plan)).rejects.toThrow(/move AI chats\/old\.md.*EXDEV/);
 		r.mockRestore();
 		await untouched();
+	});
+});
+
+describe('FileService files as bytes', () => {
+	const HEALTH = { schema: 1, default: 'ai', folders: { Health: 'private' } } as const;
+	let root: string;
+	let outside: string;
+	let svc: FileService;
+	let notes: Map<string, NoteMeta>;
+	const paths = async (mode: 'ai' | 'private' | 'device') =>
+		(await svc.listFilesOf(mode, HEALTH)).map((f) => f.path).sort();
+
+	beforeEach(async () => {
+		root = await mkdtemp(path.join(tmpdir(), 'fr5a-fs-'));
+		outside = await mkdtemp(path.join(tmpdir(), 'fr5a-out-'));
+		const mem = memIndex();
+		notes = mem.notes;
+		svc = new FileService(root, mem.index, () => {});
+	});
+	afterEach(async () => {
+		await rm(root, { recursive: true, force: true });
+		await rm(outside, { recursive: true, force: true });
+	});
+
+	it('lists by mode, without git, links, nested repos and half-written files', async () => {
+		for (const f of [
+			'a.md',
+			'Health/a.md',
+			'Health/x.png',
+			'Health/.DS_Store',
+			'Health/node_modules/x.md',
+			'Health/repo/.git/HEAD',
+			'Health/repo/n.md',
+			'.git/HEAD',
+			'.fr5a/maps/M.canvas',
+			'.fr5a/sessions/device/s.md',
+			'.fr5a/sessions/device/.incoming-1',
+			'.fr5a_trash/Health/old.md'
+		]) {
+			await mkdir(path.dirname(path.join(root, f)), { recursive: true });
+			await writeFile(path.join(root, f), 'x');
+		}
+		await symlink(outside, path.join(root, 'Health/link'));
+		expect(await paths('private')).toEqual([
+			'.fr5a/maps/M.canvas',
+			'.fr5a_trash/Health/old.md',
+			'Health/a.md',
+			'Health/x.png'
+		]);
+		expect(await paths('device')).toEqual(['.fr5a/sessions/device/s.md']);
+		expect(await paths('ai')).toEqual(['a.md']);
+	});
+
+	it('rejects when a folder can’t be read', async () => {
+		await mkdir(path.join(root, 'Health/deep'), { recursive: true });
+		await chmod(path.join(root, 'Health/deep'), 0);
+		await expect(svc.listFilesOf('private', HEALTH)).rejects.toThrow(/EACCES/);
+		await chmod(path.join(root, 'Health/deep'), 0o700);
+	});
+
+	it('writes whole files with their time, indexes notes, and reads them back', async () => {
+		const image = new Uint8Array(5_000_000).map((_, i) => (i * 31) & 255);
+		await svc.writeBytes('Health/new/x.png', image, 1_600_000_000_000);
+		expect(Buffer.from((await svc.readBytes('Health/new/x.png'))!).equals(image)).toBe(true);
+		expect((await stat(path.join(root, 'Health/new/x.png'))).mtimeMs).toBe(1_600_000_000_000);
+		await svc.writeBytes('Health/n.md', new TextEncoder().encode('# From afar\r\n'), 5000);
+		expect(notes.get('Health/n.md')).toMatchObject({ title: 'From afar', mtime: 5000 });
+		expect(await readdir(path.join(root, '.fr5a/sessions/device'))).toEqual([]);
+		expect(await svc.readBytes('nope.md')).toBeNull();
+	});
+
+	it('removes a file and the folders that leaves empty', async () => {
+		await svc.writeBytes('Health/a/b/n.md', new Uint8Array(1), 1);
+		await svc.writeBytes('Health/keep.md', new Uint8Array(1), 1);
+		await svc.removeFile('Health/a/b/n.md');
+		expect(await readdir(path.join(root, 'Health'))).toEqual(['keep.md']);
+		expect(notes.has('Health/a/b/n.md')).toBe(false);
+		await svc.removeFile('Health/a/b/n.md'); // gone already
+	});
+
+	it('finds a name spelled the Mac way', async () => {
+		await writeFile(path.join(root, 'é.md'.normalize('NFD')), 'x');
+		const [file] = await svc.listFilesOf('ai', null);
+		expect(file.path).toBe('é.md'.normalize('NFC'));
+		await svc.writeBytes(file.path, new TextEncoder().encode('y'), 1);
+		expect(Buffer.from((await svc.readBytes(file.path))!).toString()).toBe('y');
+		expect((await readdir(root)).filter((n) => n.endsWith('.md'))).toHaveLength(1);
+	});
+
+	it('refuses anything outside the notes', async () => {
+		await writeFile(path.join(outside, 'secret.md'), 'secret');
+		await symlink(outside, path.join(root, 'out'));
+		await symlink(path.join(outside, 'secret.md'), path.join(root, 'link.md'));
+		await mkdir(path.join(root, 'repo/.git'), { recursive: true });
+		for (const p of [
+			'../x',
+			'a/../../x',
+			'/etc/passwd',
+			'C:/x',
+			'.git/config',
+			'a/.GIT/config',
+			'a\\b.md',
+			'a\0.md',
+			'',
+			'out/secret.md',
+			'link.md',
+			'repo/n.md'
+		]) {
+			await expect(svc.readBytes(p), p).rejects.toThrow(/Not a file/);
+			await expect(svc.writeBytes(p, new Uint8Array(1), 1), p).rejects.toThrow(/Not a file/);
+			await expect(svc.removeFile(p), p).rejects.toThrow(/Not a file/);
+		}
+		expect(await readFile(path.join(outside, 'secret.md'), 'utf8')).toBe('secret');
 	});
 });

@@ -334,6 +334,35 @@ describe('trusted extension registry', () => {
 		offB();
 		offC();
 	});
+	it('lets extensions hold back a sync, a move, paths and images', async () => {
+		const r = new ExtensionRegistry();
+		const seen: string[] = [];
+		r.register({ id: 'plain' });
+		expect(await r.noteMoving('a.md', 'b.md')).toBe(true);
+		expect(r.imageFolder('x')).toBeUndefined();
+		r.register({
+			id: 'guard',
+			beforeSync: async (quiet) => {
+				if (quiet) throw new Error('Not now.');
+			},
+			noteMoving: async (_from, to) => to !== 'no.md',
+			folderMoving: async (from, to) => void seen.push(`${from}>${to}`),
+			aiBlocksPath: (p) => p.startsWith('Secret/'),
+			imageFolder: (dir) => (dir === 'bad' ? '../out' : '.fr5a/assets/private'),
+			folderMenu: () => [{ label: 'Mine', action: () => {} }],
+			folderBadge: (p) => (p === 'Secret' ? { icon: 'lock', label: 'Secret' } : undefined)
+		});
+		await expect(r.beforeSync(true)).rejects.toThrow('Not now.');
+		await r.beforeSync(false);
+		expect(await r.noteMoving('a.md', 'no.md')).toBe(false);
+		await r.folderMoving('a', 'b');
+		expect(seen).toEqual(['a>b']);
+		expect([r.aiBlocksPath('Secret/a.md'), r.aiBlocksPath('a.md')]).toEqual([true, false]);
+		expect(r.imageFolder('x')).toBe('.fr5a/assets/private');
+		expect(r.imageFolder('bad')).toBeUndefined();
+		expect(r.folderMenu('x').map((i) => i.label)).toEqual(['Mine']);
+		expect(r.folderBadge('Secret')?.label).toBe('Secret');
+	});
 	it('adds extension tasks through existing skill tool restrictions', () => {
 		const unregister = extensions.register({
 			id: 'test-tools',

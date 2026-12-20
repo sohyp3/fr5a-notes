@@ -10,6 +10,8 @@ import { isAppNotePath } from '../shared/paths';
 import type { StoragePlan } from '../shared/storageMigration';
 import { buildTagTree } from './tags';
 import { registerSyncHandlers, SYNC_TOKEN } from './syncIpc';
+import { readPolicy } from './syncPolicy';
+import type { SyncMode } from '../shared/syncPolicy';
 import { createHttp } from './http';
 import { createSecrets } from './secrets';
 import { createSpaces, FOLDER_TAKEN, type SpacesSchema } from './spaces';
@@ -500,6 +502,18 @@ function registerIpc(extStore: ExtensionStore): void {
 		return fileService.saveAsset(rel, data);
 	});
 	ipc.handle(Channels.assetList, (_e, dir: string) => fileService?.listImages(dir) ?? []);
+	const files = () => {
+		if (!fileService) throw new Error('No workspace open');
+		return fileService;
+	};
+	ipc.handle(Channels.filesOf, async (_e, mode: SyncMode) =>
+		files().listFilesOf(mode, await readPolicy(files().root))
+	);
+	ipc.handle(Channels.fileRead, (_e, rel: string) => files().readBytes(rel));
+	ipc.handle(Channels.fileWrite, (_e, rel: string, data: Uint8Array, mtime: number) =>
+		files().writeBytes(rel, data, mtime)
+	);
+	ipc.handle(Channels.fileRemove, (_e, rel: string) => files().removeFile(rel));
 	ipc.handle(Channels.storageMigrate, (_e, plan: StoragePlan) => {
 		if (!fileService) throw new Error('No workspace open');
 		return fileService.migrateStorage(plan);

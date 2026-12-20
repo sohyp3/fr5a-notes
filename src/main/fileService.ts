@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import chokidar, { type FSWatcher } from 'chokidar';
@@ -23,6 +24,25 @@ import { isEncryptedNote } from '../shared/encrypted';
 import { markdownBody } from '../shared/frontmatter';
 import type { StoragePlan, StorageResult } from '../shared/storageMigration';
 import { applyStorageMigration } from './storageMigration';
+import {
+	filePathError,
+	INCOMING,
+	INCOMING_DIR,
+	modeOf,
+	neverSynced,
+	type SyncFile,
+	type SyncMode,
+	type SyncPolicy
+} from '../shared/syncPolicy';
+
+const missing = (err: unknown) =>
+	['ENOENT', 'ENOTDIR'].includes((err as NodeJS.ErrnoException)?.code ?? '');
+/** What's at `p` itself (a link isn't followed), or null. */
+const lstat = (p: string) =>
+	fs.lstat(p).catch((err) => {
+		if (missing(err)) return null;
+		throw err;
+	});
 
 /** Hidden folder (at the workspace root) that holds soft-deleted notes. */
 const TRASH_DIR = '.fr5a_trash';
@@ -269,6 +289,98 @@ export class FileService {
 			.map((f) => this.relId(f))
 			.filter((id) => isAssetPathAllowed(id))
 			.sort();
+	}
+
+	/** Every file of sync mode `mode`; rejects when a folder can't be read (see `PlatformApi`). */
+	async listFilesOf(mode: SyncMode, policy: SyncPolicy | null): Promise<SyncFile[]> {
+		const out: SyncFile[] = [];
+		const walk = async (dir: string, rel: string): Promise<void> => {
+			const entries = await fs.readdir(dir, { withFileTypes: true });
+			// A nested repo is synced by itself.
+			if (rel && entries.some((e) => e.name === '.git')) return;
+			for (const entry of entries) {
+				if (neverSynced(entry.name)) continue;
+				const abs = path.join(dir, entry.name);
+				const id = `${rel}${entry.name.normalize('NFC')}`;
+				if (entry.isDirectory()) await walk(abs, `${id}/`);
+				else if (entry.isFile() && !id.startsWith(INCOMING) && modeOf(policy, id) === mode) {
+					const info = await lstat(abs);
+					// Gone since the folder was read: deleted, not unreadable.
+					if (info) out.push({ path: id, mtime: info.mtimeMs, size: info.size });
+				}
+			}
+		};
+		await walk(this.root, '');
+		return out;
+	}
+
+	/**
+	 * Where file `rel` is (or would be) on disk, refusing anything outside the notes: `..`, git's
+	 * files, a link anywhere on the way, a nested repo. Finds names macOS spells its own way (NFD).
+	 */
+	private async filePath(rel: string): Promise<string> {
+		const err = filePathError(rel);
+		if (err) throw new Error(err);
+		const refuse = () => new Error(`Not a file of your notes: ${rel}`);
+		let at = this.root;
+		const parts = rel.split('/');
+		for (const [i, part] of parts.entries()) {
+			let next = path.join(at, part);
+			let info = await lstat(next);
+			if (!info) {
+				const other = path.join(at, part.normalize('NFD'));
+				info = await lstat(other);
+				if (info) next = other;
+			}
+			at = next;
+			if (!info) continue;
+			const last = i === parts.length - 1;
+			if (info.isSymbolicLink() || (last ? !info.isFile() : !info.isDirectory())) throw refuse();
+			if (!last && (await lstat(path.join(at, '.git')))) throw refuse();
+		}
+		return at;
+	}
+
+	async readBytes(rel: string): Promise<Uint8Array | null> {
+		const file = await this.filePath(rel);
+		return fs.readFile(file).catch((err) => {
+			if (missing(err)) return null;
+			throw err;
+		});
+	}
+
+	/** Through a temporary file, so a crash never leaves half a note. The watcher re-indexes. */
+	async writeBytes(rel: string, data: Uint8Array, mtime: number): Promise<void> {
+		const target = await this.filePath(rel);
+		const tmp = await this.filePath(`${INCOMING}${randomBytes(8).toString('hex')}`);
+		await fs.mkdir(path.join(this.root, INCOMING_DIR), { recursive: true });
+		try {
+			await fs.writeFile(tmp, data);
+			await fs.utimes(tmp, new Date(), new Date(mtime));
+			await fs.mkdir(path.dirname(target), { recursive: true });
+			await fs.rename(tmp, target);
+		} catch (err) {
+			await fs.rm(tmp, { force: true });
+			throw err;
+		}
+		await this.filesChanged(target);
+	}
+
+	async removeFile(rel: string): Promise<void> {
+		const target = await this.filePath(rel);
+		await fs.rm(target, { force: true });
+		for (let dir = path.dirname(target); dir !== this.root; dir = path.dirname(dir))
+			try {
+				await fs.rmdir(dir);
+			} catch {
+				break; // not empty
+			}
+		await this.filesChanged(target);
+	}
+
+	private async filesChanged(abs: string): Promise<void> {
+		if (this.isNote(abs) && isScannedPath(this.relId(abs))) await this.indexFile(abs);
+		this.scheduleChange();
 	}
 
 	/**
