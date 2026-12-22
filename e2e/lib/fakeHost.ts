@@ -241,6 +241,11 @@ function fakeHostScript(): void {
 	if (seed?.state) Object.assign(state, seed.state);
 	if (seed?.secrets) Object.assign(secrets, seed.secrets);
 
+	/** With spaces, opening one reloads the page: what belongs to the device is still there. */
+	const DEVICE_KEY = 'fakeDeviceSecrets';
+	const deviceSecrets = (): Record<string, string | null> =>
+		JSON.parse(sessionStorage.getItem(DEVICE_KEY) ?? '{}');
+
 	const ok = async () => ({ ok: true, result: { status: 'ok' } });
 	const stashes: {
 		repo: string;
@@ -386,8 +391,11 @@ function fakeHostScript(): void {
 			return { status: 200, headers: {}, body: '' };
 		},
 		httpAbort: async () => {},
-		getSecret: async (name: string) => secrets[name] ?? null,
-		setSecret: async (name: string, value: string | null) => {
+		getSecret: async (name: string, opts?: { device?: boolean }) =>
+			(opts?.device && deviceSecrets()[name]) || (secrets[name] ?? null),
+		setSecret: async (name: string, value: string | null, opts?: { device?: boolean }) => {
+			if (opts?.device && win.__fakeSpaces)
+				sessionStorage.setItem(DEVICE_KEY, JSON.stringify({ ...deviceSecrets(), [name]: value }));
 			if (value) secrets[name] = value;
 			else delete secrets[name];
 		},
