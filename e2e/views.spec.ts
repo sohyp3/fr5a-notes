@@ -304,8 +304,11 @@ for (const kind of ['phone', 'desktop'] as const) {
 		await settings.getByRole('button', { name: /Mounted section/ }).click();
 		await expect(settings.locator('.ext-mount')).toContainText('mounted settings');
 		// Back to the page it's listed on, and on a phone to the pages.
-		await page.getByRole('button', { name: 'Back', exact: true }).click();
-		if (kind === 'phone') await page.getByRole('button', { name: 'Back', exact: true }).click();
+		const back = page.getByRole('button', { name: 'Back', exact: true });
+		if (kind === 'phone') {
+			await back.click();
+			await back.click();
+		} else await page.getByRole('button', { name: 'Back to Extensions' }).click();
 		await openSection(page, 'Folders & storage');
 		await expect(settings).not.toContainText('Work');
 		expect(

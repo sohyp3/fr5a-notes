@@ -23,15 +23,15 @@ const ON: Record<string, SettingsPage> = {
 	Encryption: 'Sync & privacy',
 	'Other repositories': 'Sync & privacy'
 };
-/** Rows of their page: they open alone. */
-const ROWS = [
-	'Toolbar',
-	'Links & maps',
-	'Folders & storage',
-	'Shortcuts',
-	'Encryption',
-	'Other repositories'
-];
+/** Rows of their page, which open alone, by their section's id. */
+const ROWS: Record<string, string> = {
+	Toolbar: 'toolbar',
+	'Links & maps': 'linkedNotes',
+	'Folders & storage': 'files',
+	Shortcuts: 'shortcuts',
+	Encryption: 'encryption',
+	'Other repositories': 'repos'
+};
 
 /** With Settings open: go to a page, or to a section on one, by the name it shows. */
 export async function openSection(page: Page, name: string): Promise<void> {
@@ -41,11 +41,14 @@ export async function openSection(page: Page, name: string): Promise<void> {
 		.getByRole('navigation', { name: 'Settings sections' })
 		.getByRole('button', { name: new RegExp(`^${top}`) })
 		.click();
-	if (!ROWS.includes(name)) return;
-	await page
-		.locator('.view-overlay .settings .pane-body')
-		.getByRole('button', { name: new RegExp(`^${name}`) })
-		.click();
+	if (!ROWS[name]) return;
+	const pane = page.locator('.view-overlay .settings .pane-body');
+	const row = pane.getByRole('button', { name: new RegExp(`^${name}`) });
+	const section = pane.locator(`[data-section="${ROWS[name]}"]`);
+	await expect(row.or(section)).toBeVisible();
+	// With nothing else on its page (a host that can't sync), it shows there.
+	if (!(await section.isVisible())) await row.click();
+	await expect(section).toBeVisible();
 }
 
 /** Leave Settings from wherever it is (its Back has a test of its own). */

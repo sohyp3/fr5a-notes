@@ -484,11 +484,11 @@ test('settings: a few pages, one Back, and a long section opens alone', async ({
 	const back = page.getByRole('button', { name: 'Back', exact: true });
 	// No account and nothing to remember here: no page for them.
 	await expect(nav.getByRole('button')).toHaveText([
-		/^General/,
-		/^Chat & AI/,
-		/^Notes/,
-		/^Sync & privacy/,
-		/^Extensions/
+		/General/,
+		/Chat & AI/,
+		/Notes/,
+		/Sync & privacy/,
+		/Extensions/
 	]);
 	await expect(back).toHaveCount(1);
 

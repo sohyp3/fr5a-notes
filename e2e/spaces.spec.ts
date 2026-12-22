@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { installFakeApi } from './fakeApi';
+import { openSection } from './settingsHelpers';
 
 /** What the open app shows of spaces (docs/extensions.md); only extensions switch them. */
 
@@ -41,6 +42,7 @@ test('a folder another space uses: the reason shows and nothing closes', async (
 	});
 	await page.goto('/');
 	await page.keyboard.press('Control+,');
+	await openSection(page, 'Folders & storage');
 	await page.getByRole('button', { name: 'Change…' }).click();
 	await expect(
 		page.getByText('Another account on this computer uses this folder. Pick a different one.')
