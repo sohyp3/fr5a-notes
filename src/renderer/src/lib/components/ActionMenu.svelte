@@ -10,10 +10,14 @@
 		selected?: boolean;
 		/** Small text after the label (shortcut, state). */
 		hint?: string;
+		/** A line under the label: what choosing it means. */
+		desc?: string;
 		danger?: boolean;
 		disabled?: boolean;
 		/** Draw a divider above this item. */
 		divider?: boolean;
+		/** A small heading above this item: it begins a group. */
+		heading?: string;
 		action(): void;
 	}
 </script>
@@ -121,8 +125,9 @@
 		if (el && !el.contains(t) && !trigger?.contains(t)) onclose();
 	}
 
-	function wheel(): void {
-		if (!sheet && !leaving) onclose();
+	function wheel(e: WheelEvent): void {
+		// Its own scroll, when it's too long for the window, isn't the page moving under it.
+		if (!sheet && !leaving && !el?.contains(e.target as Node)) onclose();
 	}
 
 	/**
@@ -156,10 +161,12 @@
 />
 
 {#snippet rows()}
-	{#each items as item (item.label)}
+	<!-- By place: two folders in a menu may have the same name. -->
+	{#each items as item, i (i)}
 		{#if item.divider}<div class="sep" role="separator"></div>{/if}
+		{#if item.heading}<div class="heading" role="presentation">{item.heading}</div>{/if}
 		<button
-			class={['item', { danger: item.danger }]}
+			class={['item', { danger: item.danger, tall: item.desc }]}
 			role={item.selected !== undefined ? 'menuitemradio' : 'menuitem'}
 			aria-checked={item.selected !== undefined ? item.selected : undefined}
 			disabled={item.disabled}
@@ -168,7 +175,9 @@
 			{#if item.swatch}<span class="swatch" style:background-color={item.swatch} aria-hidden="true"
 				></span>
 			{:else if item.icon}<Icon name={item.icon} size={sheet ? 18 : 15} stroke={1.7} />{/if}
-			<span class="lbl">{item.label}</span>
+			<span class="lbl"
+				>{item.label}{#if item.desc}<small>{item.desc}</small>{/if}</span
+			>
 			{#if item.selected}<Icon name="on" size={15} stroke={2} />{/if}
 			{#if item.hint}<span class="hint">{item.hint}</span>{/if}
 		</button>
@@ -231,8 +240,13 @@
 	.menu {
 		position: fixed;
 		z-index: 120;
+		box-sizing: border-box;
 		min-width: 190px;
 		max-width: min(320px, calc(100% - 16px));
+		/* Never past the window: a long list scrolls. */
+		max-height: calc(100vh - 16px);
+		overflow-y: auto;
+		overscroll-behavior: contain;
 		padding: 5px;
 		border-radius: 11px;
 		background: var(--bg-elevated);
@@ -302,6 +316,24 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
+	.lbl small {
+		display: block;
+		margin-top: 1px;
+		font-size: 12px;
+		font-weight: 400;
+		line-height: 1.35;
+		white-space: normal;
+		color: var(--text-muted);
+	}
+	.item.tall {
+		padding-block: 6px;
+	}
+	.heading {
+		padding: 8px 10px 3px;
+		font-size: 12px;
+		font-weight: 600;
+		color: var(--text-muted);
+	}
 	.hint {
 		font-size: 11px;
 		color: var(--text-faint);
@@ -365,6 +397,16 @@
 		gap: 14px;
 		padding: 0 14px;
 		border-radius: 12px;
+	}
+	.sheet .item.tall {
+		padding-block: 9px;
+	}
+	.sheet .lbl small {
+		font-size: 13.5px;
+	}
+	.sheet .heading {
+		padding: 10px 14px 4px;
+		font-size: 13px;
 	}
 	.cancel {
 		width: 100%;
