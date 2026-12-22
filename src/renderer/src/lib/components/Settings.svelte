@@ -221,7 +221,9 @@
 		display: flex;
 		align-items: center;
 		gap: 6px;
-		min-height: var(--btn-h);
+		/* As tall with a way back in it as without. */
+		min-height: calc(var(--btn-h) + 26px);
+		box-sizing: border-box;
 		margin-bottom: 8px;
 		padding: 18px 0 8px;
 		background: var(--bg-editor);

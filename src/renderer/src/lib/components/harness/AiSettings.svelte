@@ -1090,7 +1090,7 @@
 
 	<section class="st group">
 		<h3>Limits</h3>
-		<div class="row">
+		<div class="row wrap">
 			<label class="label" for="chats-folder">
 				<span class="name">Saved chats folder</span>
 				<span class="desc"

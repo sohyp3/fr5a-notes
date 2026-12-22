@@ -66,13 +66,7 @@ function builtin(on: SettingsFor): SettingsEntry[] {
 		at('general', 'general', 'General', 'settings'),
 		at('general', 'appearance', 'Look', 'sun'),
 		at('general', 'updates', 'Updates', 'sync'),
-		at(
-			'chat',
-			'ai',
-			'Your own AI key',
-			'key',
-			row('Your own providers, web search, skills, limits')
-		),
+		at('chat', 'ai', 'Your own AI key', 'key', row('Providers, web search, skills, limits')),
 		...(on.ai
 			? [
 					at('chat', 'webSearch', 'Web search', 'search', { within: 'ai' }),
@@ -81,20 +75,8 @@ function builtin(on: SettingsFor): SettingsEntry[] {
 			: []),
 		at('notes', 'editor', 'Editor', 'edit'),
 		at('notes', 'fonts', 'Fonts', 'heading'),
-		at(
-			'notes',
-			'toolbar',
-			'Toolbar',
-			'toolbar',
-			row('Which buttons are in the bar, which in its menu')
-		),
-		at(
-			'notes',
-			'linkedNotes',
-			'Links & maps',
-			'graph',
-			row('Links between notes, the graph, mind maps')
-		),
+		at('notes', 'toolbar', 'Toolbar', 'toolbar', row('Buttons in the bar or in its menu')),
+		at('notes', 'linkedNotes', 'Links & maps', 'graph', row('Note links, the graph, mind maps')),
 		at(
 			'notes',
 			'files',
