@@ -1,7 +1,7 @@
 <script lang="ts" module>
 	import type { IconName } from '../icons';
 
-	/** An insert action (Settings → Toolbar): a button of the toolbar, or a row of its Insert menu. */
+	/** An insert action (Settings → Notes → Toolbar): a button of the toolbar, or a row of its Insert menu. */
 	export interface ToolAction {
 		label: string;
 		icon: IconName;
@@ -94,7 +94,7 @@
 		on?: boolean;
 	}
 
-	/** Formatting; Settings → Toolbar keeps each a button or moves it into ⋯. */
+	/** Formatting; Settings → Notes → Toolbar keeps each a button or moves it into ⋯. */
 	const formats: (Action & { id: FormatItem })[] = [
 		{ id: 'bold', label: 'Bold', icon: 'bold', do: () => run(wrap('**')) },
 		{ id: 'heading', label: 'Heading', icon: 'heading', do: () => run(cycleHeading) },

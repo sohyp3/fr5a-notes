@@ -110,7 +110,7 @@ export class Vault {
 	/** Encrypt note text with the public key (no unlock needed). */
 	async encrypt(plain: string): Promise<string> {
 		if (!this.#public)
-			throw new Error('Set up an encryption key first (Settings → Advanced → Encryption).');
+			throw new Error('Set up an encryption key first (Settings → Sync & privacy → Encryption).');
 		return pgp.encryptNote(plain, this.#public);
 	}
 

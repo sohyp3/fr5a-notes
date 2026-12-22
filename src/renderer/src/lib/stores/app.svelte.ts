@@ -44,12 +44,17 @@ import {
 } from '../../../../shared/paths';
 import type { Layout } from '../layout';
 import { spotOf, type BarItem, type BarPlacement, type BarSpot } from '../noteBar';
-import { settingsPages, type SettingsEntry, type SettingsPageEntry } from '../settingsNav';
+import {
+	settingsAt,
+	settingsPages,
+	type SettingsEntry,
+	type SettingsPageEntry
+} from '../settingsNav';
 import { resolveNoteHref } from '../linkedNotes';
 import type { Editor } from '@tiptap/core';
 import type { MenuItem } from '../components/ActionMenu.svelte';
 import type { Vault } from '../vault/vault.svelte';
-import { LIST_PAGES, type SettingsSection } from '../settingsSections';
+import type { SettingsSection } from '../settingsSections';
 import { createSubscriber } from 'svelte/reactivity';
 import { buildTagTree } from '../../../../main/tags';
 import {
@@ -187,7 +192,7 @@ export interface Settings {
 	tabs: boolean;
 	/** Most tabs open at once; past it a note opens in the current tab (0 = no limit). */
 	maxTabs: number;
-	/** Note toolbar buttons moved to / from their menu (Settings → Toolbar, `noteBar.ts`). */
+	/** Note toolbar buttons moved to / from their menu (Settings → Notes → Toolbar, `noteBar.ts`). */
 	bar: BarPlacement;
 	/** Encrypted notes. Off: no crypto code loaded, no key in memory, no buttons. */
 	encryption: boolean;
@@ -202,7 +207,7 @@ export interface Settings {
 	aiReadsEncrypted: boolean;
 	/**
 	 * Folders kept out of the sidebar, All Notes, tags and search (e.g. saved AI
-	 * chats). Still on disk and synced; opened from Settings → General. Not the
+	 * chats). Still on disk and synced; opened from Settings → Notes → Folders & storage. Not the
 	 * same as "hidden from cloud AI".
 	 */
 	hiddenFolders: string[];
@@ -281,7 +286,7 @@ class AppState {
 	/** Encryption (key, lock, note I/O wrapper) while switched on; null when off. */
 	vault = $state.raw<Vault | null>(null);
 	/**
-	 * Open note tabs (Settings → Editor; empty while off): note ids, and null
+	 * Open note tabs (Settings → Notes → Editor; empty while off): note ids, and null
 	 * for the draft. The open note is the current tab; see `placeTab`.
 	 */
 	tabs = $state<(string | null)[]>([]);
@@ -420,16 +425,9 @@ class AppState {
 		return settingsPages(extensions.settingsSections(), { ai: this.settings.ai });
 	}
 
-	/** Where Settings is: a page, and the one section open on a page that lists them. */
+	/** Where Settings is: a page, and the section open alone, if one is. */
 	get settingsAt(): { page: SettingsPageEntry; section: SettingsEntry | null } {
-		const id = this.settingsSection;
-		const pages = this.settingsPages;
-		const page =
-			pages.find((p) => p.id === id) ??
-			pages.find((p) => p.sections.some((s) => s.id === id)) ??
-			pages[0];
-		const section = LIST_PAGES.includes(page.id) && page.id !== id;
-		return { page, section: (section && page.sections.find((s) => s.id === id)) || null };
+		return settingsAt(this.settingsPages, this.settingsSection);
 	}
 
 	get settingsTitle(): string {
@@ -686,7 +684,7 @@ class AppState {
 				.flatMap((n) => n.tags.map((tag) => ({ tag, noteId: n.id })))
 		);
 	});
-	/** The AI may read encrypted notes now: allowed (Settings → Advanced → Encryption) and unlocked. */
+	/** The AI may read encrypted notes now: allowed (Settings → Sync & privacy → Encryption) and unlocked. */
 	aiReadsEncrypted = $derived(!!this.vault?.unlocked && this.settings.aiReadsEncrypted);
 	/** Folders extensions keep out of every AI chat (`host.ai.block`). */
 	aiBlockedFolders = $derived.by((): string[] => {
@@ -1134,7 +1132,7 @@ class AppState {
 		this.placeTab(null, slot);
 	}
 
-	// --- tabs (Settings → Editor) --------------------------------------------------
+	// --- tabs (Settings → Notes → Editor) --------------------------------------------------
 
 	/** The open note's tab, -1 for none. */
 	get tabIndex(): number {
@@ -1835,7 +1833,7 @@ class AppState {
 		const ai = getAiSettings();
 		if (!ai.config.localOnlyFolders.includes(path)) ai.setFolderHidden(path, true);
 		await this.flush();
-		// The root ('', "Everything" in Settings → AI) holds every note.
+		// The root ('', "Everything" in Settings → Chat & AI) holds every note.
 		const notes = path ? this.notesUnder(path) : this.notes.filter((n) => !isCsvPath(n.id));
 		let failed = 0;
 		for (const n of notes) {
@@ -1857,7 +1855,7 @@ class AppState {
 		return !failed;
 	}
 
-	/** Hiding from AI encrypts: without a key, offer to set one up (Settings → Encryption). */
+	/** Hiding from AI encrypts: without a key, offer to set one up (Settings → Sync & privacy → Encryption). */
 	private async askEncryptionSetup(reason: string): Promise<void> {
 		const ok = await this.confirm({
 			title: 'Encryption needed',
@@ -1876,7 +1874,7 @@ class AppState {
 		return this.notes.filter((n) => !n.encrypted && isHidden(n, folders));
 	}
 
-	/** "Encrypt them" (Settings → Encryption): hide + encrypt each plain hidden note. */
+	/** "Encrypt them" (Settings → Sync & privacy → Encryption): hide + encrypt each plain hidden note. */
 	async encryptPlainHidden(): Promise<void> {
 		const ids = this.plainHiddenNotes().map((n) => n.id);
 		let failed = 0;
@@ -2089,7 +2087,7 @@ class AppState {
 
 	/**
 	 * A note made in (or moved into) `folder` is encrypted: every note is
-	 * (Settings → Encryption), or every note of that folder. Needs a key.
+	 * (Settings → Sync & privacy → Encryption), or every note of that folder. Needs a key.
 	 */
 	sealsNew(folder: string): boolean {
 		return !!this.vault?.hasKey && (this.settings.encryptNew || this.folderEncrypted(folder));
@@ -2148,7 +2146,7 @@ class AppState {
 		return this.notes.filter((n) => !n.encrypted && !isCsvPath(n.id));
 	}
 
-	/** "Encrypt all notes" (Settings → Encryption): every note now, and every new one. */
+	/** "Encrypt all notes" (Settings → Sync & privacy → Encryption): every note now, and every new one. */
 	async encryptAllNotes(): Promise<void> {
 		const v = this.vault;
 		if (!v?.hasKey) return;
@@ -2253,7 +2251,7 @@ class AppState {
 			'ok',
 			listed
 				? `“${baseOf(path)}” is back in the sidebar`
-				: `“${baseOf(path)}” hidden. Settings → General shows it again.`
+				: `“${baseOf(path)}” hidden. Settings → Notes → Folders & storage shows it again.`
 		);
 	}
 
@@ -2431,7 +2429,7 @@ class AppState {
 	}
 
 	/**
-	 * Run a storage plan (Settings → Advanced → Folders & storage, `lib/storage.ts`):
+	 * Run a storage plan (Settings → Notes → Folders & storage, `lib/storage.ts`):
 	 * saves wait for it, then moved notes are re-pointed like any move and the
 	 * open note is re-read (its links may have been rewritten).
 	 */
@@ -2604,7 +2602,7 @@ class AppState {
 		this.settingsDrill = true;
 	}
 
-	/** Where a note toolbar button sits on this device (Settings → Toolbar). */
+	/** Where a note toolbar button sits on this device (Settings → Notes → Toolbar). */
 	barSpot(id: BarItem): BarSpot {
 		return spotOf(this.settings.bar, id, this.layout === 'phone', this.touch);
 	}
@@ -3046,7 +3044,7 @@ class AppState {
 		if (this.settings.autoSync[folder] !== undefined) return;
 		const on = await this.confirm({
 			title: 'Sync these notes automatically?',
-			body: 'fr5a commits and sends your edits shortly after you stop typing, and gets new ones every few minutes. You can change this in Settings → Sync.',
+			body: 'fr5a commits and sends your edits shortly after you stop typing, and gets new ones every few minutes. You can change this in Settings → Sync & privacy.',
 			confirm: 'Sync automatically',
 			cancel: 'Not now'
 		});

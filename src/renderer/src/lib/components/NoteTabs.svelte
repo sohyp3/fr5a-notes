@@ -3,7 +3,7 @@
 	import Icon from './Icon.svelte';
 
 	/**
-	 * Note tabs above the editor (Settings → Editor → Tabs); every note opened
+	 * Note tabs above the editor (Settings → Notes → Editor → Tabs); every note opened
 	 * gets one. A click switches, the × or a middle-click closes, + starts a
 	 * new note in a new tab.
 	 */

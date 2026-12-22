@@ -3,8 +3,8 @@
 	import type { Component } from 'svelte';
 	import { getAppState } from '../stores/app.svelte';
 	import { ms } from '../motion';
-	import { LIST_PAGES, type SettingsSection } from '../settingsSections';
-	import type { SettingsEntry } from '../settingsNav';
+	import type { SettingsSection } from '../settingsSections';
+	import { settingsBlocks, type SettingsEntry } from '../settingsNav';
 	import Mounted from '../extensions/Mounted.svelte';
 	import Icon from './Icon.svelte';
 	import SettingsNav from './SettingsNav.svelte';
@@ -15,6 +15,7 @@
 	import EditorSettings from './settings/EditorSettings.svelte';
 	import EncryptionSection from './settings/EncryptionSection.svelte';
 	import FilesSettings from './settings/FilesSettings.svelte';
+	import FontSettings from './settings/FontSettings.svelte';
 	import GeneralSettings from './settings/GeneralSettings.svelte';
 	import LinksSettings from './settings/LinksSettings.svelte';
 	import ShortcutsSettings from './settings/ShortcutsSettings.svelte';
@@ -31,20 +32,9 @@
 	const at = $derived(app.settingsAt);
 	// Phones: a list of pages first, then one page at a time.
 	const showIndex = $derived(phone && !app.settingsDrill);
-	/** A page that opens its sections one at a time. */
-	const lists = $derived(!at.section && LIST_PAGES.includes(at.page.id));
-	/** One of them is open, and the page it came from is a step back. */
+	/** A section open alone, reached from its page: that's a step back. */
 	const up = $derived(!!at.section && !app.settingsDirect);
-	const shown = $derived(
-		at.section
-			? [at.section]
-			: lists
-				? at.page.sections.filter((s) => s.id === at.page.id)
-				: at.page.sections
-	);
-	const rows = $derived(
-		at.page.sections.filter((s) => s.id !== at.page.id && !s.id.startsWith('ext:ext.'))
-	);
+	const blocks = $derived(settingsBlocks(at.page, at.section));
 
 	const BUILTIN: Partial<Record<SettingsSection, Component>> = {
 		general: GeneralSettings,
@@ -53,6 +43,7 @@
 		sync: SyncSection,
 		ai: AiSection,
 		editor: EditorSettings,
+		fonts: FontSettings,
 		toolbar: ToolbarSettings,
 		linkedNotes: LinksSettings,
 		encryption: EncryptionSection,
@@ -97,46 +88,60 @@
 {/snippet}
 
 <div class={['settings', { phone }]}>
-	<!-- Phones have the title bar's Back and title; a sidebar with the pages has its own Back. -->
-	{#if !phone}
-		<header class="head">
-			{#if nav || up}
-				{@const label = nav ? 'Back' : `Back to ${at.page.label}`}
-				<button class="icon-btn" aria-label={label} title={label} onclick={() => app.back()}>
-					<Icon name="back" size={18} />
+	{#if (nav && !phone) || showIndex}
+		<!-- Phones: Back to the index slides it in from the left (a page
+		     arrives from the right). Not on first open: the overlay moves then. -->
+		<div
+			class={['sections', { index: showIndex }]}
+			in:fly={{ x: phone ? -24 : 0, opacity: 0, duration: phone ? ms.pane : 0 }}
+		>
+			{#if !showIndex}
+				<button class="out" onclick={() => app.setView('editor')}>
+					<Icon name="back" size={17} stroke={1.8} /><span>Back</span>
 				</button>
 			{/if}
-			<h1>{app.settingsTitle}</h1>
-		</header>
+			<SettingsNav index={showIndex} />
+		</div>
 	{/if}
 
-	<div class="frame">
-		{#if (nav && !phone) || showIndex}
-			<!-- Phones: Back to the index slides it in from the left (a page
-			     arrives from the right). Not on first open: the overlay moves then. -->
+	{#if !showIndex}
+		{#key at.section?.id ?? at.page.id}
 			<div
-				class={['sections', { index: showIndex }]}
-				in:fly={{ x: phone ? -24 : 0, opacity: 0, duration: phone ? ms.pane : 0 }}
+				class="pane-body"
+				in:fly={{ x: phone ? 24 : 0, y: phone ? 0 : 6, duration: phone ? ms.pane : ms.pop }}
+				out:fade={{ duration: 0 }}
 			>
-				<SettingsNav index={showIndex} />
-			</div>
-		{/if}
-
-		{#if !showIndex}
-			{#key at.section?.id ?? at.page.id}
-				<div
-					class="pane-body"
-					in:fly={{ x: phone ? 24 : 0, y: phone ? 0 : 6, duration: phone ? ms.pane : ms.pop }}
-					out:fade={{ duration: 0 }}
-				>
-					{#each shown as entry (entry.id)}
-						<div data-section={entry.id} {@attach arrive(entry.id)}>{@render section(entry)}</div>
+				<div class="column">
+					<!-- Phones have the title bar's Back and title. -->
+					{#if !phone}
+						<header class="head">
+							{#if up}
+								{@const label = `Back to ${at.page.label}`}
+								<button
+									class="icon-btn"
+									aria-label={label}
+									title={label}
+									onclick={() => app.back()}
+								>
+									<Icon name="back" size={18} />
+								</button>
+							{/if}
+							<h1>{app.settingsTitle}</h1>
+						</header>
+					{/if}
+					{#each blocks as block (block.kind === 'rows' ? block.rows[0].id : block.entry.id)}
+						{#if block.kind === 'rows'}
+							<div class="more"><SettingsRows rows={block.rows} /></div>
+						{:else}
+							<div data-section={block.entry.id} {@attach arrive(block.entry.id)}>
+								{@render section(block.entry)}
+							</div>
+						{/if}
 					{/each}
-					{#if lists && rows.length}<SettingsRows {rows} />{/if}
 				</div>
-			{/key}
-		{/if}
-	</div>
+			</div>
+		{/key}
+	{/if}
 </div>
 
 <style>
@@ -145,7 +150,6 @@
 		min-width: 0;
 		height: 100%;
 		display: flex;
-		flex-direction: column;
 		background: var(--bg-editor);
 		border-radius: 12px;
 		box-shadow: var(--shadow-pane);
@@ -155,6 +159,61 @@
 		border-radius: 0;
 		box-shadow: none;
 	}
+
+	/* --- the pages, beside the one that shows ------------------------------- */
+	.sections {
+		flex: 0 0 216px;
+		display: flex;
+		flex-direction: column;
+		min-height: 0;
+		box-shadow: inset -1px 0 0 var(--bg-hover);
+	}
+	/* The way out of Settings (a phone has the title bar's, the app's own sidebar one too). */
+	.out {
+		flex: none;
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		min-height: 34px;
+		margin: 12px 10px 6px;
+		padding: 0 14px;
+		border-radius: var(--row-radius);
+		font-size: 14px;
+		color: var(--text-muted);
+		transition: background var(--dur-fast) ease;
+	}
+	:global(html[data-touch]) .out {
+		min-height: var(--tap);
+	}
+	.out:hover,
+	.out:active {
+		background: var(--bg-hover);
+		color: var(--text);
+	}
+	.out:focus-visible {
+		outline: 2px solid var(--focus-ring);
+		outline-offset: -2px;
+	}
+	.sections.index {
+		flex: 1;
+		min-width: 0;
+		box-shadow: none;
+	}
+
+	/* --- a page: one centred column, its title on the same edge ------------- */
+	.pane-body {
+		flex: 1;
+		min-width: 0;
+		overflow-y: auto;
+		padding: 0 32px 48px;
+	}
+	.phone .pane-body {
+		padding: 18px 16px calc(32px + env(safe-area-inset-bottom, 0px));
+	}
+	.column {
+		max-width: 640px;
+		margin: 0 auto;
+	}
 	.head {
 		position: sticky;
 		top: 0;
@@ -162,16 +221,19 @@
 		display: flex;
 		align-items: center;
 		gap: 6px;
-		padding: 14px 16px 8px 14px;
+		min-height: var(--btn-h);
+		margin-bottom: 8px;
+		padding: 18px 0 8px;
 		background: var(--bg-editor);
 	}
 	.head h1 {
 		flex: 1;
 		min-width: 0;
 		margin: 0;
-		font-size: 20px;
+		font-size: 22px;
 		font-weight: 650;
 		letter-spacing: -0.012em;
+		line-height: 1.3;
 		overflow-wrap: break-word;
 		text-wrap: balance;
 		color: var(--text-strong);
@@ -181,6 +243,8 @@
 		place-items: center;
 		width: var(--btn-h);
 		height: var(--btn-h);
+		/* The arrow, not its button, stands on the column's edge. */
+		margin-inline-start: -9px;
 		border-radius: var(--btn-radius);
 		color: var(--text-muted);
 		transition: background var(--dur-fast) ease;
@@ -194,35 +258,17 @@
 		background: var(--bg-hover);
 		color: var(--text);
 	}
-	.frame {
-		flex: 1;
-		min-height: 0;
-		display: flex;
+	.icon-btn:focus-visible {
+		outline: 2px solid var(--focus-ring);
 	}
-
-	/* --- sections, beside the one that shows -------------------------------- */
-	.sections {
-		flex: 0 0 216px;
-		min-height: 0;
-		box-shadow: inset -1px 0 0 var(--bg-hover);
+	/* Below the title that stays in view. */
+	[data-section] {
+		scroll-margin-top: 72px;
 	}
-	.sections.index {
-		flex: 1;
-		min-width: 0;
-		box-shadow: none;
+	.phone [data-section] {
+		scroll-margin-top: 0;
 	}
-
-	/* --- section body ------------------------------------------------------ */
-	.pane-body {
-		flex: 1;
-		min-width: 0;
-		overflow-y: auto;
-		padding: 10px 32px 48px;
-	}
-	.phone .pane-body {
-		padding: 8px 16px calc(32px + env(safe-area-inset-bottom, 0px));
-	}
-	.pane-body > :global(*) {
-		max-width: 640px;
+	.more {
+		margin-bottom: 30px;
 	}
 </style>

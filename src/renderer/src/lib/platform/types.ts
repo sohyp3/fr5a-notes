@@ -185,7 +185,7 @@ export interface PlatformApi {
 	 * name gets a numeric suffix). Returns the path written.
 	 */
 	saveAsset?(path: string, data: Uint8Array): Promise<string>;
-	/** Image files under workspace folder `dir`, recursive (Settings → Advanced → Folders & storage). */
+	/** Image files under workspace folder `dir`, recursive (Settings → Notes → Folders & storage). */
 	listImages?(dir: string): Promise<string[]>;
 	/**
 	 * Every file of the notes folder whose sync mode is `mode`, dot-folders included; not git's

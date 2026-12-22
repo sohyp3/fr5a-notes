@@ -3,7 +3,7 @@ import type { ModelInfo, OtherApi } from './types';
 
 /**
  * Model prices from models.dev (the open catalog OpenCode uses), for runs
- * whose provider reports no cost and has no price set in Settings → AI, plus
+ * whose provider reports no cost and has no price set in Settings → Chat & AI, plus
  * what the catalog says about each model (name, context window, tools, and
  * which API serves it). A provider is matched by its base URL, a model by its
  * id. Only the endpoints configured here are kept, cached in the `aiPrices`

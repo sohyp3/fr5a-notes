@@ -8,7 +8,7 @@ import type { IconName } from '../icons';
 import type { MenuItem } from '../components/ActionMenu.svelte';
 import type { PlatformApi } from '../platform/types';
 import { APP_ASSETS_DIR as ASSETS_DIR } from '../../../../shared/paths';
-import type { SettingsPage, SettingsSection } from '../settingsSections';
+import type { OldSettingsPage, SettingsPage, SettingsSection } from '../settingsSections';
 
 export interface DocumentContext {
 	id: string;
@@ -48,7 +48,11 @@ export interface ExtensionSettingsSection {
 	/** One line under the label where sections are listed. */
 	desc: string;
 	/** The page it's on (`SETTINGS_PAGES`); left out, "extensions". */
-	page?: SettingsPage;
+	page?: SettingsPage | OldSettingsPage;
+	/** A row on its page that opens it alone, for a long one. On "extensions" it always is one. */
+	row?: boolean;
+	/** The built-in section it comes after; left out, it comes first on its page. */
+	after?: SettingsSection;
 	/** The built-in section it stands in for now, which then isn't shown. Read reactively. */
 	instead?: SettingsSection;
 	component?: Component;
@@ -138,7 +142,7 @@ export interface AppExtension {
 	/** Labs switch + start view; only one extension may provide it. */
 	shell?: ExtensionShell;
 	/**
-	 * Replaces the AI pane beside the notes, and turns its buttons on whatever Settings → AI
+	 * Replaces the AI pane beside the notes, and turns its buttons on whatever Settings → Chat & AI
 	 * says. Read reactively; undefined = the app's own pane. The first extension's wins.
 	 */
 	assistant?(): Component | undefined;

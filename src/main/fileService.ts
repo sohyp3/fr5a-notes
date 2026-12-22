@@ -384,7 +384,7 @@ export class FileService {
 	}
 
 	/**
-	 * Run a storage plan (Settings → Advanced → Folders & storage): rewrite links, move
+	 * Run a storage plan (Settings → Notes → Folders & storage): rewrite links, move
 	 * images and saved chats into `.fr5a/`, mtimes kept. See main/storageMigration.ts.
 	 */
 	async migrateStorage(plan: StoragePlan): Promise<StorageResult> {

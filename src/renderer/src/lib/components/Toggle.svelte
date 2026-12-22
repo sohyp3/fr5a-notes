@@ -1,5 +1,10 @@
 <script lang="ts">
-	let { on, label, onflip }: { on: boolean; label: string; onflip(): void } = $props();
+	let {
+		on,
+		label,
+		disabled = false,
+		onflip
+	}: { on: boolean; label: string; disabled?: boolean; onflip(): void } = $props();
 </script>
 
 <button
@@ -7,6 +12,7 @@
 	role="switch"
 	aria-checked={on}
 	aria-label={label}
+	{disabled}
 	onclick={onflip}
 >
 	<span class="knob"></span>
@@ -26,6 +32,10 @@
 	.toggle.on {
 		background: var(--accent);
 		box-shadow: inset 0 0 0 1px var(--accent-ink);
+	}
+	.toggle:disabled {
+		opacity: 0.5;
+		cursor: not-allowed;
 	}
 	.toggle:focus-visible {
 		outline: 2px solid var(--focus-ring);

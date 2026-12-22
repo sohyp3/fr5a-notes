@@ -1,10 +1,13 @@
 <script lang="ts">
 	import { getAppState } from '../../stores/app.svelte';
 	import { untrack } from 'svelte';
+	import { platform } from '../../platform';
 	import { runStorageMigration, scanStorage, type StorageScan } from '../../storage';
 
 	const app = getAppState();
 	const s = $derived(app.settings);
+	/** Phones and the browser keep the notes where only fr5a gets at them: no folder to choose. */
+	const ownFolder = !['android', 'ios', 'web'].includes(platform.platform);
 	const visibleHiddenFolders = $derived(s.hiddenFolders.filter((f) => !app.ownedParent(f)));
 
 	// Storage: the opt-in move of old images / saved chats into `.fr5a/`.
@@ -44,6 +47,18 @@
 </script>
 
 <div class="st">
+	{#if ownFolder}
+		<section class="group">
+			<h3>Notes folder</h3>
+			<div class="row">
+				<div class="label">
+					<span class="name">Where your notes are</span>
+					<span class="desc path" title={app.workspace ?? ''}>{app.workspace ?? 'Not set'}</span>
+				</div>
+				<button class="btn" onclick={() => app.pickWorkspace()}>Change…</button>
+			</div>
+		</section>
+	{/if}
 	{#if visibleHiddenFolders.length}
 		<section class="group">
 			<h3>Hidden folders</h3>

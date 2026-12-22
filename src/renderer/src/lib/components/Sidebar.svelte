@@ -12,7 +12,7 @@
 	const app = getAppState();
 	/** The shell's navigation holds this panel, with the brand, Settings and Changes in its own places. */
 	const inNav = $derived(app.shellSidebar);
-	// Hidden folders (Settings → General) stay out of the tree and the All Notes count.
+	// Hidden folders (Settings → Notes → Folders & storage) stay out of the tree and the All Notes count.
 	const noteCount = $derived(app.listedNotes.length);
 	const folders = $derived(buildFolderTree(app.listedNotes, app.listedFolders));
 	const allSelected = $derived(

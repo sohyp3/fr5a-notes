@@ -6,7 +6,7 @@ import { remapPath } from '../../../../shared/paths';
  *   @drafts/post.md   a note (id or exact title; quote ids with spaces: @"My note.md")
  *   @Work/            every note in a folder (recursive)
  *   @#research        every note tagged #research (or #research/…)
- *   @tabs             every note open in a tab (Settings → Editor → Tabs) when sent
+ *   @tabs             every note open in a tab (Settings → Notes → Editor → Tabs) when sent
  * A mention is stored by its canonical key (`a.md`, `@Work/`, `#research`,
  * `@tabs`) in the tab and in the session frontmatter. A note called "tabs"
  * is `@"tabs"`.

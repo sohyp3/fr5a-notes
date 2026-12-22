@@ -504,7 +504,7 @@ class HarnessState {
 	}
 
 	/**
-	 * Write the chat as a readable note in the workspace (Settings → AI →
+	 * Write the chat as a readable note in the workspace (Settings → Chat & AI →
 	 * saved chats folder), so it syncs with the notes. Saving again updates
 	 * that note — after asking, if it was edited since. Returns a status line.
 	 */
@@ -797,7 +797,10 @@ class HarnessState {
 
 		const profile = this.providerFor(tab);
 		if (!profile) {
-			tab.entries.push({ kind: 'error', text: 'Add an AI provider in Settings → AI first.' });
+			tab.entries.push({
+				kind: 'error',
+				text: 'Add an AI provider in Settings → Chat & AI first.'
+			});
 			return;
 		}
 		if (tab.providerId) getAiSettings().rememberModel(tab.providerId, tab.model);
@@ -922,8 +925,8 @@ class HarnessState {
 			if (!apiKey && !profile.local && !extensions.adapter(profile.id)?.ownsAuthentication)
 				throw new Error(
 					profile.id === OPENCODE.id
-						? `${profile.name} needs an API key: get one at ${OPENCODE_KEY_URL}, then paste it in Settings → AI.`
-						: `${profile.name} has no API key. Add it in Settings → AI → Edit, or mark the provider as local.`
+						? `${profile.name} needs an API key: get one at ${OPENCODE_KEY_URL}, then paste it in Settings → Chat & AI.`
+						: `${profile.name} has no API key. Add it in Settings → Chat & AI → Edit, or mark the provider as local.`
 				);
 			tab.session.notes = [
 				...(run.current?.id && tab.useCurrent ? [run.current.id] : []),
@@ -1264,7 +1267,10 @@ class HarnessState {
 		if (tab.resumeAt !== null) {
 			const profile = this.providerFor(tab);
 			if (!profile) {
-				tab.entries.push({ kind: 'error', text: 'Add an AI provider in Settings → AI first.' });
+				tab.entries.push({
+					kind: 'error',
+					text: 'Add an AI provider in Settings → Chat & AI first.'
+				});
 				return;
 			}
 			const last = tab.entries[tab.entries.length - 1];

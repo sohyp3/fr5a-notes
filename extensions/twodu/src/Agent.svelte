@@ -116,7 +116,7 @@
 			{/each}
 		</ul>
 	{:else}
-		<p class="muted">No agent yet. Sign in to fr5a, or set up an AI under Settings → AI.</p>
+		<p class="muted">No agent yet. Sign in to fr5a, or set up an AI under Settings → Chat & AI.</p>
 	{/if}
 </section>
 

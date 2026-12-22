@@ -24,7 +24,7 @@ import {
 } from './highlights';
 
 /**
- * Editing highlights (see highlights.ts; only loaded while Settings → Editor →
+ * Editing highlights (see highlights.ts; only loaded while Settings → Notes → Editor →
  * Highlights is on):
  *
  *   Mod+Shift+H   highlight the selection in the color last picked — or

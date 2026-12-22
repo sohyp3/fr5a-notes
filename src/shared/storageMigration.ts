@@ -17,7 +17,7 @@ import {
 import { isEncryptedNote } from './encrypted';
 
 /**
- * The one-time move of app-written files into `.fr5a/` (Settings → General →
+ * The one-time move of app-written files into `.fr5a/` (Settings → Notes →
  * Storage): images from `assets/` → `.fr5a/assets/`, saved AI chats from the
  * old chats folder → `.fr5a/chats/`, and every Markdown link that pointed at a
  * moved file (or sat in a moved chat) rewritten. Pure: the hosts' executors

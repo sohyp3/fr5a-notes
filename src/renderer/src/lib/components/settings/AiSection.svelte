@@ -11,7 +11,6 @@
 
 {#if part === 'models'}
 	<section class="st group">
-		<h3>Your own AI key</h3>
 		<div class="row">
 			<div class="label">
 				<span class="name">Use your own AI key</span>

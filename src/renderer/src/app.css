@@ -989,7 +989,7 @@ html.md-image-dragging * {
 	word-break: break-all;
 }
 
-/* --- highlights (Settings → Editor) ---
+/* --- highlights (Settings → Notes → Editor) ---
    The tint, in the stretch's color, a little taller than the text; its
    `<!-- highlight -->` comment line stays hidden unless the caret is on it,
    or Ghost Syntax is off (symbols always visible). */

@@ -49,7 +49,7 @@ import {
  */
 
 export interface MarkdownSyntaxOptions {
-	/** Paint highlight comments (Settings → Editor → Highlights). */
+	/** Paint highlight comments (Settings → Notes → Editor → Highlights). */
 	highlights: boolean;
 	/** What an `<img>` loads for an image's `src`; null when it can't be shown. */
 	imageUrl: (src: string) => string | Promise<string> | null;

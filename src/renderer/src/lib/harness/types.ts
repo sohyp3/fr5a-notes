@@ -100,7 +100,7 @@ export const SEARCH_KINDS: { kind: SearchKind; label: string; hint: string; need
 		{ kind: 'exa', label: 'Exa', hint: 'API key', needsKey: true }
 	];
 
-/** A model starred in Settings → AI: offered in the AI pane's model picker. */
+/** A model starred in Settings → Chat & AI: offered in the AI pane's model picker. */
 export interface FavoriteModel {
 	provider: string;
 	model: string;
@@ -216,7 +216,7 @@ export const DEEPSEEK: ProviderProfile = {
 	contextTokens: 64_000
 };
 
-/** Always listed in Settings → AI (just add a key); custom ones come after. */
+/** Always listed in Settings → Chat & AI (just add a key); custom ones come after. */
 export const BUILTIN_PROVIDERS = [OPENCODE, OPENROUTER, OPENAI, DEEPSEEK];
 export const isBuiltinProvider = (id: string) => BUILTIN_PROVIDERS.some((p) => p.id === id);
 

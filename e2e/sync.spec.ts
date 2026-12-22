@@ -207,10 +207,10 @@ test('a folder with its own git is asked once before it syncs by itself', async 
 	await expect(ask).toHaveCount(0);
 	expect(await runs(page)).toEqual([false, false]);
 
-	// Settings → Sync turns it on later: the first one follows.
+	// Settings → Sync & privacy turns it on later: the first one follows.
 	await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
 	const settings = page.locator('.view-overlay .settings');
-	await openSection(page, 'Sync');
+	await openSection(page, 'Sync & privacy');
 	const auto = settings.getByRole('switch', { name: 'Sync automatically' });
 	await expect(auto).toHaveAttribute('aria-checked', 'false');
 	await auto.click();

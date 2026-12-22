@@ -114,7 +114,7 @@ describe('webSearch', () => {
 		});
 		const { http } = fakeHttp({ status: 422, headers: {}, body });
 		await expect(webSearch(http, brave, 'bad', 'x')).rejects.toThrow(
-			'Search failed (422): The provided subscription token is invalid. Check the key in Settings → Advanced → Web search.'
+			'Search failed (422): The provided subscription token is invalid. Check the key in Settings → Chat & AI → Web search.'
 		);
 		expect(
 			searchError(
@@ -216,7 +216,7 @@ describe('webSearch', () => {
 		});
 		const { http } = fakeHttp({ status: 401, headers: {}, body });
 		await expect(webSearch(http, { kind: 'exa', baseUrl: '' }, 'bad', 'x')).rejects.toThrow(
-			'Search failed (401): Invalid API key. Check the key in Settings → Advanced → Web search.'
+			'Search failed (401): Invalid API key. Check the key in Settings → Chat & AI → Web search.'
 		);
 		expect(searchError(JSON.stringify({ error: 'Rate limit exceeded', tag: 'RATE_LIMIT' }))).toBe(
 			'Rate limit exceeded'

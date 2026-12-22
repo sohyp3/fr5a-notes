@@ -36,7 +36,7 @@ describe('describeError', () => {
 	it('marks rate limits and server errors retryable', () => {
 		expect(describeError('slow down', 429)).toMatchObject({ kind: 'rate', retry: true });
 		expect(describeError('upstream', 502)).toMatchObject({ kind: 'server', retry: true });
-		expect(describeError('Add an AI provider in Settings → AI first.').kind).toBe('setup');
+		expect(describeError('Add an AI provider in Settings → Chat & AI first.').kind).toBe('setup');
 	});
 
 	it('tells a content-filter refusal from a bad key', () => {

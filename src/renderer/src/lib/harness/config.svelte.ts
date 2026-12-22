@@ -30,7 +30,7 @@ import {
 } from './types';
 
 /**
- * AI settings shared by Settings → AI and the harness pane. Persisted under
+ * AI settings shared by Settings → Chat & AI and the harness pane. Persisted under
  * the `ai` state key; API keys go to platform secrets, never into this object.
  */
 class AiSettings {
@@ -132,7 +132,7 @@ class AiSettings {
 	/**
 	 * Models per provider, from its `/models` endpoint: fetched once and kept in
 	 * the `aiModels` state key (OpenRouter's list is 770 KB); Reload in
-	 * Settings → AI, a new key or an edited provider fetch it again.
+	 * Settings → Chat & AI, a new key or an edited provider fetch it again.
 	 */
 	models = $state.raw<Record<string, ModelInfo[]>>({});
 	modelErrors = $state<Record<string, string>>({});

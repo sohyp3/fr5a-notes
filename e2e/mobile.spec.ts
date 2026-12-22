@@ -412,12 +412,12 @@ test('tabs on touch: a tab per new note, tap to switch, × to close', async ({ p
 test('AI off: no button, no pane', async ({ page }) => {
 	await openPlan(page);
 	await expect(page.getByRole('button', { name: 'Toggle AI harness' })).toBeVisible();
-	// Settings → AI toggle.
+	// Settings → Chat & AI toggle.
 	const layout = await layoutOf(page);
 	if (layout === 'phone') await page.getByRole('button', { name: 'Back' }).tap();
 	if (layout === 'phone') await page.getByRole('button', { name: 'Back' }).tap();
 	await openSettings(page);
-	await openSection(page, 'AI');
+	await openSection(page, 'Chat & AI');
 	const sw = page.getByRole('switch', { name: 'Use your own AI key' });
 	await expect(sw).toHaveAttribute('aria-checked', 'true');
 	await sw.tap();
@@ -475,22 +475,27 @@ test('editor header sits above the text, also when scrolled', async ({ page }) =
 
 // --- settings ----------------------------------------------------------------------
 
-test('settings: a few pages, one Back, and Advanced opens one thing at a time', async ({
-	page
-}) => {
+test('settings: a few pages, one Back, and a long section opens alone', async ({ page }) => {
 	await openSettings(page);
 	const phone = (await layoutOf(page)) === 'phone';
 	const settings = page.locator('.view-overlay .settings');
 	const nav = page.getByRole('navigation', { name: 'Settings sections' });
 	const title = phone ? page.locator('.screen-title') : settings.getByRole('heading', { level: 1 });
 	const back = page.getByRole('button', { name: 'Back', exact: true });
-	await expect(nav.getByRole('button')).toHaveText([/General/, /AI/, /Extensions/, /Advanced/]);
+	// No account and nothing to remember here: no page for them.
+	await expect(nav.getByRole('button')).toHaveText([
+		/^General/,
+		/^Chat & AI/,
+		/^Notes/,
+		/^Sync & privacy/,
+		/^Extensions/
+	]);
 	await expect(back).toHaveCount(1);
 
 	await nav.getByRole('button', { name: /^General/ }).tap();
 	await expect(title).toHaveText('General');
-	await expect(page.getByRole('radiogroup', { name: 'Open notes in' })).toBeVisible();
 	await expect(page.getByRole('radiogroup', { name: 'Theme' })).toBeVisible();
+	await expect(page.getByRole('radiogroup', { name: 'Open notes in' })).toHaveCount(0);
 	await expect(page.getByRole('switch', { name: 'Use your own AI key' })).toHaveCount(0);
 	if (phone) {
 		// A page replaces the list; Back returns to it.
@@ -499,16 +504,18 @@ test('settings: a few pages, one Back, and Advanced opens one thing at a time', 
 		await expect(title).toHaveText('Settings');
 	}
 
-	await nav.getByRole('button', { name: /^Advanced/ }).tap();
+	await nav.getByRole('button', { name: /^Notes/ }).tap();
+	await expect(page.getByRole('radiogroup', { name: 'Open notes in' })).toBeVisible();
 	await settings
 		.locator('.pane-body')
 		.getByRole('button', { name: /^Shortcuts/ })
 		.tap();
 	await expect(title).toHaveText('Shortcuts');
-	await expect(settings.getByRole('button', { name: /^Encryption/ })).toHaveCount(0);
-	await back.tap();
-	await expect(title).toHaveText('Advanced');
-	await expect(settings.getByRole('button', { name: /^Encryption/ })).toBeVisible();
+	await expect(settings.getByRole('button', { name: /^Links & maps/ })).toHaveCount(0);
+	// One step up is the page it came from.
+	await (phone ? back : settings.getByRole('button', { name: 'Back to Notes' })).tap();
+	await expect(title).toHaveText('Notes');
+	await expect(settings.getByRole('button', { name: /^Links & maps/ })).toBeVisible();
 	if (phone) await back.tap();
 	await back.tap();
 	await expect(page.locator('.view-overlay')).toHaveCount(0);
@@ -728,7 +735,7 @@ test('wide layouts: the list slides, the note wraps once; Animations off snaps',
 
 	// Settings → Appearance → Animations off: the list snaps.
 	await openSettings(page);
-	await openSection(page, 'Appearance');
+	await openSection(page, 'Look');
 	await page.getByRole('switch', { name: 'Animations' }).tap();
 	await expect(page.locator('html')).toHaveAttribute('data-motion', 'off');
 	await closeSettings(page);
@@ -1450,9 +1457,9 @@ test('desktop: hiding a folder or a note from cloud AI shows where it applies', 
 		.poll(() => readFake(page, 'hello.md'))
 		.toMatch(/^<!-- ai: local -->\n-----BEGIN PGP MESSAGE-----/);
 
-	// Settings → Advanced → AI privacy lists both, with what each folder inherits.
+	// Settings → Chat & AI → AI privacy lists both, with what each folder inherits.
 	await sidebar(page).getByRole('button', { name: 'Settings', exact: true }).click();
-	await openSection(page, 'AI privacy');
+	await openSection(page, 'Chat & AI');
 	const tree = page.getByRole('group', { name: 'Folders hidden from cloud AI' });
 	await expect(tree.locator('.prow.on')).toHaveText(/Work.*Hidden/);
 	await expect(page.locator('.psum')).toContainText('2 of 2 notes hidden');
@@ -1626,7 +1633,7 @@ test('desktop: encryption — off by default, then a key, an encrypted note, loc
 	await dialog.getByRole('button', { name: 'Unlock' }).click();
 	await expect(page.locator('.ProseMirror')).toContainText('world');
 
-	// Unlocked, the AI may read it (Settings → Encryption): offered as a mention.
+	// Unlocked, the AI may read it (Settings → Sync & privacy → Encryption): offered as a mention.
 	await page.getByRole('button', { name: 'Toggle AI harness' }).click();
 	const input = page.getByRole('region', { name: 'AI harness' }).getByRole('textbox');
 	await input.fill('@');
@@ -1998,7 +2005,7 @@ test('desktop: the model picker offers provider defaults and extra shortcuts; mo
 	const toggle = page.getByRole('button', { name: 'Toggle AI harness' });
 	await toggle.click();
 	await sidebar(page).getByRole('button', { name: 'Settings', exact: true }).click();
-	await openSection(page, 'AI');
+	await openSection(page, 'Chat & AI');
 	await page.getByRole('button', { name: 'Show DeepSeek details' }).click();
 	const deepseek = page.locator('.provider', { has: page.locator('#key-deepseek') });
 	await deepseek.locator('#key-deepseek').fill('sk-test');
@@ -2038,7 +2045,7 @@ test('desktop: models starred in Settings are offered in the AI pane, per chat',
 }) => {
 	const { ctx, page } = await desktopPage(browser);
 	await sidebar(page).getByRole('button', { name: 'Settings', exact: true }).click();
-	await openSection(page, 'AI');
+	await openSection(page, 'Chat & AI');
 
 	// OpenCode: a key, then its list (models.dev says gpt-5-nano is served over the Responses API).
 	await page.getByRole('button', { name: 'Show OpenCode details' }).click();
@@ -2144,7 +2151,7 @@ test('desktop: model lists and models.dev are fetched once, then read from stora
 	const fetched = (p: Page) => p.evaluate(() => (window as unknown as { __http: string[] }).__http);
 	const openAiSettings = async (p: Page) => {
 		await sidebar(p).getByRole('button', { name: 'Settings', exact: true }).click();
-		await openSection(p, 'AI');
+		await openSection(p, 'Chat & AI');
 	};
 	// First visit: the local provider's list and the catalog (for every cloud provider).
 	await openAiSettings(page);

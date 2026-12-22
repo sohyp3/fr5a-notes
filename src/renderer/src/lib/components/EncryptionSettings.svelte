@@ -2,6 +2,7 @@
 	import { getAppState } from '../stores/app.svelte';
 	import { platform } from '../platform';
 	import Icon from './Icon.svelte';
+	import Toggle from './Toggle.svelte';
 	import EmptyState from './EmptyState.svelte';
 	import mascotLocked from '$lib/assets/fr5a-locked.png';
 
@@ -161,7 +162,7 @@
 		{#if !v.unlocked}
 			<EmptyState small src={mascotLocked} title="Your notes are protected" />
 		{/if}
-		<section class="group">
+		<section class="st group">
 			<h3>Your key</h3>
 			<div class="row">
 				<div class="label">
@@ -212,14 +213,11 @@
 					<span class="name">Encrypt new notes</span>
 					<span class="desc">Every note you make on this device starts encrypted.</span>
 				</div>
-				<button
-					class={['toggle', { on: app.settings.encryptNew }]}
-					role="switch"
-					aria-checked={app.settings.encryptNew}
-					aria-label="Encrypt new notes"
-					onclick={() => app.updateSettings({ encryptNew: !app.settings.encryptNew })}
-					><span class="knob"></span></button
-				>
+				<Toggle
+					on={app.settings.encryptNew}
+					label="Encrypt new notes"
+					onflip={() => app.updateSettings({ encryptNew: !app.settings.encryptNew })}
+				/>
 			</div>
 			{#if plainHidden}
 				<div class="row">
@@ -259,13 +257,7 @@
 						who can use this device can then read them. Turning it off deletes it from this device.</span
 					>
 				</div>
-				<button
-					class={['toggle', { on: v.remembered }]}
-					role="switch"
-					aria-checked={v.remembered}
-					aria-label="Remember passphrase"
-					onclick={toggleRemember}><span class="knob"></span></button
-				>
+				<Toggle on={v.remembered} label="Remember passphrase" onflip={toggleRemember} />
 			</div>
 			{#if app.settings.ai}
 				<div class="row">
@@ -277,19 +269,16 @@
 							on your own hardware.</span
 						>
 					</div>
-					<button
-						class={['toggle', { on: app.settings.aiReadsEncrypted }]}
-						role="switch"
-						aria-checked={app.settings.aiReadsEncrypted}
-						aria-label="AI can read encrypted notes"
-						onclick={() => app.updateSettings({ aiReadsEncrypted: !app.settings.aiReadsEncrypted })}
-						><span class="knob"></span></button
-					>
+					<Toggle
+						on={app.settings.aiReadsEncrypted}
+						label="AI can read encrypted notes"
+						onflip={() => app.updateSettings({ aiReadsEncrypted: !app.settings.aiReadsEncrypted })}
+					/>
 				</div>
 			{/if}
 		</section>
 
-		<section class="group">
+		<section class="st group">
 			<h3>Other devices</h3>
 			<p class="lead">
 				Copy the key here and add it on your other devices under “Use a key you already have”. It
@@ -315,7 +304,7 @@
 			{/if}
 		</section>
 
-		<section class="group">
+		<section class="st group">
 			<h3>Change key</h3>
 			<div class="actions">
 				<button class="btn" onclick={() => (replacing = !replacing)}
@@ -325,14 +314,14 @@
 			</div>
 		</section>
 	{:else}
-		<p class="lead">
+		<p class="st lead">
 			You need one key for all your devices. Create it on this device, then copy it to the others.
 			Or use a key you already have, from another device or from gpg.
 		</p>
 	{/if}
 
 	{#if !v.hasKey || replacing}
-		<section class="group">
+		<section class="st group">
 			<h3>Create a key</h3>
 			<div class="form">
 				<label class="field">
@@ -358,7 +347,7 @@
 			</div>
 		</section>
 
-		<section class="group">
+		<section class="st group">
 			<h3>Use a key you already have</h3>
 			<div class="form">
 				<label class="field">
@@ -389,58 +378,13 @@
 		</section>
 	{/if}
 
-	{#if error}<p class="msg error" role="alert">{error}</p>{/if}
+	{#if error}<div class="st"><p class="msg error" role="alert">{error}</p></div>{/if}
 {/if}
 
 <style>
-	.group {
-		margin-bottom: 28px;
-	}
-	.group h3 {
-		font-size: 13px;
-		font-weight: 600;
-		color: var(--text-muted);
-		margin: 0 0 4px;
-	}
-	.lead {
-		margin: 0 0 12px;
-		font-size: 12.5px;
-		line-height: 1.5;
-		color: var(--text-muted);
-	}
-	.row {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 16px;
-		padding: 10px 2px;
-	}
-	.label,
-	.field {
-		display: flex;
-		flex-direction: column;
-		gap: 4px;
-		min-width: 0;
-	}
-	.name {
-		font-size: 14px;
-		font-weight: 500;
-		color: var(--text-strong);
-	}
-	.desc {
-		font-size: 12px;
-		line-height: 1.45;
-		color: var(--text-muted);
-		overflow-wrap: anywhere;
-	}
 	.mono {
 		font-family: var(--font-mono, monospace);
 		letter-spacing: 0.02em;
-	}
-	.small {
-		font-size: 12px;
-		font-weight: 500;
-		color: var(--text-muted);
 	}
 	.status {
 		display: inline-flex;
@@ -454,74 +398,11 @@
 	.status.open {
 		color: var(--accent-ink);
 	}
-	.toggle {
-		flex: 0 0 auto;
-		width: 42px;
-		height: 24px;
-		border-radius: 999px;
-		background: var(--bg-active);
-		position: relative;
-		transition: background var(--dur-pane) ease;
-	}
-	:global(html[data-touch]) .toggle {
-		width: 50px;
-		height: 30px;
-	}
-	:global(html[data-touch]) .toggle::after {
-		content: '';
-		position: absolute;
-		inset: -7px 0;
-	}
-	.toggle.on {
-		background: var(--accent);
-	}
-	.knob {
-		position: absolute;
-		top: 3px;
-		left: 3px;
-		width: 18px;
-		height: 18px;
-		border-radius: 50%;
-		background: var(--knob-bg);
-		box-shadow: var(--shadow-knob);
-		transition: transform var(--dur-pop) var(--ease-out);
-	}
-	:global(html[data-touch]) .knob {
-		width: 24px;
-		height: 24px;
-	}
-	.toggle.on .knob {
-		transform: translateX(18px);
-	}
-	:global(html[data-touch]) .toggle.on .knob {
-		transform: translateX(20px);
-	}
 	.form {
 		display: flex;
 		flex-direction: column;
 		gap: 10px;
 		max-width: 460px;
-	}
-	.actions {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 8px;
-	}
-	input,
-	select,
-	textarea {
-		font: inherit;
-		font-size: 13.5px;
-		min-height: 34px;
-		padding: 0 10px;
-		border-radius: 8px;
-		border: 1px solid var(--bg-hover);
-		background: var(--bg-secondary);
-		color: var(--text-main);
-	}
-	textarea {
-		padding: 8px 10px;
-		resize: vertical;
 	}
 	textarea.key {
 		width: 100%;
@@ -532,65 +413,5 @@
 	}
 	.field textarea.key {
 		margin-top: 0;
-	}
-	:global(html[data-touch]) input,
-	:global(html[data-touch]) select {
-		min-height: 44px;
-		font-size: 16px;
-	}
-	input:focus,
-	select:focus,
-	textarea:focus {
-		outline: 2px solid var(--focus-ring);
-		outline-offset: -1px;
-	}
-	code {
-		font-family: var(--font-mono, monospace);
-		font-size: 11.5px;
-	}
-	.btn {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		gap: 6px;
-		min-height: var(--btn-h-dense);
-		padding: 0 14px;
-		border-radius: var(--btn-radius);
-		background: var(--bg-hover);
-		color: var(--text-main);
-		font-size: 13px;
-		font-weight: 500;
-		transition:
-			background var(--dur-fast) ease,
-			transform var(--dur-fast) ease;
-	}
-	:global(html[data-touch]) .btn {
-		min-height: var(--tap);
-	}
-	.btn:hover {
-		background: var(--bg-active);
-	}
-	.btn:active:not(:disabled) {
-		transform: scale(var(--press));
-	}
-	.btn.primary {
-		background: var(--accent);
-		color: var(--on-accent);
-	}
-	.btn.danger {
-		color: var(--danger);
-	}
-	.btn:disabled {
-		opacity: 0.5;
-		cursor: not-allowed;
-	}
-	.msg {
-		margin: 0;
-		font-size: 13px;
-		color: var(--text-muted);
-		overflow-wrap: anywhere;
-	}
-	.msg.error {
-		color: var(--danger);
 	}
 </style>

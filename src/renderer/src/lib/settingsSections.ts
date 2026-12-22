@@ -4,28 +4,45 @@
  */
 export const SETTINGS_PAGES = [
 	'general',
+	'chat',
+	'memory',
+	'notes',
 	'sync',
-	'ai',
 	'extensions',
-	'account',
-	'advanced'
+	'account'
 ] as const;
 export type SettingsPage = (typeof SETTINGS_PAGES)[number];
-/** These list their sections and open one at a time; the others show theirs one below another. */
-export const LIST_PAGES: readonly SettingsPage[] = ['extensions', 'advanced'];
 
 /** Sections that aren't a page of their own name. Extensions' sections are `ext:<id>`. */
 export const BUILTIN_SECTION_IDS = [
 	'appearance',
 	'updates',
-	'editor',
-	'toolbar',
-	'linkedNotes',
-	'encryption',
+	'ai',
 	'webSearch',
 	'aiMore',
-	'repos',
+	'editor',
+	'fonts',
+	'toolbar',
+	'linkedNotes',
 	'files',
-	'shortcuts'
+	'shortcuts',
+	'encryption',
+	'repos'
 ] as const;
-export type SettingsSection = SettingsPage | (typeof BUILTIN_SECTION_IDS)[number] | `ext:${string}`;
+export type SettingsSection =
+	SettingsPage | (typeof BUILTIN_SECTION_IDS)[number] | `ext:${string}` | 'advanced';
+
+/** Pages an extension may still name from before 0.11, and where its section shows now. */
+export type OldSettingsPage = 'ai' | 'advanced';
+const MOVED: Record<OldSettingsPage, SettingsPage> = { ai: 'chat', advanced: 'extensions' };
+
+export const pageOf = (page: SettingsPage | OldSettingsPage | undefined): SettingsPage =>
+	page === undefined
+		? 'extensions'
+		: page in MOVED
+			? MOVED[page as OldSettingsPage]
+			: (page as SettingsPage);
+
+/** What to open for an id: most of the old Advanced page is on Notes now. */
+export const currentSection = (id: SettingsSection): SettingsSection =>
+	id === 'advanced' ? 'notes' : id;

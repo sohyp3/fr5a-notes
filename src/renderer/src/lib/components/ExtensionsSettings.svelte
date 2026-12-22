@@ -271,7 +271,7 @@
 	}
 </script>
 
-<section class={['group', { phone: app.layout === 'phone' }]}>
+<section class="st group">
 	{#if installed && installed.length > 0}
 		<div class="list">
 			{#each installed as ext (ext.manifest.id)}
@@ -279,7 +279,7 @@
 				{@const viewId = primaryViewOf(ext.manifest.id)}
 				{@const panelId = sidePanelOf(ext.manifest.id)}
 				{@const on = !turnedOff[ext.manifest.id]}
-				<div class={['row', { off: !on }]}>
+				<div class={['row', 'wrap', { off: !on }]}>
 					<div class="label">
 						<span class="head">
 							<span class="name">{ext.manifest.name}</span>
@@ -292,7 +292,7 @@
 							<span class="desc">{ext.manifest.description}</span>
 						{/if}
 						{#if err}
-							<span class="err" role="alert">{err}</span>
+							<span class="desc error" role="alert">{err}</span>
 						{/if}
 						{#if aiOffers[ext.manifest.id]?.tools || aiOffers[ext.manifest.id]?.docs}
 							{@const id = ext.manifest.id}
@@ -343,18 +343,12 @@
 								Open
 							</button>
 						{/if}
-						<button
-							type="button"
-							class={['toggle', { on }]}
-							role="switch"
-							aria-checked={on}
-							aria-label={ext.manifest.name}
-							title={on ? 'Turn off' : 'Turn on'}
+						<Toggle
+							{on}
+							label={ext.manifest.name}
 							disabled={busy}
-							onclick={() => void toggle(ext)}
-						>
-							<span class="knob"></span>
-						</button>
+							onflip={() => void toggle(ext)}
+						/>
 						<button
 							type="button"
 							class="more"
@@ -371,7 +365,7 @@
 			{/each}
 		</div>
 	{:else if installed !== null}
-		<p class="empty">No extensions installed.</p>
+		<p class="lead">No extensions installed.</p>
 	{/if}
 
 	{#if OFFICIAL_URL}
@@ -392,19 +386,19 @@
 			</div>
 		{/if}
 		{#if officialError}
-			<p class="empty" role="status">{officialError}</p>
+			<p class="lead" role="status">{officialError}</p>
 			<div class="actions retry">
 				<button type="button" class="btn" onclick={() => void refreshOfficial()}>Try again</button>
 			</div>
 		{:else if !official || !installed}
-			<p class="empty" role="status">Loading…</p>
+			<p class="lead" role="status">Loading…</p>
 		{:else if !offers.length}
-			<p class="empty">You have them all, up to date.</p>
+			<p class="lead">You have them all, up to date.</p>
 		{:else}
-			<p class="empty about">Made by fr5a. They can read and change your notes.</p>
+			<p class="lead">Made by fr5a. They can read and change your notes.</p>
 			<ul class="list" aria-labelledby="official-exts">
 				{#each offers as { ext, state } (ext.id)}
-					<li class="row">
+					<li class="row wrap">
 						<div class="label">
 							<span class="head">
 								<span class="name">{ext.name}</span>
@@ -435,7 +429,7 @@
 		{/if}
 	{/if}
 
-	<div class="actions">
+	<div class="actions from-file">
 		<button type="button" class="btn" disabled={busy} onclick={() => fileInput?.click()}>
 			Install from file…
 		</button>
@@ -465,22 +459,10 @@
 {/if}
 
 <style>
-	.group {
-		margin-bottom: 26px;
-	}
 	.list {
 		margin: 0 0 14px;
 		padding: 0;
 		list-style: none;
-	}
-	h3 {
-		margin: 22px 0 2px;
-		font-size: 13px;
-		font-weight: 600;
-		color: var(--text-muted);
-	}
-	.about {
-		margin-bottom: 2px;
 	}
 	.retry {
 		margin-bottom: 14px;
@@ -489,56 +471,29 @@
 		font-size: 12.5px;
 		color: var(--text-muted);
 	}
-	.row {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 12px;
-		padding: 12px 0;
-		box-shadow: inset 0 -1px 0 var(--bg-hover);
-	}
-	/* Narrow screens: the buttons go under the name instead of squeezing it. */
-	.phone .row {
-		flex-wrap: wrap;
-		gap: 10px;
-	}
-	.phone .row-actions {
+	:global(.phone) .row-actions {
 		flex: 1;
 	}
-	.phone .label {
-		flex: 1 1 100%;
-	}
-	.phone .more {
+	:global(.phone) .more {
 		margin-inline-start: auto;
+	}
+	h3 {
+		margin-top: 26px;
+	}
+	.row-actions {
+		gap: 6px;
 	}
 	.off .label {
 		opacity: 0.6;
 	}
-	.row:last-child {
-		box-shadow: none;
-	}
 	:global(html[data-touch]) .row {
 		min-height: var(--tap);
-	}
-	.label {
-		display: flex;
-		flex-direction: column;
-		gap: 2px;
-		min-width: 0;
 	}
 	.head {
 		display: flex;
 		align-items: baseline;
 		flex-wrap: wrap;
 		gap: 6px;
-	}
-	.name {
-		font-size: 14px;
-		font-weight: 500;
-		color: var(--text-strong);
-	}
-	.phone .name {
-		font-size: 15px;
 	}
 	.ver {
 		font-size: 12px;
@@ -553,12 +508,6 @@
 		background: var(--accent-soft);
 		color: var(--accent-ink);
 	}
-	.row-actions {
-		flex: 0 0 auto;
-		display: flex;
-		align-items: center;
-		gap: 6px;
-	}
 	.btn.quiet {
 		gap: 5px;
 		padding: 0 10px;
@@ -567,12 +516,6 @@
 	.btn.quiet.on {
 		background: var(--accent-soft);
 		color: var(--accent-ink);
-	}
-	.desc {
-		font-size: 12px;
-		line-height: 1.45;
-		color: var(--text-muted);
-		overflow-wrap: anywhere;
 	}
 	.ai {
 		display: flex;
@@ -583,110 +526,6 @@
 		font-size: 12.5px;
 		font-weight: 600;
 		color: var(--text-muted);
-	}
-	.ai select {
-		min-height: var(--btn-h-dense);
-		font: inherit;
-		font-weight: 400;
-		font-size: 13px;
-		color: var(--text);
-		background: var(--bg-hover);
-		border: none;
-		border-radius: var(--btn-radius);
-		padding: 0 10px;
-		max-width: 100%;
-		cursor: pointer;
-	}
-	.ai select:focus-visible {
-		outline: 2px solid var(--focus-ring);
-	}
-	:global(html[data-touch]) .ai select {
-		min-height: var(--tap);
-	}
-	.err {
-		font-size: 12px;
-		line-height: 1.45;
-		color: var(--danger);
-		overflow-wrap: anywhere;
-	}
-	.empty {
-		margin: 0 0 14px;
-		font-size: 13px;
-		line-height: 1.5;
-		color: var(--text-muted);
-	}
-	.actions {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 8px;
-	}
-	.btn {
-		flex: 0 0 auto;
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		min-height: var(--btn-h-dense);
-		padding: 0 14px;
-		border-radius: var(--btn-radius);
-		background: var(--bg-hover);
-		color: var(--text);
-		font-size: 13px;
-		font-weight: 500;
-		transition:
-			background var(--dur-fast) ease,
-			transform var(--dur-fast) ease;
-	}
-	:global(html[data-touch]) .btn {
-		min-height: var(--tap);
-	}
-	.btn:active:not(:disabled) {
-		transform: scale(var(--press));
-	}
-	.btn:disabled {
-		opacity: 0.5;
-		cursor: not-allowed;
-	}
-	.toggle {
-		flex: 0 0 auto;
-		width: 42px;
-		height: 24px;
-		border-radius: 999px;
-		background: var(--bg-active);
-		position: relative;
-		transition: background var(--dur-pane) ease;
-	}
-	:global(html[data-touch]) .toggle {
-		width: 50px;
-		height: 30px;
-	}
-	:global(html[data-touch]) .toggle::after {
-		content: '';
-		position: absolute;
-		inset: -7px 0;
-	}
-	.toggle.on {
-		background: var(--accent);
-	}
-	.knob {
-		position: absolute;
-		top: 3px;
-		left: 3px;
-		width: 18px;
-		height: 18px;
-		border-radius: 50%;
-		background: var(--knob-bg);
-		box-shadow: var(--shadow-knob);
-		transition: transform var(--dur-pop) var(--ease-out);
-	}
-	:global(html[data-touch]) .knob {
-		width: 24px;
-		height: 24px;
-	}
-	.toggle.on .knob {
-		transform: translateX(18px);
-	}
-	:global(html[data-touch]) .toggle.on .knob {
-		transform: translateX(20px);
 	}
 	.more {
 		flex: 0 0 auto;
@@ -712,20 +551,21 @@
 		opacity: 0.5;
 		cursor: not-allowed;
 	}
+	.more:focus-visible {
+		outline: 2px solid var(--focus-ring);
+		outline-offset: 1px;
+	}
 	@media (hover: hover) {
-		.btn:hover:not(:disabled) {
-			background: var(--bg-active);
-		}
 		.more:hover:not(:disabled) {
 			background: var(--bg-hover);
 			color: var(--text);
 		}
 	}
-	.btn:focus-visible,
-	.toggle:focus-visible,
-	.more:focus-visible {
-		outline: 2px solid var(--focus-ring);
-		outline-offset: 1px;
+	.actions {
+		justify-content: flex-start;
+	}
+	.from-file {
+		margin-top: 14px;
 	}
 	.file-input {
 		display: none;

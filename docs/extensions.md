@@ -63,7 +63,7 @@ tools: (host) => [
 
 ## Completion providers and full harnesses
 
-`harnesses` maps an exact configured provider ID to a completion adapter. Add the corresponding provider through Settings → AI; the existing picker and model/profile settings continue to work. No default traffic is redirected. `complete(request)` receives messages, tool definitions, streaming callback and abort signal and returns the same `CompletionResult` used by built-in transports. An extension may call its own server or SDK. Use the platform HTTP transport if mobile support is required. Credentials belong in secure storage or the adapter, never Markdown/frontmatter.
+`harnesses` maps an exact configured provider ID to a completion adapter. Add the corresponding provider through Settings → Chat & AI; the existing picker and model/profile settings continue to work. No default traffic is redirected. `complete(request)` receives messages, tool definitions, streaming callback and abort signal and returns the same `CompletionResult` used by built-in transports. An extension may call its own server or SDK. Use the platform HTTP transport if mobile support is required. Credentials belong in secure storage or the adapter, never Markdown/frontmatter.
 
 `ownsAuthentication: true` allows an adapter with its own authentication to run without a built-in API key. This does not mark it local: keep the configured provider's `local` flag false for a remote service so the host's existing encrypted-note and local-only-folder privacy checks still apply.
 
@@ -85,11 +85,11 @@ settings: [
 ];
 ```
 
-Settings has six pages (`SETTINGS_PAGES` in `lib/settingsSections.ts`: general, sync, ai, extensions, account, advanced); one with nothing in it isn't listed. An optional `page` names the section's; without it the section goes on Extensions. Extensions and Advanced list their sections and open one at a time; the other pages show theirs one below another, an extension's first. A section with `instead: '<built-in id>'` (a getter over `$state`, say) stands in for that one. An installed extension's sections open from the ⋯ menu of its row on Extensions. `lib/settingsNav.ts` builds the pages, and `SettingsNav.svelte` lists them.
+Settings has seven pages (`SETTINGS_PAGES` in `lib/settingsSections.ts`: general, chat, memory, notes, sync, extensions, account); one with nothing in it isn't listed. An optional `page` names the section's; without it the section goes on Extensions. A page shows its sections one below another, an extension's first or, with `after: '<built-in id>'`, after that one. `row: true` makes a long one a row that opens it alone; on Extensions every added section is one. A section with `instead: '<built-in id>'` (a getter over `$state`, say) stands in for that one. An installed extension's sections open from the ⋯ menu of its row on Extensions. The pages of before 0.11 still work: `ai` is chat now, and `advanced` is Extensions (`openSettings('advanced')` opens Notes). `lib/settingsNav.ts` builds the pages, and `SettingsNav.svelte` lists them. A section's root has the class `st`: its groups, rows, texts and controls then look like everyone's (`components/settings/rows.css`), and it styles only what no other section has.
 
 ## The AI pane
 
-`assistant()` (read reactively) returns a component that replaces the AI pane beside the notes, or undefined for the app's own pane. The first extension that returns one wins. While it does, the pane's buttons show whatever Settings → AI says, and `<section class="harness">` is the layout hook the component has to render (width, tablet sheet, phone page).
+`assistant()` (read reactively) returns a component that replaces the AI pane beside the notes, or undefined for the app's own pane. The first extension that returns one wins. While it does, the pane's buttons show whatever Settings → Chat & AI says, and `<section class="harness">` is the layout hook the component has to render (width, tablet sheet, phone page).
 
 ## Primary views and the shell (Labs)
 

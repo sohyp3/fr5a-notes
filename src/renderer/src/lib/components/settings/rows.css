@@ -1,15 +1,27 @@
 /* Hallmark · checked: 2026-12-19 · genre: editorial · shape: app screen
  * built: the project · redesign: polish · v2.0.0 */
-/* The rows of the app's own Settings sections (`.st`). `:where`: a section may restyle them. */
+/*
+ * How every Settings section looks, the app's own and the extensions': a section's root has the
+ * class `st`, and its groups, rows, texts and controls the ones below. A section styles only what no
+ * other one has. `:where`: it may still restyle these.
+ */
 .st.group,
 :where(.st) .group {
-	margin-bottom: 26px;
+	margin-bottom: 30px;
 }
-:where(.st) h3 {
+:where(.st) :is(h3, h4) {
+	margin: 0 0 4px;
 	font-size: 13px;
 	font-weight: 600;
 	color: var(--text-muted);
-	margin: 0 0 4px;
+}
+/* Under a heading: what the group is about. */
+.st.lead,
+:where(.st) .lead {
+	margin: 0 0 10px;
+	font-size: 13px;
+	line-height: 1.55;
+	color: var(--text-muted);
 }
 :where(.st) .row {
 	display: flex;
@@ -21,6 +33,12 @@
 }
 :where(.st) .row:last-child {
 	box-shadow: none;
+}
+/* A row that is a form of its own: its fields one below another. */
+:where(.st) .row.stack {
+	flex-direction: column;
+	align-items: stretch;
+	gap: 12px;
 }
 /* Narrow screens: the control drops under its label instead of squeezing it. */
 :where(.phone .st) .row.wrap {
@@ -48,6 +66,18 @@
 	gap: 2px;
 	min-width: 0;
 }
+/* A control with its name above it. */
+:where(.st) .field {
+	display: flex;
+	flex-direction: column;
+	gap: 5px;
+	min-width: 0;
+}
+:where(.st) .small {
+	font-size: 12.5px;
+	font-weight: 500;
+	color: var(--text-muted);
+}
 :where(.st) .name {
 	font-size: 14px;
 	font-weight: 500;
@@ -57,9 +87,27 @@
 	font-size: 15px;
 }
 :where(.st) .desc {
-	font-size: 12px;
+	font-size: 12.5px;
 	line-height: 1.45;
 	color: var(--text-muted);
+	overflow-wrap: anywhere;
+}
+:where(.phone .st) .desc {
+	font-size: 13px;
+}
+:where(.st) :is(.desc, .msg, .prose).error {
+	color: var(--danger);
+}
+/* What came of something: below the form or row it belongs to. */
+:where(.st) .msg {
+	margin: 8px 0 0;
+	font-size: 13px;
+	line-height: 1.5;
+	color: var(--text-muted);
+	overflow-wrap: anywhere;
+}
+:where(.st) .stack > .msg {
+	margin: 0;
 }
 :where(.st) .desc.path {
 	overflow: hidden;
@@ -75,8 +123,17 @@
 }
 :where(.st) .row-actions {
 	display: flex;
+	align-items: center;
 	gap: 8px;
 	flex: 0 0 auto;
+}
+/* A form's buttons. */
+:where(.st) .actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 8px;
 }
 :where(.st) code {
 	font-family: var(--font-mono);
@@ -86,6 +143,10 @@
 }
 :where(.st) .btn {
 	flex: 0 0 auto;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
 	min-height: var(--btn-h-dense);
 	padding: 0 14px;
 	border-radius: var(--btn-radius);
@@ -101,11 +162,72 @@
 html[data-touch] :where(.st) .btn {
 	min-height: var(--tap);
 }
-:where(.st) .btn:hover {
-	background: var(--bg-active);
+@media (hover: hover) {
+	:where(.st) .btn:hover:not(:disabled) {
+		background: var(--bg-active);
+	}
 }
-:where(.st) .btn:active {
+:where(.st) .btn:active:not(:disabled) {
 	transform: scale(var(--press));
+}
+:where(.st) .btn:disabled {
+	opacity: 0.5;
+	cursor: not-allowed;
+}
+:where(.st) :is(.btn, .seg, .swatch):focus-visible {
+	outline: 2px solid var(--focus-ring);
+	outline-offset: 2px;
+}
+:where(.st) .btn.primary {
+	background: var(--accent);
+	box-shadow: none;
+	color: var(--on-accent);
+}
+@media (hover: hover) {
+	:where(.st) .btn.primary:hover:not(:disabled) {
+		background: var(--accent);
+		filter: brightness(1.08);
+	}
+}
+:where(.st) .btn.danger {
+	color: var(--danger);
+}
+:where(.st) :is(input, textarea):where(:not([type='checkbox'], [type='radio'], [type='range'])) {
+	box-sizing: border-box;
+	min-width: 0;
+	min-height: 36px;
+	padding: 0 11px;
+	border: none;
+	border-radius: var(--btn-radius);
+	background: var(--bg-hover);
+	box-shadow: inset 0 0 0 1px var(--table-line);
+	color: var(--text);
+	font: inherit;
+	font-size: 14px;
+}
+:where(.st) textarea {
+	padding: 9px 11px;
+	line-height: 1.5;
+	resize: vertical;
+}
+html[data-touch]
+	:where(.st)
+	:is(input, textarea):where(:not([type='checkbox'], [type='radio'], [type='range'])) {
+	min-height: var(--tap);
+	font-size: 16px; /* or iOS zooms in */
+}
+:where(.st) :is(input, textarea)::placeholder {
+	color: var(--text-faint);
+}
+:where(.st) :is(input, textarea):focus {
+	outline: 2px solid var(--focus-ring);
+	outline-offset: -1px;
+}
+:where(.st) :is(input[type='checkbox'], input[type='radio']) {
+	accent-color: var(--accent);
+}
+:where(.st) a {
+	color: var(--accent-ink);
 }
 :where(.st) select {
 	flex: 0 0 auto;
@@ -119,7 +241,13 @@ html[data-touch] :where(.st) .btn {
 	box-shadow: inset 0 0 0 1px var(--table-line);
 	border-radius: var(--btn-radius);
 	padding: 0 10px;
+	max-width: 100%;
 	cursor: pointer;
+}
+/* As tall as the text fields it stands among. */
+:where(.st) .field select {
+	min-height: 36px;
+	font-size: 14px;
 }
 html[data-touch] :where(.st) select {
 	min-height: 44px;

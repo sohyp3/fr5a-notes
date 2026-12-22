@@ -92,7 +92,7 @@
 	const choiceKey = (providerId: string, model: string) => `${providerId}|${model}`;
 	/**
 	 * The model picker, per provider: the suggested models, its default, extra ones starred
-	 * in Settings → AI, and the model this chat already uses (to show it).
+	 * in Settings → Chat & AI, and the model this chat already uses (to show it).
 	 */
 	const choices = $derived.by((): Choice[] => {
 		const out: Choice[] = [];
@@ -697,7 +697,7 @@
 								class={['chip', { off: !tab.useCurrent || app.aiBlocksActive }]}
 								aria-pressed={tab.useCurrent}
 								title={app.aiBlocksActive
-									? 'The open note is encrypted: unlock it (and allow it in Settings → Advanced → Encryption) for the assistant to read it'
+									? 'The open note is encrypted: unlock it (and allow it in Settings → Sync & privacy → Encryption) for the assistant to read it'
 									: app.activeEncrypted
 										? 'Attach the open note (encrypted: the chat then stays on this device)'
 										: app.settings.tabs
@@ -843,7 +843,7 @@
 								<p class="muted">
 									Get one at <a href={OPENCODE_KEY_URL} target="_blank" rel="noreferrer"
 										>opencode.ai/console</a
-									>, then paste it in Settings → AI.
+									>, then paste it in Settings → Chat & AI.
 								</p>
 							{/if}
 							<button class="btn" onclick={() => app.openSettings('ai')}>Open AI settings</button>
@@ -902,7 +902,7 @@
 									<div
 										class="usage"
 										title={recordCost(e.usage, priced(e.usage.provider, e.usage.model)) === null
-											? 'Tokens of this reply (tool steps included). models.dev lists no price for this model: add one under Settings → AI to see the cost.'
+											? 'Tokens of this reply (tool steps included). models.dev lists no price for this model: add one under Settings → Chat & AI to see the cost.'
 											: 'Tokens and cost of this reply, tool steps included'}
 									>
 										{replyUsage(e.usage)}

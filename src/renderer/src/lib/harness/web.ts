@@ -29,7 +29,7 @@ export async function webSearch(
 	const limit = Math.max(1, Math.min(max ?? (profile.kind === 'exa' ? exa.numResults : 6), 100));
 	if (kind?.needsKey && !apiKey?.trim())
 		throw new Error(
-			`${kind.label} needs an API key: paste it in Settings → Advanced → Web search.`
+			`${kind.label} needs an API key: paste it in Settings → Chat & AI → Web search.`
 		);
 	let res;
 	if (profile.kind === 'duckduckgo') {
@@ -46,12 +46,12 @@ export async function webSearch(
 		const results = parseDuckDuckGo(res.body);
 		if (!results.length && /anomaly|captcha/i.test(res.body))
 			throw new Error(
-				'DuckDuckGo asked for a captcha. Retry later, or pick another provider in Settings → AI.'
+				'DuckDuckGo asked for a captcha. Retry later, or pick another provider in Settings → Chat & AI.'
 			);
 		return results.slice(0, limit);
 	} else if (profile.kind === 'searxng') {
 		const base = profile.baseUrl.trim().replace(/\/+$/, '');
-		if (!base) throw new Error('Set your SearXNG URL in Settings → AI.');
+		if (!base) throw new Error('Set your SearXNG URL in Settings → Chat & AI.');
 		res = await http.httpFetch({
 			url: `${base}/search?q=${q}&format=json`,
 			headers: { Accept: 'application/json', 'User-Agent': UA },
@@ -146,11 +146,11 @@ export function searchError(body: string): string {
 			const field = e.meta?.errors?.[0];
 			const where = field?.loc ? ` (${field.loc.join(' ')}: ${field.msg})` : '';
 			if (e.code === 'SUBSCRIPTION_TOKEN_INVALID')
-				return `${e.detail} Check the key in Settings → Advanced → Web search.`;
+				return `${e.detail} Check the key in Settings → Chat & AI → Web search.`;
 			if (e.detail) return `${e.detail}${where}`;
 		}
 		if (j?.tag === 'INVALID_API_KEY')
-			return 'Invalid API key. Check the key in Settings → Advanced → Web search.';
+			return 'Invalid API key. Check the key in Settings → Chat & AI → Web search.';
 		const d = j?.detail;
 		if (typeof d === 'string') return d;
 		if (d?.error) return String(d.error);

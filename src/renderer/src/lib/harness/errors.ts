@@ -11,7 +11,7 @@ export interface ErrorInfo {
 	hint: string;
 	/** Sending the same message again could work. */
 	retry: boolean;
-	/** The fix is in Settings → AI. */
+	/** The fix is in Settings → Chat & AI. */
 	settings: boolean;
 }
 
@@ -37,7 +37,7 @@ export function describeError(message: string, status?: number, online = true): 
 		return {
 			kind: 'setup',
 			title: 'OpenCode’s free models only work in the OpenCode app',
-			hint: 'Pick a paid model: star one under Settings → AI → OpenCode → Models, then choose it here.',
+			hint: 'Pick a paid model: star one under Settings → Chat & AI → OpenCode → Models, then choose it here.',
 			retry: false,
 			settings: true
 		};
@@ -57,7 +57,7 @@ export function describeError(message: string, status?: number, online = true): 
 		return {
 			kind: 'auth',
 			title: 'The provider refused the key',
-			hint: 'Check the API key for this provider in Settings → AI.',
+			hint: 'Check the API key for this provider in Settings → Chat & AI.',
 			retry: false,
 			settings: true
 		};

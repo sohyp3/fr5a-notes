@@ -470,7 +470,7 @@
 		crumbAt = { x: r.left, y: r.bottom + 4 };
 	}
 
-	/** A note action as a row of ⋯ (Settings → Toolbar put it there, or the bar ran out of room). */
+	/** A note action as a row of ⋯ (Settings → Notes → Toolbar put it there, or the bar ran out of room). */
 	function noteRow(id: NoteItem): MenuItem {
 		switch (id) {
 			case 'edit':
@@ -650,7 +650,7 @@
 	}
 
 	/**
-	 * Image / table / link / highlight while editing. Settings → Toolbar makes each a
+	 * Image / table / link / highlight while editing. Settings → Notes → Toolbar makes each a
 	 * button (header with a mouse, formatting toolbar on touch) or a row of Insert.
 	 */
 	const inserts = $derived.by((): InsertAction[] => {
@@ -699,7 +699,7 @@
 
 	const headerInsertItems = $derived(insertRows(grouped, () => insertBtn));
 
-	// --- the bar: what sits in it, what waits in ⋯ (Settings → Toolbar) ----------
+	// --- the bar: what sits in it, what waits in ⋯ (Settings → Notes → Toolbar) ----------
 
 	const noteApplies = (id: NoteItem): boolean =>
 		id === 'edit'
@@ -1068,7 +1068,7 @@
 						>{:else if !editable && !narrow}<span class="state">Viewing</span>{/if}
 				</div>
 			{/if}
-			<!-- Right-click moves a button into its menu (mouse); Settings → Toolbar does the rest. -->
+			<!-- Right-click moves a button into its menu (mouse); Settings → Notes → Toolbar does the rest. -->
 			<!-- svelte-ignore a11y_no_static_element_interactions -->
 			<div class="editor-actions" oncontextmenu={onBarContext}>
 				{#each onBar as id (id)}

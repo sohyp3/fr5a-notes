@@ -5,7 +5,7 @@ import { installFakeApi } from './fakeApi';
 /**
  * Hiding a note or folder from AI encrypts it: without a key it asks to set
  * encryption up; with one the file's body becomes an armored message. Notes
- * hidden before that (still plain) are encrypted from Settings → Encryption.
+ * hidden before that (still plain) are encrypted from Settings → Sync & privacy → Encryption.
  */
 
 const PGP = '-----BEGIN PGP MESSAGE-----';
@@ -39,7 +39,7 @@ async function openEncryptionSettings(page: Page) {
 	await openSection(page, 'Encryption');
 }
 
-/** Settings → Encryption: switch it on and create a key (stays in Settings). */
+/** Settings → Sync & privacy → Encryption: switch it on and create a key (stays in Settings). */
 async function createKey(page: Page) {
 	await openEncryptionSettings(page);
 	await page.getByRole('switch', { name: 'Encrypt notes' }).click();

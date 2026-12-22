@@ -418,7 +418,7 @@
 </script>
 
 {#if part === 'models'}
-	<section class="group">
+	<section class="st group">
 		<h3>Providers</h3>
 		<p class="lead">The selected provider is the default; each AI tab can switch.</p>
 		<div class="providers" role="radiogroup" aria-label="Default provider">
@@ -427,7 +427,7 @@
 				{@const starred = cfg.favorites.filter((f) => f.provider === p.id).length}
 				<div class={['provider', { open, 'is-default': cfg.defaultProvider === p.id }]}>
 					<div class="phead">
-						<label class="pick">
+						<label class="choose">
 							<input
 								type="radio"
 								name="default-provider"
@@ -735,7 +735,7 @@
 		{/if}
 	</section>
 
-	<section class="group">
+	<section class="st group">
 		<h3>Usage</h3>
 		<div class="row">
 			<div class="label">
@@ -747,7 +747,7 @@
 	</section>
 	{#if usageOpen}<UsagePanel onclose={() => (usageOpen = false)} />{/if}
 {:else if part === 'search'}
-	<section class="group" id="web-search">
+	<section class="st group" id="web-search">
 		<h3>Web search</h3>
 		<p class="lead">
 			Lets the AI look things up (<code>web_search</code> + <code>fetch_url</code>): ask it to
@@ -987,7 +987,7 @@
 		{/if}
 	</section>
 {:else}
-	<section class="group">
+	<section class="st group">
 		<h3>Hidden from cloud AI</h3>
 		<p class="lead">
 			Cloud providers never receive these notes: not as context, not through tools. Providers that
@@ -1057,7 +1057,7 @@
 		</div>
 	</section>
 
-	<section class="group">
+	<section class="st group">
 		<h3>Skills</h3>
 		<p class="lead">
 			Markdown prompts in <code>.fr5a/skills/</code> — edit or add your own. Packs from git (incl.
@@ -1088,7 +1088,7 @@
 		{#if packMsg}<p class={['msg', { error: packMsg.kind === 'error' }]}>{packMsg.text}</p>{/if}
 	</section>
 
-	<section class="group">
+	<section class="st group">
 		<h3>Limits</h3>
 		<div class="row">
 			<label class="label" for="chats-folder">
@@ -1136,52 +1136,6 @@
 {/if}
 
 <style>
-	.group {
-		margin-bottom: 28px;
-	}
-	.group h3 {
-		font-size: 13px;
-		font-weight: 600;
-		color: var(--text-muted);
-		margin: 0 0 4px;
-	}
-	.lead {
-		margin: 0 0 10px;
-		font-size: 12.5px;
-		line-height: 1.5;
-		color: var(--text-muted);
-	}
-	.row {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 16px;
-		padding: 10px 2px;
-	}
-	.label,
-	.field {
-		display: flex;
-		flex-direction: column;
-		gap: 4px;
-		min-width: 0;
-	}
-	.name {
-		font-size: 14px;
-		font-weight: 500;
-		color: var(--text-strong);
-	}
-	.desc {
-		font-size: 12px;
-		line-height: 1.45;
-		color: var(--text-muted);
-		overflow-wrap: anywhere;
-	}
-	.small {
-		font-size: 12px;
-		font-weight: 500;
-		color: var(--text-muted);
-	}
-
 	/* --- suggested models --------------------------------------------------- */
 	.picks {
 		display: flex;
@@ -1241,7 +1195,7 @@
 		min-height: 52px;
 		padding: 4px 6px 4px 12px;
 	}
-	.pick {
+	.choose {
 		flex: 1;
 		min-width: 0;
 		display: flex;
@@ -1249,7 +1203,7 @@
 		gap: 12px;
 		cursor: pointer;
 	}
-	.pick input {
+	.choose input {
 		flex: 0 0 auto;
 		width: 18px;
 		height: 18px;
@@ -1307,9 +1261,6 @@
 		white-space: nowrap;
 	}
 	.add {
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
 		margin-top: 10px;
 	}
 	.form {
@@ -1467,29 +1418,6 @@
 	:global(.settings.phone) .exa-grid .wide {
 		grid-column: auto;
 	}
-
-	/* --- shared controls --------------------------------------------------- */
-	input:not([type='checkbox']):not([type='radio']),
-	select {
-		font: inherit;
-		font-size: 13.5px;
-		min-height: 34px;
-		padding: 0 10px;
-		border-radius: 8px;
-		border: 1px solid var(--bg-hover);
-		background: var(--bg-secondary);
-		color: var(--text-main);
-	}
-	:global(html[data-touch]) input:not([type='checkbox']):not([type='radio']),
-	:global(html[data-touch]) select {
-		min-height: 44px;
-		font-size: 16px;
-	}
-	input:focus,
-	select:focus {
-		outline: 2px solid var(--focus-ring);
-		outline-offset: -1px;
-	}
 	.num {
 		width: 80px;
 	}
@@ -1514,7 +1442,6 @@
 	}
 	.check input {
 		margin-top: 3px;
-		accent-color: var(--accent);
 	}
 
 	/* --- hidden from cloud AI -------------------------------------------- */
@@ -1619,52 +1546,11 @@
 		width: 180px;
 		min-width: 0;
 	}
-	.actions {
-		display: flex;
-		align-items: center;
-		justify-content: flex-end;
-		gap: 8px;
-		flex-wrap: wrap;
-	}
 	.actions.start {
 		justify-content: flex-start;
 	}
-	.btn {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		min-height: var(--btn-h-dense);
-		padding: 0 14px;
-		border-radius: var(--btn-radius);
-		background: var(--bg-hover);
-		color: var(--text-main);
-		font-size: 13px;
-		font-weight: 500;
-		transition:
-			background var(--dur-fast) ease,
-			transform var(--dur-fast) ease;
-	}
-	:global(html[data-touch]) .btn {
-		min-height: var(--tap);
-	}
 	:global(html[data-touch]) .btn.icon {
 		min-width: 44px;
-	}
-	.btn:hover {
-		background: var(--bg-active);
-	}
-	.btn:active:not(:disabled) {
-		transform: scale(var(--press));
-	}
-	.btn.primary {
-		background: var(--accent);
-		color: var(--on-accent);
-	}
-	.btn.danger {
-		color: var(--danger);
-	}
-	.btn:disabled {
-		opacity: 0.5;
 	}
 	.btn.icon {
 		padding: 0 9px;
@@ -1676,15 +1562,6 @@
 	.spin {
 		display: grid;
 		animation: spin var(--dur-spin) linear infinite;
-	}
-	.msg {
-		margin: 0;
-		font-size: 13px;
-		color: var(--text-muted);
-		overflow-wrap: anywhere;
-	}
-	.msg.error {
-		color: var(--danger);
 	}
 	.skills {
 		display: flex;
@@ -1701,9 +1578,6 @@
 	.pack {
 		margin-top: 10px;
 	}
-	a {
-		color: var(--accent-ink);
-	}
 	.inline select {
 		flex: 1;
 		min-width: 0;
@@ -1715,12 +1589,6 @@
 	.inline input {
 		flex: 1;
 		min-width: 0;
-	}
-	code {
-		font-family: var(--font-mono);
-		font-size: 11.5px;
-		/* `<!--` must not become an arrow ligature. */
-		font-variant-ligatures: none;
 	}
 	@keyframes spin {
 		to {

@@ -2,7 +2,7 @@
  * What chats cost. Each model call reports its tokens (`usage` in the
  * response; streams send it in the last chunk). Cost is what the provider
  * reports when it does (OpenRouter), else tokens × the provider's price set
- * in Settings → AI, else the model's models.dev price (prices.ts), else free
+ * in Settings → Chat & AI, else the model's models.dev price (prices.ts), else free
  * for local models, else unknown. One record per
  * run (a message and its tool steps) goes into the session file, so a chat's
  * cost syncs with it and the Usage window can add everything up.

@@ -13,11 +13,11 @@ test.describe('@maps mind maps and graph', () => {
 			}
 		});
 
-		// Enable Mind maps via Settings -> Advanced -> Links & maps.
+		// Enable Mind maps via Settings → Notes → Links & maps.
 		await page.keyboard.press('Control+,');
 		await page
 			.getByRole('navigation', { name: 'Settings sections' })
-			.getByRole('button', { name: /^Advanced/ })
+			.getByRole('button', { name: /^Notes/ })
 			.click();
 		await page.getByRole('button', { name: /Links & maps/ }).click();
 		const mapsToggle = page.getByRole('switch', { name: 'Mind maps' });

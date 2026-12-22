@@ -1,7 +1,7 @@
 /**
  * The note toolbars (`Editor.svelte`'s header and the touch formatting
  * toolbar): which buttons sit in a bar and which wait in its menu.
- * Settings → Toolbar; kept with the settings, so per device.
+ * Settings → Notes → Toolbar; kept with the settings, so per device.
  */
 import type { IconName } from './icons';
 

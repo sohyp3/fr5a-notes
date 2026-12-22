@@ -56,8 +56,16 @@
 	}
 </script>
 
-<section class="group">
-	<h2>Sync repositories</h2>
+<section class="st group">
+	<h3>Folders with a repository of their own</h3>
+	<p class="lead">
+		A folder with its own git repo syncs to its own remote and is kept out of the root repo (added
+		to <code>.gitignore</code>). Use it to send <code>private/</code> or <code>.fr5a/</code>
+		(AI sessions) only to your server. A new folder is cloned into; a folder that already has notes becomes
+		its own repo, and the root stops tracking it — what the root already pushed stays in its history.
+		{#if !mobile}Uses your system git credentials (SSH keys, or the credential helper your notes
+			repo uses).{/if}
+	</p>
 	{#each repos as r (r.path)}
 		<div class="row">
 			<div class="label">
@@ -69,15 +77,7 @@
 			{/if}
 		</div>
 	{/each}
-	<p class="hint">
-		A folder with its own git repo syncs to its own remote and is kept out of the root repo (added
-		to <code>.gitignore</code>). Use it to send <code>private/</code> or <code>.fr5a/</code>
-		(AI sessions) only to your server. A new folder is cloned into; a folder that already has notes becomes
-		its own repo, and the root stops tracking it — what the root already pushed stays in its history.
-		{#if !mobile}Uses your system git credentials (SSH keys, or the credential helper your notes
-			repo uses).{/if}
-	</p>
-	{#if message && !adding}<p class={['msg after', { error: message.kind === 'error' }]}>
+	{#if message && !adding}<p class={['msg', { error: message.kind === 'error' }]}>
 			{message.text}
 		</p>{/if}
 	{#if platform.syncAddRepo}
@@ -124,129 +124,9 @@
 				</div>
 			</div>
 		{:else}
-			<div class="actions">
-				<button class="btn" onclick={() => (adding = true)}>Add folder repo…</button>
+			<div class="row">
+				<button class="btn" onclick={() => (adding = true)}>Add a folder…</button>
 			</div>
 		{/if}
 	{/if}
 </section>
-
-<style>
-	.group {
-		margin-bottom: 30px;
-	}
-	.group h2 {
-		font-size: 13px;
-		font-weight: 600;
-		color: var(--text-muted);
-		margin: 0 0 6px;
-	}
-	.row {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 16px;
-		padding: 12px 2px;
-		box-shadow: inset 0 -1px 0 var(--bg-hover);
-	}
-	.row.stack {
-		flex-direction: column;
-		align-items: stretch;
-		gap: 12px;
-		box-shadow: none;
-	}
-	.label,
-	.field {
-		display: flex;
-		flex-direction: column;
-		gap: 4px;
-		min-width: 0;
-	}
-	.name {
-		font-size: 14px;
-		color: var(--text-strong);
-	}
-	.desc,
-	.hint {
-		font-size: 12px;
-		color: var(--text-muted);
-		overflow-wrap: anywhere;
-	}
-	.hint {
-		margin: 10px 2px;
-		line-height: 1.5;
-	}
-	input {
-		font: inherit;
-		font-size: 14px;
-		padding: 9px 11px;
-		border-radius: 8px;
-		border: 1px solid var(--bg-hover);
-		background: var(--bg-secondary);
-		color: var(--text-main);
-	}
-	input:focus {
-		outline: 2px solid var(--focus-ring);
-		outline-offset: -1px;
-	}
-	.actions {
-		display: flex;
-		justify-content: flex-end;
-		gap: 8px;
-	}
-	.btn {
-		padding: 0 14px;
-		border-radius: var(--btn-radius);
-		background: var(--bg-hover);
-		color: var(--text-main);
-		font-size: 13px;
-		font-weight: 500;
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		min-height: var(--btn-h-dense);
-		transition:
-			background var(--dur-fast) ease,
-			filter var(--dur-fast) ease,
-			transform var(--dur-fast) ease;
-	}
-	:global(html[data-touch]) .btn {
-		min-height: var(--tap);
-	}
-	@media (hover: hover) {
-		.btn:hover:not(:disabled) {
-			background: var(--bg-active);
-		}
-		.btn.primary:hover:not(:disabled) {
-			background: var(--accent);
-			filter: brightness(1.08);
-		}
-	}
-	.btn:active:not(:disabled) {
-		transform: scale(var(--press));
-	}
-	.btn.primary {
-		background: var(--accent);
-		color: var(--on-accent);
-	}
-	.btn:disabled {
-		opacity: 0.5;
-		cursor: not-allowed;
-	}
-	.msg {
-		margin: 0;
-		font-size: 13px;
-		color: var(--text-muted);
-	}
-	.msg.after {
-		margin: 0 2px 10px;
-		line-height: 1.5;
-	}
-	.msg.error {
-		color: var(--danger);
-	}
-	code {
-		font-family: var(--font-mono);
-		font-size: 11.5px;
-	}
-</style>

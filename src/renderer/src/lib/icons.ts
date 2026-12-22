@@ -9,6 +9,7 @@ import ArrowDownToLine from '@lucide/svelte/icons/arrow-down-to-line';
 import ArrowRight from '@lucide/svelte/icons/arrow-right';
 import ArrowUpFromLine from '@lucide/svelte/icons/arrow-up-from-line';
 import Bold from '@lucide/svelte/icons/bold';
+import Brain from '@lucide/svelte/icons/brain';
 import Check from '@lucide/svelte/icons/check';
 import ChevronDown from '@lucide/svelte/icons/chevron-down';
 import ChevronLeft from '@lucide/svelte/icons/chevron-left';
@@ -176,6 +177,7 @@ export const ICONS = {
 	redo: Redo2,
 	// AI
 	ai: Sparkles,
+	memory: Brain,
 	chats: MessagesSquare,
 	history: History,
 	plus: Plus,

@@ -1,7 +1,7 @@
 import { codeLines } from './blocks';
 
 /**
- * Highlights (Settings → Editor). A comment on its own line marks the line
+ * Highlights (Settings → Notes → Editor). A comment on its own line marks the line
  * next to it, so the Markdown stays clean everywhere else:
  *
  *   <!-- highlight -->                the whole line, yellow

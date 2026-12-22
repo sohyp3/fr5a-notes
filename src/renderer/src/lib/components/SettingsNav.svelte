@@ -8,7 +8,8 @@
 
 	const app = getAppState();
 	const appVersion = __APP_VERSION__;
-	const appCommit = __APP_COMMIT__;
+	/** For a bug report; nothing to read for anyone else. */
+	const build = __APP_COMMIT__ ? `Build ${__APP_COMMIT__}` : undefined;
 </script>
 
 <nav class={['nav', { index }]} aria-label="Settings sections">
@@ -27,15 +28,15 @@
 			</button>
 		{/each}
 	{/if}
-	<p class="version" title="Version{appCommit ? ` (${appCommit})` : ''}">
-		fr5a {appVersion}{#if appCommit}<span class="commit"> ({appCommit})</span>{/if}
-	</p>
+	<p class="version" title={build}>fr5a {appVersion}</p>
 </nav>
 
 <style>
 	.nav {
 		display: flex;
 		flex-direction: column;
+		flex: 1;
+		min-height: 0;
 		height: 100%;
 		box-sizing: border-box;
 		gap: 1px;
@@ -93,9 +94,6 @@
 		color: var(--text-faint);
 		font-variant-numeric: tabular-nums;
 		user-select: text;
-	}
-	.version .commit {
-		margin-inline-start: 0.35em;
 	}
 	@media (hover: hover) {
 		.nav-item:hover:not(.on) {
