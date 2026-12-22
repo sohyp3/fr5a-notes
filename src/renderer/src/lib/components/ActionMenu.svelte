@@ -239,7 +239,7 @@
 <style>
 	.menu {
 		position: fixed;
-		z-index: 120;
+		z-index: 138; /* over a sheet or dialog it was opened from, under a question about it */
 		box-sizing: border-box;
 		min-width: 190px;
 		max-width: min(320px, calc(100% - 16px));
@@ -348,7 +348,7 @@
 	.sheet-root {
 		position: fixed;
 		inset: 0;
-		z-index: 120;
+		z-index: 138; /* over a sheet or dialog it was opened from, under a question about it */
 		/* Only the scrim and sheet take taps (they let go while leaving). */
 		pointer-events: none;
 	}
