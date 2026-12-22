@@ -127,6 +127,23 @@
 	gap: 8px;
 	flex: 0 0 auto;
 }
+/* Rows that are a list to a screen reader. */
+:where(.st) .list {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+/* A word beside a name: "This device", a plan. */
+:where(.st) .tag {
+	display: inline-block;
+	padding: 1px 8px;
+	border-radius: 999px;
+	background: var(--bg-hover);
+	font-size: 12px;
+	font-weight: 500;
+	color: var(--text-muted);
+	white-space: nowrap;
+}
 /* A form's buttons. */
 :where(.st) .actions {
 	display: flex;
