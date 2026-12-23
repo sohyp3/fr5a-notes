@@ -57,7 +57,7 @@ async function connect(page: Page) {
 		.locator('.sidebar-wrap')
 		.getByRole('button', { name: 'Settings', exact: true })
 		.click();
-	await openSection(page, 'Sync');
+	await openSection(page, 'Sync & privacy');
 	await page.getByLabel('HTTPS clone URL').fill(REMOTE_URL);
 	await page.getByLabel(/access token/i).fill(TOKEN);
 	await page.getByRole('button', { name: 'Connect' }).click();
