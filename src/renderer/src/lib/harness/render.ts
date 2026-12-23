@@ -69,9 +69,11 @@ const NOTE_URL = /^(?![a-z][a-z\d+.-]*:)[^?#]+\.(?:md|markdown|txt|csv)$/i;
 const noteLink = (note: string, label: string): string =>
 	`<a class="md-note" role="link" tabindex="0" data-note="${escapeHtml(note)}">${label}</a>`;
 
-/** The name shown for a note's path: its last part, without the extension. */
+/** The name shown for a note's path: its last part, without the extension. A `#tag` stays whole. */
 export const noteLabel = (path: string): string =>
-	(path.split('/').filter(Boolean).pop() ?? path).replace(/\.(?:md|markdown)$/i, '');
+	/^#[^.]+$/.test(path.trim())
+		? path.trim()
+		: (path.split('/').filter(Boolean).pop() ?? path).replace(/\.(?:md|markdown)$/i, '');
 
 /** `[[Folder/Note]]` or `[[Folder/Note|shown]]`: the note and the text to show. */
 export const WIKI_LINK = /\[\[([^[\]|\n]+)(?:\|([^[\]\n]+))?\]\]/g;

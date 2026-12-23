@@ -222,6 +222,8 @@
 		padding: 5px 10px;
 		box-shadow: inset 0 -1px 0 var(--bg-active);
 		text-align: start;
+		/* A narrow pane scrolls the table sideways, it never cuts words in two. */
+		overflow-wrap: break-word;
 	}
 	.md :global(th) {
 		color: var(--text-strong);
