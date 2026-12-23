@@ -72,8 +72,7 @@ async function framePage(): Promise<string> {
 		"style-src 'unsafe-inline'",
 		'img-src data: blob:',
 		"base-uri 'none'",
-		"form-action 'none'",
-		"webrtc 'block'"
+		"form-action 'none'"
 	].join('; ');
 	return `<!doctype html>
 <html lang="en">

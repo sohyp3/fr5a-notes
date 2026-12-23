@@ -5,7 +5,7 @@
  */
 import * as animate from 'svelte/animate';
 import * as easing from 'svelte/easing';
-// eslint-disable-next-line svelte/no-svelte-internal -- compiled components call it; same version
+// eslint-disable-next-line svelte/no-svelte-internal -- compiled components call it
 import * as client from 'svelte/internal/client';
 import * as motion from 'svelte/motion';
 import * as svelte from 'svelte';
