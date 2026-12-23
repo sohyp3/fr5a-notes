@@ -64,3 +64,20 @@ test.describe('@mobile tablet portrait drawer smoke', () => {
 		errors.check();
 	});
 });
+
+test('@settings a very narrow window shows the list of pages, then one page', async ({ page }) => {
+	await page.setViewportSize({ width: 390, height: 800 });
+	await bootFake(page);
+	await page.keyboard.press('Control+,');
+	const pages = page.getByRole('navigation', { name: 'Settings sections' });
+	await pages.getByRole('button', { name: /^Sync & privacy/ }).click();
+	await expect(pages).toBeHidden();
+	const title = page.locator('.settings h1');
+	expect((await title.boundingBox())!.height).toBeLessThan(40);
+	await page.getByRole('button', { name: 'All settings' }).click();
+	await expect(pages).toBeVisible();
+	// With room again, both show.
+	await page.setViewportSize({ width: 1200, height: 800 });
+	await expect(title).toBeVisible();
+	await expect(pages).toBeVisible();
+});

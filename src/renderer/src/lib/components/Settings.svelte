@@ -30,8 +30,12 @@
 	const app = getAppState();
 	const phone = $derived(app.layout === 'phone');
 	const at = $derived(app.settingsAt);
-	// Phones: a list of pages first, then one page at a time.
-	const showIndex = $derived(phone && !app.settingsDrill);
+	let width = $state(0);
+	/** Beside its own list a page needs about this much, or its title breaks letter by letter. */
+	const BOTH_MIN = 560;
+	// Phones, and windows without room for both: a list of pages first, then one page at a time.
+	const stacked = $derived(phone || (nav && width > 0 && width < BOTH_MIN));
+	const showIndex = $derived(stacked && !app.settingsDrill);
 	/** A section open alone, reached from its page: that's a step back. */
 	const up = $derived(!!at.section && !app.settingsDirect);
 	const blocks = $derived(settingsBlocks(at.page, at.section));
@@ -87,15 +91,15 @@
 	{/if}
 {/snippet}
 
-<div class={['settings', { phone }]}>
-	{#if (nav && !phone) || showIndex}
+<div class={['settings', { phone, stacked }]} bind:clientWidth={width}>
+	{#if (nav && !stacked) || showIndex}
 		<!-- Phones: Back to the index slides it in from the left (a page
 		     arrives from the right). Not on first open: the overlay moves then. -->
 		<div
 			class={['sections', { index: showIndex }]}
 			in:fly={{ x: phone ? -24 : 0, opacity: 0, duration: phone ? ms.pane : 0 }}
 		>
-			{#if !showIndex}
+			{#if !phone}
 				<button class="out" onclick={() => app.setView('editor')}>
 					<Icon name="back" size={17} stroke={1.8} /><span>Back</span>
 				</button>
@@ -115,13 +119,13 @@
 					<!-- Phones have the title bar's Back and title. -->
 					{#if !phone}
 						<header class="head">
-							{#if up}
-								{@const label = `Back to ${at.page.label}`}
+							{#if up || stacked}
+								{@const label = up ? `Back to ${at.page.label}` : 'All settings'}
 								<button
 									class="icon-btn"
 									aria-label={label}
 									title={label}
-									onclick={() => app.back()}
+									onclick={() => (up ? app.back() : (app.settingsDrill = false))}
 								>
 									<Icon name="back" size={18} />
 								</button>
@@ -206,6 +210,9 @@
 		min-width: 0;
 		overflow-y: auto;
 		padding: 0 32px 48px;
+	}
+	.stacked .pane-body {
+		padding-inline: 18px;
 	}
 	.phone .pane-body {
 		padding: 18px 16px calc(32px + env(safe-area-inset-bottom, 0px));

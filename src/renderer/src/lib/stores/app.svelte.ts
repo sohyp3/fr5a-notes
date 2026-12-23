@@ -337,7 +337,7 @@ class AppState {
 	settingsSection = $state<SettingsSection>('general');
 	/** Opened right at that section from elsewhere, so Back leaves Settings. */
 	settingsDirect = $state(false);
-	/** Phones: a page is open (else the list of pages). */
+	/** Where a page and the list of them don't fit together: a page is open (else the list). */
 	settingsDrill = $state(false);
 	/** Notes changed since the last commit; null = not a git repo (or not loaded yet). */
 	changes = $state.raw<GitChange[] | null>(null);
