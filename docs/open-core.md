@@ -28,4 +28,5 @@ Paid modules plug in only through the extension registry (never a second registr
 - `imageFolder(noteDir)`: where a note's new images go, at or below `.fr5a/assets`.
 - `noteMoving(from, to)`, `folderMoving(from, to)`, `folderMoved(from, to)`: a note or folder is moved in the app. Answering false, or a rejection, stops the move.
 - The host's `getSyncPolicy` / `setSyncPolicy` (which files git may send, `src/shared/syncPolicy.ts`) and `listFilesOf`, `readFileBytes`, `writeFileBytes`, `removeFile`: with these an extension can sync the files git doesn't. Only bundled extensions get these hooks, not installable ones.
+- `draw.html` (`draw-frame.ts`, `src/renderer/src/draw/`): a locked page beside the app's own on every host, for an `<iframe sandbox="allow-scripts">`. It runs one compiled Svelte component sent by `postMessage` (`draw/messages.ts`), without an origin, network, storage or a way to the app; opened any other way it does nothing. The open app doesn't use it.
 - Extra network origins from a build variable: CSP + Android allow-list (step 05).
