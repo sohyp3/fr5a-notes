@@ -2,6 +2,7 @@ import { resolve } from 'node:path';
 import { defineConfig } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { buildInfo, cspConnect } from '../build-info';
+import { drawFrame } from '../draw-frame';
 
 /**
  * Lightweight Vite dev config for Tier 1 fast E2E:
@@ -36,6 +37,7 @@ export default defineConfig({
 		svelte({
 			compilerOptions: { runes: true }
 		}),
-		cspConnect()
+		cspConnect(),
+		drawFrame()
 	]
 });

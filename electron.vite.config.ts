@@ -3,6 +3,7 @@ import { builtinModules } from 'node:module';
 import { defineConfig } from 'electron-vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { buildInfo, cspConnect } from './build-info';
+import { drawFrame } from './draw-frame';
 
 // Node built-ins (with and without the `node:` prefix) must never be bundled.
 const nodeBuiltins = new Set([...builtinModules, ...builtinModules.map((m) => `node:${m}`)]);
@@ -60,7 +61,8 @@ export default defineConfig({
 			svelte({
 				compilerOptions: { runes: true }
 			}),
-			cspConnect()
+			cspConnect(),
+			drawFrame()
 		]
 	}
 });

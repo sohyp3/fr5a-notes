@@ -3,6 +3,7 @@ import { defineConfig } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import legacy from '@vitejs/plugin-legacy';
 import { buildInfo, cspConnect } from './build-info';
+import { drawFrame } from './draw-frame';
 
 // Oldest WebView we ship to: a Huawei tablet's Chromium 92 (no findLast,
 // structuredClone, Object.hasOwn, color-mix()…).
@@ -34,6 +35,7 @@ export default defineConfig({
 			compilerOptions: { runes: true }
 		}),
 		cspConnect(),
+		drawFrame(),
 		// Polyfill the ES/web APIs the bundle actually uses (core-js, usage-based)
 		// into the modern chunk; no separate legacy (nomodule) build.
 		legacy({

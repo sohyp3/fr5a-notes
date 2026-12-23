@@ -29,6 +29,7 @@
 		"vite.android.config.ts",
 		"vite.web.config.ts",
 		"build-info.ts",
+		"draw-frame.ts",
 		"capacitor.config.ts",
 		"playwright.config.ts",
 		"e2e/**/*.ts",
