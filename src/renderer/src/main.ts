@@ -17,6 +17,7 @@ import '@fontsource/cairo/600.css';
 import './app.css';
 import App from './App.svelte';
 import { setupExtensions } from './lib/extensions/setup';
+import { keepOffline } from './lib/offline';
 
 setupExtensions();
 document.documentElement.classList.add('js');
@@ -29,5 +30,7 @@ document.addEventListener('touchstart', () => {}, { passive: true });
 const app = mount(App, {
 	target: document.getElementById('app')!
 });
+
+keepOffline();
 
 export default app;

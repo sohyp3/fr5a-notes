@@ -26,11 +26,13 @@ async function bootWeb(page: Page) {
 }
 
 async function toList(page: Page) {
-	if (await isPhone(page))
-		await sidebar(page)
-			.getByRole('button', { name: /^All Notes/ })
-			.click();
-	await expect(list(page).getByRole('button', { name: 'New note' })).toBeVisible();
+	const ready = list(page).getByRole('button', { name: 'New note' });
+	const all = sidebar(page).getByRole('button', { name: /^All Notes/ });
+	// A tap while the app is still starting doesn't count.
+	await expect(async () => {
+		if ((await isPhone(page)) && !(await ready.isVisible())) await all.click({ timeout: 1_000 });
+		await expect(ready).toBeVisible({ timeout: 2_000 });
+	}).toPass({ timeout: 15_000 });
 }
 
 async function openNote(page: Page, title: string) {
@@ -153,4 +155,54 @@ test('real web build spaces isolate IndexedDB notes across reloads', async ({ pa
 	await toList(page);
 	await expect(list(page).getByText('Default space note', { exact: true })).toBeVisible();
 	errors.check();
+});
+
+test('the web app opens without a connection, with its notes, and still saves', async ({
+	page,
+	context
+}) => {
+	await bootWeb(page);
+	await page.evaluate(() => navigator.serviceWorker.ready.then(() => {}));
+	const manifest = await page.evaluate(async () => {
+		const link = document.querySelector<HTMLLinkElement>('link[rel="manifest"]')!;
+		return (await (await fetch(link.href)).json()) as { display: string; icons: { src: string }[] };
+	});
+	expect(manifest.display).toBe('standalone');
+	for (const { src } of manifest.icons) expect((await page.request.get(src)).ok()).toBe(true);
+	await toList(page);
+	await list(page).getByRole('button', { name: 'New note' }).click();
+	await expect(pm(page)).toHaveAttribute('contenteditable', 'true');
+	await page.keyboard.type('Written online');
+	await expect(list(page).getByText('Written online', { exact: true })).toHaveCount(1);
+
+	await context.setOffline(true);
+	// Really no connection: a file nobody kept can't be had.
+	expect(
+		await page.evaluate(() =>
+			fetch('./version.json').then(
+				() => 'got',
+				() => 'gone'
+			)
+		)
+	).toBe('gone');
+	// A new tab is the app opened again.
+	await page.close();
+	const again = await context.newPage();
+	const errors = collectErrors(again, [/ERR_INTERNET_DISCONNECTED|Failed to fetch/]);
+	await bootWeb(again);
+	await toList(again);
+	await openNote(again, 'Written online');
+	await pm(again).click();
+	await again.keyboard.press('Control+End');
+	await again.keyboard.press('Enter');
+	await again.keyboard.type('and offline too');
+	await expect(pm(again).locator('p')).toHaveText(['# Written online', 'and offline too']);
+	// The save waits half a second.
+	await again.waitForTimeout(1_500);
+	await again.reload();
+	await toList(again);
+	await openNote(again, 'Written online');
+	await expect(pm(again)).toContainText('and offline');
+	errors.check();
+	await context.setOffline(false);
 });

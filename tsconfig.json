@@ -30,6 +30,8 @@
 		"vite.web.config.ts",
 		"build-info.ts",
 		"draw-frame.ts",
+		"offline-app.ts",
+		"src/renderer/sw.js",
 		"capacitor.config.ts",
 		"playwright.config.ts",
 		"e2e/**/*.ts",

@@ -3,6 +3,7 @@ import { defineConfig } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { buildInfo, cspConnect } from './build-info';
 import { drawFrame } from './draw-frame';
+import { offlineApp } from './offline-app';
 
 // Browser build: the Capacitor host on Capacitor's web platform (notes in
 // IndexedDB, state in localStorage, git sync over fetch), output to `out/web`
@@ -32,6 +33,7 @@ export default defineConfig({
 		}),
 		cspConnect(),
 		drawFrame(),
+		offlineApp('fr5a'),
 		{
 			// An open page compares itself with this one (lib/platform/updates.ts).
 			name: 'version-json',

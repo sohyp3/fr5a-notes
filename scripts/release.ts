@@ -143,8 +143,8 @@ const sums = sent.map((f) => `${f.sha256}  ${f.name}\n`).join('');
 to.run('cd .incoming && sha256sum -c --quiet -', Buffer.from(sums));
 if (web) {
 	step(`Uploading the web app to ${web.where}`);
-	// The page and its version last: until then people get the old one, whole.
-	const last = ['index.html', 'version.json'];
+	// The page, its version and its list of files last: until then people get the old one, whole.
+	const last = ['index.html', 'version.json', 'sw.js'];
 	web.put(
 		'out/web',
 		readdirSync('out/web').filter((n) => !last.includes(n))
