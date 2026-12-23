@@ -14,6 +14,7 @@
 	import { ListBehavior } from '../editor/ListBehavior';
 	import { TableBehavior, insertTable } from '../editor/TableBehavior';
 	import { ImageBehavior, insertImages } from '../editor/ImageBehavior';
+	import { PasteBehavior } from '../editor/PasteBehavior';
 	import { HighlightBehavior, highlightAt, setHighlight } from '../editor/HighlightBehavior';
 	import { isHighlightColor, type HighlightColor } from '../editor/highlights';
 	import { imageSource } from '../editor/images';
@@ -186,6 +187,7 @@
 			ListBehavior,
 			TableBehavior,
 			ImageBehavior.configure({ save: saveImage }),
+			PasteBehavior,
 			SearchBehavior.configure({ onUpdate: (status) => (findStatus = status) }),
 			// Fed from the store's tag tree (itself the SQLite index over IPC).
 			TagSuggest.configure({ getTags: () => flattenTagTree(app.tags) })
@@ -212,6 +214,8 @@
 			element: node,
 			extensions,
 			content: textToDoc(content),
+			// A paragraph is a line: copied text gets no blank lines of its own.
+			coreExtensionOptions: { clipboardTextSerializer: { blockSeparator: '\n' } },
 			// Locked / view mode mount read-only; `editable` below flips it live.
 			editable: canEdit,
 			editorProps: { attributes: { 'aria-label': 'Note text' } },

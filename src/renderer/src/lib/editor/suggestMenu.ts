@@ -15,6 +15,7 @@ export function suggestMenu<T>(
 		let items: T[] = [];
 		let selected = 0;
 		let pick: (item: T) => void = () => {};
+		let blurred = (): void => {};
 
 		const destroy = (): void => {
 			el?.remove();
@@ -67,6 +68,9 @@ export function suggestMenu<T>(
 		return {
 			onStart: (props) => {
 				selected = 0;
+				// Someone writing elsewhere (the chat beside the note) has no use for it.
+				blurred = () => props.editor.off('blur', destroy);
+				props.editor.on('blur', destroy);
 				show(props);
 			},
 			onUpdate: show,
@@ -92,7 +96,10 @@ export function suggestMenu<T>(
 				}
 				return false;
 			},
-			onExit: destroy
+			onExit: () => {
+				blurred();
+				destroy();
+			}
 		};
 	};
 }
