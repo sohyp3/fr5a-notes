@@ -508,6 +508,20 @@ describe('with a sync policy', () => {
 		expect(read(a, 'Health/a.md')).toBe('SECRET');
 	});
 
+	it('without a policy, only the private folder of the app stays here', async () => {
+		put(a, '.fr5a/private/chats/x.json', 'SECRET');
+		put(a, '.fr5a/maps/x.canvas', '{}');
+		put(a, 'Health/a.md', 'x');
+		expect(await sync(a, null).push()).toEqual({ status: 'ok', sent: true });
+		expect(remoteFiles()).toEqual(['.fr5a/maps/x.canvas', 'Health/a.md', 'note.md']);
+		expect(everSent()).not.toContain('private');
+		expect(read(a, '.fr5a/private/chats/x.json')).toBe('SECRET');
+		expect(await sync(a, null).push()).toEqual({ status: 'ok', sent: false });
+		git(a, 'add', '-A');
+		git(a, 'commit', '--quiet', '-m', 'by hand');
+		await expect(sync(a, null).push()).rejects.toThrow('is private and was not sent.');
+	});
+
 	it('a folder opened to AI again is sent', async () => {
 		put(a, 'Health/a.md', 'x');
 		await sync(a, policy('ai', { Health: 'private' })).push();

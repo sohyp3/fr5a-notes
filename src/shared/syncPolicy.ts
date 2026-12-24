@@ -5,8 +5,8 @@
  * - `private`: never given to git; an extension may sync it its own way;
  * - `device`: never leaves this device.
  *
- * Without a policy everything is `ai`. Pure and shared by both git engines and the
- * renderer, so they can't disagree.
+ * Without a policy everything but `PRIVATE_DIR` is `ai`. Pure and shared by both git engines
+ * and the renderer, so they can't disagree.
  */
 
 export type SyncMode = 'ai' | 'private' | 'device';
@@ -16,10 +16,17 @@ export interface SyncPolicy {
 	default: 'ai' | 'private';
 	/** Folder (or single file) path → its mode; the longest match counts. */
 	folders: Record<string, SyncMode>;
+	/** Git keeps only the agent's settings; an `ai` entry counts as `private`. */
+	all?: true;
 }
 
 /** Images of notes git may not send. */
 export const PRIVATE_ASSETS_DIR = '.fr5a/assets/private';
+
+/** Never for git, whatever the policy says, and without one. */
+export const PRIVATE_DIR = '.fr5a/private';
+/** Whoever first writes in `PRIVATE_DIR` writes this too: it stops a git run by hand. */
+export const PRIVATE_IGNORE = { path: `${PRIVATE_DIR}/.gitignore`, text: '*\n' };
 
 /** Where each host keeps the policy of this copy of the notes: in the git dir, never synced. */
 export const POLICY_FILE = 'fr5a-policy.json';
@@ -84,12 +91,18 @@ export function filePathError(path: string): string | null {
 /** A policy read from a file or the network; null when it isn't a valid one. */
 export function parsePolicy(value: unknown): SyncPolicy | null {
 	if (typeof value !== 'object' || value === null) return null;
-	const { schema, default: fallback, folders } = value as Record<string, unknown>;
+	const { schema, default: fallback, folders, all } = value as Record<string, unknown>;
 	if (schema !== 1 || (fallback !== 'ai' && fallback !== 'private')) return null;
+	if (all !== undefined && all !== true) return null;
 	if (typeof folders !== 'object' || folders === null || Array.isArray(folders)) return null;
 	const entries = Object.entries(folders);
 	if (!entries.every(([name, mode]) => validFolder(name) && MODES.has(mode))) return null;
-	return { schema: 1, default: fallback, folders: Object.fromEntries(entries) };
+	const policy: SyncPolicy = {
+		schema: 1,
+		default: fallback,
+		folders: Object.fromEntries(entries)
+	};
+	return all ? { ...policy, all } : policy;
 }
 
 /** The mode the longest entry above (or at) `path` gives it, else the default. */
@@ -100,17 +113,25 @@ function listed({ folders, default: fallback }: SyncPolicy, path: string): SyncM
 	return best ? folders[best] : fallback;
 }
 
+/** What git still holds with `all`: the agent's settings, without its memory. */
+const agentSetting = (p: string) =>
+	(under(p, '.fr5a/agent') && !under(p, '.fr5a/agent/memory')) || p === '.fr5a/sessions/.gitignore';
+
 export function modeOf(policy: SyncPolicy | null, path: string): SyncMode {
-	if (!policy) return 'ai';
 	let p = clean(path);
 	// Once: a trashed file keeps the mode it had.
 	if (p.startsWith(TRASH)) p = p.slice(TRASH.length);
+	if (p === PRIVATE_IGNORE.path) return 'device';
+	if (under(p, PRIVATE_DIR)) return 'private';
+	if (!policy) return 'ai';
 	if (under(p, '.fr5a/sessions/device')) return 'device';
+	if (policy.all && p.startsWith(APP)) return agentSetting(p) ? 'ai' : 'private';
 	if (under(p, '.fr5a/maps') || under(p, PRIVATE_ASSETS_DIR)) return 'private';
 	if (p.startsWith(APP)) return 'ai';
 	// Git's own files (`.gitignore`) aren't notes, and a synced folder needs them.
 	if (p === '.gitignore' || p === '.gitattributes') return 'ai';
-	return listed(policy, p);
+	const mode = listed(policy, p);
+	return policy.all && mode === 'ai' ? 'private' : mode;
 }
 
 /** Entries that say what they would inherit anyway go, shortest first. */
@@ -129,6 +150,7 @@ export function setFolderMode(
 ): SyncPolicy {
 	const name = clean(folder);
 	if (!validFolder(name)) throw new Error(`Not a folder of your notes: ${folder}`);
+	if (policy.all && mode === 'ai') throw new Error('Everything is private here.');
 	const folders = { ...policy.folders };
 	if (mode === null) delete folders[name];
 	else folders[name] = mode;

@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { SyncOptions } from '../shared/multiSync';
-import { modeOf, notSent, type SyncPolicy } from '../shared/syncPolicy';
+import { modeOf, notSent, PRIVATE_DIR, type SyncPolicy } from '../shared/syncPolicy';
 import {
 	MARKERS,
 	type ConflictFile,
@@ -359,9 +359,22 @@ export function createGitSync(root: string, opts: GitSyncOptions = {}) {
 		}
 	}
 
+	/** What git may send; null = everything: no policy, and nothing in `PRIVATE_DIR`. */
+	async function sendable(): Promise<((path: string) => boolean) | null> {
+		const policy = await policyNow();
+		if (!policy) {
+			// A folder that can't be read counts as one with files.
+			const none = await fs.readdir(path.join(root, PRIVATE_DIR)).then(
+				(names) => names.length === 0,
+				(err) => (err as { code?: string }).code === 'ENOENT'
+			);
+			if (none) return null;
+		}
+		return (p) => modeOf(policy, p) === 'ai';
+	}
+
 	/** Stage what git may send. The rest leaves the index and stays on disk. */
-	async function stageAllowed(policy: SyncPolicy): Promise<void> {
-		const ai = (p: string) => modeOf(policy, p) === 'ai';
+	async function stageAllowed(ai: (path: string) => boolean): Promise<void> {
 		const status = ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--no-renames'];
 		const changed = split((await run(status)).stdout)
 			.filter((row) => row[1] !== ' ')
@@ -380,10 +393,10 @@ export function createGitSync(root: string, opts: GitSyncOptions = {}) {
 	 * stop on a conflict (changed there, gone from git here) or write over the ones on disk.
 	 */
 	async function withoutPrivate(theirs: string): Promise<string> {
-		const policy = await policyNow();
-		if (!policy) return theirs;
+		const ai = await sendable();
+		if (!ai) return theirs;
 		const files = split((await run(['ls-tree', '-r', '-z', '--name-only', theirs])).stdout);
-		const out = files.filter((p) => modeOf(policy, p) !== 'ai');
+		const out = files.filter((p) => !ai(p));
 		if (!out.length) return theirs;
 		const index = path.resolve(root, await gitPath('fr5a-index'));
 		const env = { GIT_INDEX_FILE: index };
@@ -401,20 +414,20 @@ export function createGitSync(root: string, opts: GitSyncOptions = {}) {
 
 	/** The last look before a push: no commit it sends may hold a file that isn't for git. */
 	async function checkSent(remoteHead: string | null): Promise<void> {
-		const policy = await policyNow();
-		if (!policy) return;
+		const ai = await sendable();
+		if (!ai) return;
 		const log = ['log', '-m', '--format=', '--name-only', '--no-renames', '-z', '--root'];
 		const not = remoteHead ? ['--not', remoteHead] : [];
 		const added = split((await run([...log, '--diff-filter=AMT', 'HEAD', ...not])).stdout);
 		const tree = split((await run(['ls-tree', '-r', '-z', '--name-only', 'HEAD'])).stdout);
-		const bad = [...added, ...tree].find((p) => modeOf(policy, p) !== 'ai');
+		const bad = [...added, ...tree].find((p) => !ai(p));
 		if (bad !== undefined) throw new GitSyncError('git', notSent(bad));
 	}
 
 	/** Stage everything and commit it as `sync: <timestamp>`; no-op on a clean tree. */
 	async function commitAll(): Promise<void> {
-		const policy = await policyNow();
-		if (policy) await stageAllowed(policy);
+		const ai = await sendable();
+		if (ai) await stageAllowed(ai);
 		else await run(['add', '-A']);
 		const staged = await run(['diff', '--cached', '--quiet'], true);
 		if (staged.code === 0) return;

@@ -12,7 +12,7 @@ import {
 	type SyncResult
 } from '../../../../../shared/types';
 import type { SyncOptions } from '../../../../../shared/multiSync';
-import { modeOf, notSent, type SyncPolicy } from '../../../../../shared/syncPolicy';
+import { modeOf, notSent, PRIVATE_DIR, type SyncPolicy } from '../../../../../shared/syncPolicy';
 import { mergeDriver } from './mergeDriver';
 
 /**
@@ -400,16 +400,34 @@ export function createIsoGitSync({
 		}
 	}
 
+	/** What git may send; null = everything: no policy, and nothing in `PRIVATE_DIR`. */
+	async function sendable(): Promise<((path: string) => boolean) | null> {
+		const rules = await policyNow();
+		if (!rules) {
+			// A folder that can't be read counts as one with files.
+			const none = await (fs.promises.readdir(`${dir}/${PRIVATE_DIR}`) as Promise<string[]>).then(
+				(names) => names.length === 0,
+				(err) => (err as { code?: string }).code === 'ENOENT'
+			);
+			if (none) return null;
+		}
+		return (p) => modeOf(rules, p) === 'ai';
+	}
+
 	/** Tree `oid` without the files git may not send; null when nothing is left. */
-	async function allowedTree(rules: SyncPolicy, oid: string, at = ''): Promise<string | null> {
+	async function allowedTree(
+		ai: (path: string) => boolean,
+		oid: string,
+		at = ''
+	): Promise<string | null> {
 		const { tree } = await git.readTree({ ...base, oid });
 		const left: typeof tree = [];
 		for (const entry of tree) {
 			const p = at + entry.path;
 			if (entry.type === 'tree') {
-				const sub = await allowedTree(rules, entry.oid, `${p}/`);
+				const sub = await allowedTree(ai, entry.oid, `${p}/`);
 				if (sub) left.push(sub === entry.oid ? entry : { ...entry, oid: sub });
-			} else if (modeOf(rules, p) === 'ai') left.push(entry);
+			} else if (ai(p)) left.push(entry);
 		}
 		if (!left.length) return null;
 		const same = left.length === tree.length && left.every((e, i) => e === tree[i]);
@@ -421,10 +439,10 @@ export function createIsoGitSync({
 	 * stop on a conflict (changed there, gone from git here) or write over the ones on disk.
 	 */
 	async function withoutPrivate(theirs: string): Promise<string> {
-		const rules = await policyNow();
-		if (!rules) return theirs;
+		const ai = await sendable();
+		if (!ai) return theirs;
 		const { tree } = (await git.readCommit({ ...base, oid: theirs })).commit;
-		const allowed = await allowedTree(rules, tree);
+		const allowed = await allowedTree(ai, tree);
 		if (allowed === tree) return theirs;
 		return git.commit({
 			...base,
@@ -438,10 +456,10 @@ export function createIsoGitSync({
 
 	/** The last look before a push: no commit it sends may hold a file that isn't for git. */
 	async function checkSent(head: string, remoteHead: string | null): Promise<void> {
-		const rules = await policyNow();
-		if (!rules) return;
+		const ai = await sendable();
+		if (!ai) return;
 		const check = (paths: string[]) => {
-			const bad = paths.find((p) => modeOf(rules, p) !== 'ai');
+			const bad = paths.find((p) => !ai(p));
 			if (bad !== undefined) throw new GitSyncError('git', notSent(bad));
 		};
 		check(await git.listFiles({ ...base, ref: head }));
@@ -460,15 +478,15 @@ export function createIsoGitSync({
 	/** Stage everything (adds, edits, deletions) and commit; no-op on a clean tree. */
 	async function commitAll(): Promise<void> {
 		const rules = await policyNow();
+		const ai = (p: string) => modeOf(rules, p) === 'ai';
 		const rows = await git.statusMatrix({ ...base });
-		const sendable = (p: string) => modeOf(rules, p) === 'ai';
 		// What git may not send leaves the index and stays on disk.
 		const changed = rows.filter(([p, h, w, s]) =>
-			sendable(p) ? !(h === 1 && w === 1 && s === 1) : h === 1 || s !== 0
+			ai(p) ? !(h === 1 && w === 1 && s === 1) : h === 1 || s !== 0
 		);
 		if (changed.length === 0) return;
 		for (const [filepath, , w] of changed) {
-			if (w === 0 || !sendable(filepath)) await git.remove({ ...base, filepath });
+			if (w === 0 || !ai(filepath)) await git.remove({ ...base, filepath });
 			else await git.add({ ...base, filepath });
 		}
 		const after = await git.statusMatrix({ ...base });

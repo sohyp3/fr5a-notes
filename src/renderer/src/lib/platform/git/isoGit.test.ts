@@ -735,6 +735,18 @@ describe('with a sync policy', () => {
 		expect(remoteFiles()).toEqual(['note.md']);
 	});
 
+	it('without a policy, only the private folder of the app stays here', async () => {
+		const { a } = await two();
+		write(a.dir, '.fr5a/private/chats/x.json', 'SECRET');
+		write(a.dir, '.fr5a/maps/x.canvas', '{}');
+		write(a.dir, 'Health/a.md', 'x');
+		expect(await a.sync.push()).toEqual({ status: 'ok', sent: true });
+		expect(remoteFiles()).toEqual(['.fr5a/maps/x.canvas', 'Health/a.md', 'note.md']);
+		expect(gitOut('log', '--name-only', '--format=', 'main')).not.toContain('private');
+		expect(read(a.dir, '.fr5a/private/chats/x.json')).toBe('SECRET');
+		expect(await a.sync.push()).toEqual({ status: 'ok', sent: false });
+	});
+
 	it('a damaged policy stops the sync', async () => {
 		const { a } = await two();
 		const broken = createIsoGitSync({

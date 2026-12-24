@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
 	modeOf,
 	parsePolicy,
+	PRIVATE_DIR,
+	PRIVATE_IGNORE,
 	renameFolder,
 	setFolderMode,
 	type SyncMode,
@@ -55,6 +57,51 @@ describe('modeOf', () => {
 		expect(modeOf(policy('private'), '.fr5a_trash/a.md')).toBe('private');
 	});
 
+	it('never gives the private folder to git, whatever the policy', () => {
+		const all: SyncPolicy = { ...policy('ai'), all: true };
+		for (const p of [null, policy('ai'), policy('private'), all]) {
+			for (const path of [PRIVATE_DIR, '.fr5a/private/chats/x.json', '/.fr5a\\private/x'])
+				for (const at of [path, `.fr5a_trash/${path}`]) expect(modeOf(p, at), at).toBe('private');
+			expect(modeOf(p, PRIVATE_IGNORE.path)).toBe('device');
+			expect(modeOf(p, '.fr5a/privateer/x')).toBe(p?.all ? 'private' : 'ai');
+			expect(modeOf(p, 'Work/.fr5a/private/x')).toBe(
+				p?.all || p?.default === 'private' ? 'private' : 'ai'
+			);
+		}
+	});
+
+	it('with `all`, leaves git only the settings of the agent', () => {
+		const table: [string, SyncMode][] = [
+			['.fr5a/sessions/device/x.md', 'device'],
+			['.fr5a/agent/agents/main/agent.yaml', 'ai'],
+			['.fr5a/agent/memory/x.md', 'private'],
+			['.fr5a/agent/memory', 'private'],
+			['.fr5a/agent/memory.yaml', 'ai'],
+			['.fr5a/agents/x', 'private'],
+			['.fr5a/sessions/.gitignore', 'ai'],
+			['.gitignore', 'ai'],
+			['.gitattributes', 'ai'],
+			['Work/.gitignore', 'private'],
+			['.fr5a/sessions/x.md', 'private'],
+			['.fr5a/maps/x.canvas', 'private'],
+			['.fr5a/assets/a.png', 'private'],
+			['.fr5a/skills/a.md', 'private'],
+			['x.md', 'private'],
+			['Work', 'private'],
+			['Work/x.md', 'private'],
+			['Local/x.md', 'device'],
+			['Local/Open/x.md', 'private'],
+			['Work/Mine/x.md', 'device']
+		];
+		for (const fallback of ['ai', 'private'] as const) {
+			const folders: SyncPolicy['folders'] = { Work: 'ai', 'Work/Mine': 'device' };
+			Object.assign(folders, { Local: 'device', 'Local/Open': 'ai' });
+			const p: SyncPolicy = { ...policy(fallback, folders), all: true };
+			for (const [path, mode] of table)
+				for (const at of [path, `.fr5a_trash/${path}`]) expect(modeOf(p, at), at).toBe(mode);
+		}
+	});
+
 	it('reads any spelling of a path', () => {
 		const p = policy('ai', { ['Café'.normalize('NFC')]: 'private', صحة: 'private' });
 		expect(modeOf(p, `${'Café'.normalize('NFD')}/a.md`)).toBe('private');
@@ -66,13 +113,15 @@ describe('modeOf', () => {
 describe('parsePolicy', () => {
 	it('takes a valid one', () => {
 		const p = policy('private', { 'A/b': 'device' });
-		expect(parsePolicy(JSON.parse(JSON.stringify(p)))).toEqual(p);
+		for (const q of [p, { ...p, all: true }])
+			expect(parsePolicy(JSON.parse(JSON.stringify(q)))).toEqual(q);
 	});
 
 	it('refuses anything else', () => {
 		const bad: unknown[] = [null, 1, 'x', [], {}, { ...policy('ai'), schema: 2 }];
 		bad.push({ schema: 1, default: 'device', folders: {} }, { schema: 1, default: 'ai' });
 		bad.push({ schema: 1, default: 'ai', folders: [] });
+		for (const all of [false, null, 1, 'true']) bad.push({ ...policy('ai'), all });
 		for (const name of ['', '/a', 'a/', '..', 'a/../b', '.fr5a', '.git/x', 'a\nb', 'a\\b'])
 			bad.push({ schema: 1, default: 'ai', folders: { [name]: 'private' } });
 		bad.push({ schema: 1, default: 'ai', folders: { a: 'secret' } });
@@ -91,6 +140,17 @@ describe('changing a policy', () => {
 		expect(setFolderMode(start, '/D/', 'device').folders).toEqual({ ...copy.folders, D: 'device' });
 		expect(() => setFolderMode(start, '.fr5a', 'private')).toThrow();
 		expect(start).toEqual(copy);
+	});
+
+	it('keeps `all`, which opens nothing to AI', () => {
+		const p: SyncPolicy = { ...policy('private', { A: 'device' }), all: true };
+		expect(setFolderMode(p, 'B', 'device')).toEqual({
+			...p,
+			folders: { A: 'device', B: 'device' }
+		});
+		expect(setFolderMode(p, 'A', null)).toEqual({ ...p, folders: {} });
+		expect(renameFolder(p, 'A', 'Z')).toEqual({ ...p, folders: { Z: 'device' } });
+		expect(() => setFolderMode(p, 'B', 'ai')).toThrow('Everything is private here.');
 	});
 
 	it('follows a renamed folder', () => {
