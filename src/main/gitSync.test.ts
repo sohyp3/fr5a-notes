@@ -572,7 +572,9 @@ describe('a history that starts again', () => {
 		put(src, AGENT, 'server\n');
 		put(src, '.gitignore', '.fr5a_trash/\n');
 		git(src, 'add', '-A');
-		git(src, '-c', 'user.name=s', '-c', 'user.email=s@test', 'commit', '--quiet', '-m', 'fresh');
+		// Its own message: two made in the same second would else be the same commit.
+		const message = `fresh ${crypto.randomUUID()}`;
+		git(src, '-c', 'user.name=s', '-c', 'user.email=s@test', 'commit', '--quiet', '-m', message);
 		fs.rmSync(at, { recursive: true, force: true });
 		git(tmp, 'clone', '--quiet', '--bare', src, at);
 	}
