@@ -501,7 +501,8 @@ export function createGitSync(root: string, opts: GitSyncOptions = {}) {
 	 * Leave this branch's history and go on from the remote's. The notes on disk aren't touched,
 	 * git just no longer tracks them; of the agent's settings the remote's copy wins.
 	 *
-	 * The branch moves last: until then `HEAD` still holds notes, so after a stop anywhere before
+	 * The branch moves last: until then `HEAD` still holds notes (or shares nothing with the
+	 * remote), so after a stop anywhere before
 	 * it the next pull does all of this again, and each part may run twice. After it the files and
 	 * the index are already in place, and that pull only has the config left to set.
 	 */
@@ -587,6 +588,12 @@ export function createGitSync(root: string, opts: GitSyncOptions = {}) {
 		let theirs = `refs/remotes/${remote}/${branch}`;
 		let theirsOid = await revParse(theirs);
 		if (theirsOid === null) return { status: 'ok' }; // remote branch not created yet
+		// A repo the server made anew: nothing to merge with, even when only settings were here.
+		if ((await policyNow())?.all && (await sharesNothing(theirsOid))) {
+			await startAgain(remote, branch);
+			await commitAll();
+			return { status: 'ok' };
+		}
 		const joining = (await run(['config', JOIN], true)).stdout.trim() !== '';
 		const joined = async (): Promise<SyncResult> => {
 			if (joining) await run(['config', '--unset', JOIN], true);
@@ -626,6 +633,12 @@ export function createGitSync(root: string, opts: GitSyncOptions = {}) {
 		}
 		const msg = (merge.stderr || merge.stdout).trim();
 		throw new GitSyncError(classify(msg), msg || 'git merge failed');
+	}
+
+	/** This branch has commits, and none in common with `theirs`. */
+	async function sharesNothing(theirs: string): Promise<boolean> {
+		if (!(await revParse('HEAD'))) return false;
+		return (await run(['merge-base', 'HEAD', theirs], true)).code === 1;
 	}
 
 	/** Commit `a` is `b` or in its history. */

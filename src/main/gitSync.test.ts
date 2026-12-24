@@ -699,6 +699,44 @@ describe('a history that starts again', () => {
 		expect(ever(a, BEFORE)).toContain(notes[0]);
 	});
 
+	it('a history of only settings starts again too when the remote was made anew', async () => {
+		const settings = path.join(tmp, `settings${n}.git`);
+		freshRemote(settings);
+		git(a, 'remote', 'set-url', 'origin', settings);
+		await sync(a).pull();
+		put(a, '.fr5a/agent/mine.yaml', 'mine\n');
+		await sync(a).push();
+		const [old, before] = [head(a), snapshot()];
+		git(a, 'update-ref', '-d', BEFORE);
+		write(a, AGENT, 'edited here\n');
+
+		// Made anew at the same address, first with a note still in it.
+		const src = path.join(tmp, `fresh-src${n}`);
+		fs.rmSync(src, { recursive: true });
+		freshRemote(settings);
+		const clean = git(settings, 'rev-parse', 'main').trim();
+		git(src, 'checkout', '--quiet', '--orphan', 'other');
+		put(src, 'left.md', 'x');
+		git(src, 'add', '-A');
+		git(src, '-c', 'user.name=s', '-c', 'user.email=s@test', 'commit', '--quiet', '-m', 'notes');
+		git(src, 'push', '--quiet', '--force', settings, 'other:main');
+		await expect(sync(a).push()).rejects.toThrow('The server is still making');
+		expect(read(a, AGENT)).toBe('edited here\n');
+		expect(refs(a)).toBe('');
+		git(settings, 'update-ref', 'refs/heads/main', clean);
+
+		// Without `all` it stays what it was: another project, refused.
+		await expect(createGitSync(a).pull()).rejects.toThrow(/unrelated histories/);
+		expect(await sync(a).push()).toMatchObject({ status: 'ok' });
+		expect(snapshot()).toEqual(before);
+		expect(read(a, AGENT)).toBe('server\n');
+		expect(git(a, 'show', `${BEFORE}:${AGENT}`)).toBe('edited here\n');
+		git(a, 'merge-base', '--is-ancestor', old, BEFORE);
+		git(a, 'merge-base', '--is-ancestor', clean, 'HEAD');
+		expect(head(a)).toBe(git(settings, 'rev-parse', 'main').trim());
+		expect(ever(settings, 'main')).not.toContain('.md');
+	});
+
 	it('keeps an earlier kept history beside the new one', async () => {
 		git(a, 'update-ref', BEFORE, 'HEAD~2');
 		const [first, old] = [git(a, 'rev-parse', BEFORE), head(a)];
