@@ -865,6 +865,23 @@ describe('a history that starts again', () => {
 		run(a, 'fsck', '--connectivity-only');
 	});
 
+	it('settings the server erased go from the disk too, into the old history', async () => {
+		const [mate, late] = ['.fr5a/agent/agents/anna/prompt.md', '.fr5a/agent/workflows/w.yaml'];
+		write(a, mate, 'You are Anna.\n');
+		await engine(a, null).push();
+		write(a, late, 'not in git yet\n');
+		write(a, '.fr5a/agent/memory/MEMORY.md', 'learned\n');
+		freshRemote('remote');
+		expect(await engine(a).push()).toMatchObject({ status: 'ok' });
+		expect(fs.readdirSync(path.join(a, '.fr5a/agent')).sort()).toEqual(['agent.yaml', 'memory']);
+		expect(run(a, 'show', `${BEFORE}:${mate}`)).toBe('You are Anna.\n');
+		expect(run(a, 'show', `${BEFORE}:${late}`)).toBe('not in git yet\n');
+		expect([...new Set(ever(bare, '--all').split('\0').filter(Boolean))].sort()).toEqual([
+			AGENT,
+			'.gitignore'
+		]);
+	});
+
 	it('is refused while the remote still has notes, or no branch; nothing changes', async () => {
 		write(a, notes[0], 'not in git yet\n');
 		const state = () => [head(a), run(a, 'status', '-z'), refs(a), snapshot(), read(a, AGENT)];
@@ -932,6 +949,7 @@ describe('a history that starts again', () => {
 		freshRemote('other');
 		const before = snapshot();
 		await engine(a).connect(urlOf('other'), true);
+		expect(await engine(a).pull()).toEqual({ status: 'ok' });
 		write(a, '.fr5a/agent/mine.yaml', 'mine\n');
 		// The fold before the push must not bring the first remote's history along.
 		expect(await engine(a).push()).toEqual({ status: 'ok', sent: true });
@@ -943,9 +961,10 @@ describe('a history that starts again', () => {
 	it('a history of only settings starts again too when the remote was made anew', async () => {
 		freshRemote('remote');
 		await engine(a).pull();
+		const before = snapshot();
 		write(a, '.fr5a/agent/mine.yaml', 'mine\n');
 		await engine(a).push();
-		const [old, before] = [head(a), snapshot()];
+		const old = head(a);
 		run(a, 'update-ref', '-d', BEFORE);
 		write(a, AGENT, 'edited here\n');
 
@@ -991,6 +1010,7 @@ describe('a history that starts again', () => {
 		run(c, 'commit', '--quiet', '-m', 'gone');
 		const old = head(c);
 		freshRemote('remote');
+		expect(await engine(c).pull()).toEqual({ status: 'ok' });
 		write(c, '.fr5a/agent/mine.yaml', 'mine\n');
 		expect(await engine(c).push()).toEqual({ status: 'ok', sent: true });
 		for (const f of notes) expect(read(c, f)).toBe(`text ${f}\n`);

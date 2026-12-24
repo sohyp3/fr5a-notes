@@ -623,6 +623,24 @@ describe('a history that starts again', () => {
 		expect(await workspaceChanges(a, [])).toEqual([]);
 	});
 
+	it('settings the server erased go from the disk too, into the old history', async () => {
+		const [mate, late] = ['.fr5a/agent/agents/anna/prompt.md', '.fr5a/agent/workflows/w.yaml'];
+		put(a, mate, 'You are Anna.\n');
+		git(a, 'add', '-A');
+		git(a, 'commit', '--quiet', '-m', 'sync: anna');
+		put(a, late, 'not in git yet\n');
+		put(a, '.fr5a/agent/memory/MEMORY.md', 'learned\n');
+		freshRemote(bare);
+		expect(await sync(a).push()).toMatchObject({ status: 'ok' });
+		expect(fs.readdirSync(path.join(a, '.fr5a/agent')).sort()).toEqual(['agent.yaml', 'memory']);
+		expect(git(a, 'show', `${BEFORE}:${mate}`)).toBe('You are Anna.\n');
+		expect(git(a, 'show', `${BEFORE}:${late}`)).toBe('not in git yet\n');
+		expect([...new Set(ever(bare, '--all').split('\0').filter(Boolean))].sort()).toEqual([
+			AGENT,
+			'.gitignore'
+		]);
+	});
+
 	it('is refused while the remote still has notes, or no branch; nothing changes', async () => {
 		write(a, notes[0], 'not in git yet\n');
 		const state = () => [head(a), status(a), refs(a), snapshot(), read(a, AGENT)];

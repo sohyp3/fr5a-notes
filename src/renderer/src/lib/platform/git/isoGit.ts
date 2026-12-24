@@ -12,7 +12,13 @@ import {
 	type SyncResult
 } from '../../../../../shared/types';
 import type { SyncOptions } from '../../../../../shared/multiSync';
-import { modeOf, notSent, PRIVATE_DIR, type SyncPolicy } from '../../../../../shared/syncPolicy';
+import {
+	AGENT_DIR,
+	modeOf,
+	notSent,
+	PRIVATE_DIR,
+	type SyncPolicy
+} from '../../../../../shared/syncPolicy';
 import { mergeDriver } from './mergeDriver';
 
 /**
@@ -616,8 +622,32 @@ export function createIsoGitSync({
 	}
 
 	/**
+	 * Agent settings on disk that aren't in `files`, the remote's: teammates it erased. Left there,
+	 * the next commit would send them back.
+	 */
+	async function goneSettings(rules: SyncPolicy, files: string[]): Promise<string[]> {
+		const theirs = new Set(files);
+		const gone: string[] = [];
+		const look = async (at: string): Promise<void> => {
+			const st = await fs.promises.lstat(`${dir}/${at}`).catch(() => null);
+			if (!st) return;
+			if (!st.isDirectory()) {
+				if (!theirs.has(at) && modeOf(rules, at) === 'ai') gone.push(at);
+				return;
+			}
+			const names = (await fs.promises.readdir(`${dir}/${at}`)) as string[];
+			// A git repo of its own: no commit takes it.
+			if (!names.includes('.git')) for (const name of names) await look(`${at}/${name}`);
+		};
+		await look(AGENT_DIR);
+		await look(`.fr5a_trash/${AGENT_DIR}`);
+		return gone;
+	}
+
+	/**
 	 * Leave this branch's history and go on from the remote's. The notes on disk aren't touched,
-	 * git just no longer tracks them; of the agent's settings the remote's copy wins.
+	 * git just no longer tracks them. The agent's settings become the remote's; what was here is
+	 * in the kept history.
 	 *
 	 * The branch moves last: until then `HEAD` still holds notes (or shares nothing with the
 	 * remote), so after a stop anywhere before it the next pull does all of this again, and each
@@ -633,9 +663,19 @@ export function createIsoGitSync({
 		// Every one of them is `ai`: `onlySettings` looked. (Never `checkout`: it deletes notes.)
 		const files = (await changedFiles(null, theirs)).map(safePath);
 		await alone(async () => {
-			const replaced = await replacedBy(files);
+			const gone = await goneSettings(rules, files);
+			const replaced = [...(await replacedBy(files)), ...gone];
 			await keepHistory(head, replaced);
 			for (const p of replaced) await rmrf(`${dir}/${p}`);
+			for (const p of gone) {
+				// Its folder too, once that is empty.
+				let at = p.slice(0, p.lastIndexOf('/'));
+				while (at.includes(`${AGENT_DIR}/`)) {
+					if (((await fs.promises.readdir(`${dir}/${at}`)) as string[]).length) break;
+					await fs.promises.rmdir(`${dir}/${at}`);
+					at = at.slice(0, at.lastIndexOf('/'));
+				}
+			}
 			for (const p of files) await writeBlob(theirs, p);
 			const wanted = new Set(files);
 			for (const filepath of await git.listFiles({ ...base }))

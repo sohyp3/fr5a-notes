@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { SyncOptions } from '../shared/multiSync';
-import { modeOf, notSent, PRIVATE_DIR, type SyncPolicy } from '../shared/syncPolicy';
+import { AGENT_DIR, modeOf, notSent, PRIVATE_DIR, type SyncPolicy } from '../shared/syncPolicy';
 import {
 	MARKERS,
 	type ConflictFile,
@@ -498,8 +498,24 @@ export function createGitSync(root: string, opts: GitSyncOptions = {}) {
 	}
 
 	/**
+	 * Agent settings on disk that aren't in `files`, the remote's: teammates it erased. Left there,
+	 * the next commit would send them back.
+	 */
+	async function goneSettings(policy: SyncPolicy, files: string[]): Promise<string[]> {
+		const args = ['ls-files', '-c', '-o', '-z', '--', AGENT_DIR, `.fr5a_trash/${AGENT_DIR}`];
+		const theirs = new Set(files);
+		const gone: string[] = [];
+		for (const p of new Set(split((await run(args)).stdout)))
+			// `/` at the end: a git repo of its own, which no commit takes.
+			if (!theirs.has(p) && !p.endsWith('/') && modeOf(policy, p) === 'ai')
+				if (await fs.lstat(absOf(p)).catch(() => null)) gone.push(p);
+		return gone;
+	}
+
+	/**
 	 * Leave this branch's history and go on from the remote's. The notes on disk aren't touched,
-	 * git just no longer tracks them; of the agent's settings the remote's copy wins.
+	 * git just no longer tracks them. The agent's settings become the remote's; what was here is
+	 * in the kept history.
 	 *
 	 * The branch moves last: until then `HEAD` still holds notes (or shares nothing with the
 	 * remote), so after a stop anywhere before
@@ -514,7 +530,17 @@ export function createGitSync(root: string, opts: GitSyncOptions = {}) {
 		if (!policy || !head || !theirs || !(await onlySettings(theirs, policy)))
 			throw new GitSyncError('git', NOT_READY);
 		const files = await changedFiles(null, theirs);
-		await keepHistory(head, files);
+		const gone = await goneSettings(policy, files);
+		await keepHistory(head, [...files, ...gone]);
+		for (const p of gone) {
+			await fs.rm(absOf(p));
+			let at = path.dirname(p);
+			try {
+				for (; at.includes(`${AGENT_DIR}/`); at = path.dirname(at)) await fs.rmdir(absOf(at));
+			} catch {
+				// Something else is still in it.
+			}
+		}
 		await run(['read-tree', theirs]);
 		// Every one of them is `ai`: `onlySettings` looked.
 		await run(['checkout-index', '-f', '-u', '-z', '--stdin'], false, false, {

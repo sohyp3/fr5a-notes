@@ -113,9 +113,12 @@ function listed({ folders, default: fallback }: SyncPolicy, path: string): SyncM
 	return best ? folders[best] : fallback;
 }
 
+/** The agent's settings. */
+export const AGENT_DIR = '.fr5a/agent';
+
 /** What git still holds with `all`: the agent's settings, without its memory. */
 const agentSetting = (p: string) =>
-	(under(p, '.fr5a/agent') && !under(p, '.fr5a/agent/memory')) || p === '.fr5a/sessions/.gitignore';
+	(under(p, AGENT_DIR) && !under(p, `${AGENT_DIR}/memory`)) || p === '.fr5a/sessions/.gitignore';
 
 export function modeOf(policy: SyncPolicy | null, path: string): SyncMode {
 	let p = clean(path);
