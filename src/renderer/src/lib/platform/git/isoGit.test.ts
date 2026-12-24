@@ -761,3 +761,252 @@ describe('with a sync policy', () => {
 		expect(remoteFiles()).toEqual(['note.md']);
 	});
 });
+
+describe('a history that starts again', () => {
+	const all: SyncPolicy = { schema: 1, default: 'private', folders: {}, all: true };
+	const AGENT = '.fr5a/agent/agent.yaml';
+	const BEFORE = 'refs/fr5a/before-private';
+	const notes = Array.from({ length: 20 }, (_, i) => `Folder ${i % 3}/ملاحظة ${i}.md`);
+	const run = (cwd: string, ...args: string[]) =>
+		execFileSync('git', ['-c', 'user.name=s', '-c', 'user.email=s@test', ...args], {
+			cwd,
+			encoding: 'utf8',
+			stdio: ['ignore', 'pipe', 'pipe']
+		});
+	const engine = (
+		at: string,
+		rules: SyncPolicy | null = all,
+		disk: Parameters<typeof createIsoGitSync>[0]['fs'] = fs
+	) =>
+		createIsoGitSync({
+			fs: disk,
+			http: cgiHttp(tmp, requests),
+			dir: at,
+			getToken: async () => token,
+			policy: async () => rules
+		});
+	const urlOf = (name: string) => `https://github.test/${name}.git`;
+	const bareOf = (name: string) => path.join(tmp, `${name}.git`);
+	const head = (at: string) => run(at, 'rev-parse', 'HEAD').trim();
+	const refs = (at: string) => run(at, 'for-each-ref', BEFORE, `${BEFORE}*`);
+	const ever = (at: string, ...of: string[]) =>
+		run(at, 'log', '-m', '--format=', '--name-only', '-z', ...of);
+	let a: string;
+	let bare: string;
+
+	/** Every file of the notes folder: its bytes, and its time. */
+	function snapshot(at = ''): Record<string, [string, number]> {
+		const out: Record<string, [string, number]> = {};
+		for (const e of fs.readdirSync(path.join(a, at), { withFileTypes: true })) {
+			const p = path.posix.join(at, e.name);
+			if (p === '.git' || p === AGENT || p === '.gitignore') continue;
+			if (e.isDirectory()) Object.assign(out, snapshot(p));
+			else out[p] = [fs.readFileSync(path.join(a, p), 'hex'), mtime(a, p)];
+		}
+		return out;
+	}
+
+	/** A bare repo with only the agent's settings, as the server makes it. */
+	function freshRemote(name: string, message = 'fresh'): void {
+		const src = path.join(tmp, 'fresh-src');
+		fs.rmSync(src, { recursive: true, force: true });
+		run(tmp, 'init', '--quiet', '--initial-branch=main', src);
+		write(src, AGENT, 'server\n');
+		write(src, '.gitignore', '.fr5a_trash/\n');
+		run(src, 'add', '-A');
+		run(src, 'commit', '--quiet', '-m', message);
+		fs.rmSync(bareOf(name), { recursive: true, force: true });
+		run(tmp, 'clone', '--quiet', '--bare', src, bareOf(name));
+	}
+
+	beforeEach(async () => {
+		bare = bareOf('remote');
+		a = path.join(tmp, 'a');
+		fs.mkdirSync(a);
+		const plain = engine(a, null);
+		await plain.connect(remoteUrl);
+		for (let c = 0; c < 4; c++) {
+			for (const f of notes.slice(c * 5, c * 5 + 5)) write(a, f, `text ${f}\n`);
+			if (c === 0) write(a, AGENT, 'old\n');
+			await plain.push();
+		}
+		for (const f of notes) age(a, f);
+	});
+
+	it('leaves the notes on disk, the remote without any, the old history here', async () => {
+		freshRemote('remote');
+		const old = head(a);
+		write(a, notes[3], 'not in git yet\n');
+		write(a, AGENT, 'edited here\n');
+		const before = snapshot();
+		expect(Object.keys(before).sort()).toEqual([...notes].sort());
+		expect(await engine(a).pull()).toEqual({ status: 'ok' });
+		expect(await engine(a).push()).toEqual({ status: 'ok', sent: false });
+		expect(snapshot()).toEqual(before);
+		expect(read(a, AGENT)).toBe('server\n');
+		expect(run(a, 'ls-files').trim().split('\n')).toEqual([AGENT, '.gitignore']);
+		for (const f of notes) expect(ever(a, BEFORE)).toContain(f);
+		// What the server's copy replaced on disk is kept with it.
+		expect(run(a, 'show', `${BEFORE}:${AGENT}`)).toBe('edited here\n');
+		expect(run(a, 'rev-parse', `${BEFORE}~1`).trim()).toBe(old);
+
+		// Once: a second pull changes nothing, and the settings sync as before.
+		const now = [head(a), refs(a), mtime(a, AGENT)];
+		expect(await engine(a).pull()).toEqual({ status: 'ok' });
+		expect([head(a), refs(a), mtime(a, AGENT)]).toEqual(now);
+		write(a, AGENT, 'changed here\n');
+		expect(await engine(a).push()).toEqual({ status: 'ok', sent: true });
+		expect(run(bare, 'show', `main:${AGENT}`)).toBe('changed here\n');
+		expect([...new Set(ever(bare, '--all').split('\0').filter(Boolean))].sort()).toEqual([
+			AGENT,
+			'.gitignore'
+		]);
+		expect(await engine(a).changes()).toEqual([]);
+		run(a, 'fsck', '--connectivity-only');
+	});
+
+	it('is refused while the remote still has notes, or no branch; nothing changes', async () => {
+		write(a, notes[0], 'not in git yet\n');
+		const state = () => [head(a), run(a, 'status', '-z'), refs(a), snapshot(), read(a, AGENT)];
+		const before = state();
+		const refused = () =>
+			expect(engine(a).push()).rejects.toThrow('The server is still making this account private.');
+		await refused();
+		// Gone from its tree, but not from its history.
+		const b = path.join(tmp, 'b');
+		run(tmp, 'clone', '--quiet', bare, b);
+		run(b, 'rm', '-r', '--quiet', 'Folder 0', 'Folder 1', 'Folder 2');
+		run(b, 'commit', '--quiet', '-m', 'gone');
+		run(b, 'push', '--quiet');
+		await refused();
+		run(tmp, 'init', '--quiet', '--bare', '--initial-branch=main', bareOf('empty'));
+		await engine(a).connect(urlOf('empty'), true);
+		await refused();
+		expect(state()).toEqual(before);
+	});
+
+	it.each([
+		'.git/refs/remotes/origin/main',
+		`.git/${BEFORE}`,
+		AGENT,
+		'.git/index',
+		'.git/refs/heads/main',
+		'.git/config'
+	])('a stop after writing `%s` is finished by the next pull', async (file) => {
+		freshRemote('remote');
+		const old = head(a);
+		write(a, notes[3], 'not in git yet\n');
+		write(a, AGENT, 'edited here\n');
+		const before = snapshot();
+		// A disk that does this write and then nothing more, as if the app had ended there.
+		let dead = false;
+		const calls = Object.entries(fs.promises).filter(([, f]) => typeof f === 'function');
+		const promises = Object.fromEntries(
+			calls.map(([name, f]) => [
+				name,
+				async (...args: unknown[]) => {
+					if (dead) throw new Error('stopped');
+					const out = await (f as (...a: unknown[]) => Promise<unknown>)(...args);
+					if (name === 'writeFile' && args[0] === `${a}/${file}`) dead = true;
+					if (dead) throw new Error('stopped');
+					return out;
+				}
+			])
+		);
+		await expect(engine(a, all, { promises } as unknown as typeof fs).pull()).rejects.toThrow();
+		expect(dead).toBe(true);
+		expect(snapshot()).toEqual(before);
+		expect(await engine(a).pull()).toEqual({ status: 'ok' });
+		expect(await engine(a).push()).toMatchObject({ status: 'ok' });
+		expect(snapshot()).toEqual(before);
+		expect(read(a, AGENT)).toBe('server\n');
+		expect(ever(bare, '--all')).not.toContain('.md');
+		expect(head(a)).toBe(run(bare, 'rev-parse', 'main').trim());
+		expect(run(a, 'config', 'fr5a.fresh').trim()).toBe(remoteUrl);
+		expect(run(a, 'show', `${BEFORE}:${AGENT}`)).toBe('edited here\n');
+		run(a, 'merge-base', '--is-ancestor', old, BEFORE);
+		run(a, 'fsck', '--connectivity-only');
+	});
+
+	it('a repo that moves here from another remote', async () => {
+		freshRemote('other');
+		const before = snapshot();
+		await engine(a).connect(urlOf('other'), true);
+		write(a, '.fr5a/agent/mine.yaml', 'mine\n');
+		// The fold before the push must not bring the first remote's history along.
+		expect(await engine(a).push()).toEqual({ status: 'ok', sent: true });
+		expect(snapshot()).toMatchObject(before);
+		expect(ever(bareOf('other'), '--all')).not.toContain('.md');
+		expect(ever(a, BEFORE)).toContain(notes[0]);
+	});
+
+	it('a history of only settings starts again too when the remote was made anew', async () => {
+		freshRemote('remote');
+		await engine(a).pull();
+		write(a, '.fr5a/agent/mine.yaml', 'mine\n');
+		await engine(a).push();
+		const [old, before] = [head(a), snapshot()];
+		run(a, 'update-ref', '-d', BEFORE);
+		write(a, AGENT, 'edited here\n');
+
+		// Made anew at the same address, first with a note still in it.
+		freshRemote('remote', 'made anew');
+		const clean = run(bare, 'rev-parse', 'main').trim();
+		const src = path.join(tmp, 'fresh-src');
+		run(src, 'checkout', '--quiet', '--orphan', 'other');
+		write(src, 'left.md', 'x');
+		run(src, 'add', '-A');
+		run(src, 'commit', '--quiet', '-m', 'notes');
+		run(src, 'push', '--quiet', '--force', bare, 'other:main');
+		await expect(engine(a).push()).rejects.toThrow('The server is still making');
+		expect(read(a, AGENT)).toBe('edited here\n');
+		expect(refs(a)).toBe('');
+		run(bare, 'update-ref', 'refs/heads/main', clean);
+
+		expect(await engine(a).push()).toMatchObject({ status: 'ok' });
+		expect(snapshot()).toEqual(before);
+		expect(read(a, AGENT)).toBe('server\n');
+		expect(run(a, 'show', `${BEFORE}:${AGENT}`)).toBe('edited here\n');
+		run(a, 'merge-base', '--is-ancestor', old, BEFORE);
+		run(a, 'merge-base', '--is-ancestor', clean, 'HEAD');
+		expect(head(a)).toBe(run(bare, 'rev-parse', 'main').trim());
+		expect(ever(bare, 'main')).not.toContain('.md');
+	});
+
+	it('keeps an earlier kept history beside the new one', async () => {
+		run(a, 'update-ref', BEFORE, 'HEAD~2');
+		const [first, old] = [run(a, 'rev-parse', BEFORE), head(a)];
+		freshRemote('remote');
+		await engine(a).pull();
+		expect(run(a, 'rev-parse', BEFORE)).toBe(first);
+		run(a, 'merge-base', '--is-ancestor', old, `${BEFORE}-2`);
+	});
+
+	it('starts again from a shallow history', async () => {
+		// Its notes are gone from the last commits: only an older one still holds them.
+		const c = path.join(tmp, 'c');
+		run(tmp, 'clone', '--quiet', '--depth=2', `file://${bare}`, c);
+		run(c, 'remote', 'set-url', 'origin', remoteUrl);
+		run(c, 'rm', '-r', '--quiet', '--cached', 'Folder 0', 'Folder 1', 'Folder 2');
+		run(c, 'commit', '--quiet', '-m', 'gone');
+		const old = head(c);
+		freshRemote('remote');
+		write(c, '.fr5a/agent/mine.yaml', 'mine\n');
+		expect(await engine(c).push()).toEqual({ status: 'ok', sent: true });
+		for (const f of notes) expect(read(c, f)).toBe(`text ${f}\n`);
+		expect(run(c, 'rev-parse', BEFORE).trim()).toBe(old);
+		expect(ever(bare, '--all')).not.toContain('.md');
+	});
+
+	it('keeps a file or folder that is in the way of the settings', async () => {
+		freshRemote('remote');
+		fs.rmSync(path.join(a, '.fr5a/agent'), { recursive: true });
+		write(a, '.fr5a/agent', 'a file\n');
+		write(a, '.gitignore/x.md', 'in a folder\n');
+		expect(await engine(a).pull()).toEqual({ status: 'ok' });
+		expect(read(a, AGENT)).toBe('server\n');
+		expect(read(a, '.gitignore')).toBe('.fr5a_trash/\n');
+		expect(run(a, 'show', `${BEFORE}:.fr5a/agent`)).toBe('a file\n');
+		expect(run(a, 'show', `${BEFORE}:.gitignore/x.md`)).toBe('in a folder\n');
+	});
+});

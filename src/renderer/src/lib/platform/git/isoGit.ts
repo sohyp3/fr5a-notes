@@ -17,7 +17,8 @@ import { mergeDriver } from './mergeDriver';
 
 /**
  * Git sync on top of isomorphic-git, for hosts without a git binary (Android).
- * Same contract as the desktop `main/gitSync.ts`: never rewrite history — a
+ * Same contract as the desktop `main/gitSync.ts`: never rewrite history (one
+ * exception, `startAgain`: the branch leaves its history, which stays here) — a
  * pull is always commit-local-edits-then-merge, push is never forced, and a
  * conflicted merge is left pending for `resolve` / `abort`.
  *
@@ -59,6 +60,12 @@ const FALLBACK_AUTHOR = { name: 'fr5a', email: 'fr5a@localhost' };
 const TIME_WALK_LIMIT = 200;
 /** Git's empty tree: the merge base of unrelated histories. */
 const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+
+/** Git config: the remote (its URL) this history was found to hold nothing but git's own files for. */
+const FRESH = 'fr5a.fresh';
+/** The history from before a fresh start: this device's own, never pushed. */
+const BEFORE = 'refs/fr5a/before-private';
+const NOT_READY = 'The server is still making this account private. Sync again in a moment.';
 
 /** Repo-relative path → its mtime before a merge; null when it wasn't on disk. */
 type FileTimes = Record<string, number | null>;
@@ -475,6 +482,171 @@ export function createIsoGitSync({
 		}
 	}
 
+	// --- a history that starts again -----------------------------------------
+
+	/** No file `commit` or its history (as far back as it is here) holds is a note. */
+	async function onlySettings(commit: string, rules: SyncPolicy): Promise<boolean> {
+		const seen = new Set<string>();
+		const clean = async (oid: string, at: string): Promise<boolean> => {
+			if (seen.has(at + oid)) return true;
+			seen.add(at + oid);
+			for (const e of (await git.readTree({ ...base, oid })).tree) {
+				const p = at + e.path;
+				if (!(e.type === 'tree' ? await clean(e.oid, `${p}/`) : modeOf(rules, p) === 'ai'))
+					return false;
+			}
+			return true;
+		};
+		const queue = [commit];
+		const visited = new Set(queue);
+		for (let oid = queue.pop(); oid; oid = queue.pop()) {
+			const read = await git.readCommit({ ...base, oid }).catch((err) => {
+				// A shallow history ends in commits whose parents aren't here.
+				if (oid === commit || err.code !== Errors.NotFoundError.code) throw err;
+				return null;
+			});
+			if (!read) continue;
+			if (!(await clean(read.commit.tree, ''))) return false;
+			for (const p of read.commit.parent)
+				if (!visited.has(p)) {
+					visited.add(p);
+					queue.push(p);
+				}
+		}
+		return true;
+	}
+
+	/** With `all`, this branch may not go on from a history that holds notes. */
+	async function mustStartAgain(branch: string): Promise<boolean> {
+		const rules = await policyNow();
+		const head = rules?.all ? await resolveRef('HEAD') : null;
+		if (!rules || !head) return false;
+		const url = await remoteUrl();
+		if ((await git.getConfig({ ...base, path: FRESH })) === url) return false;
+		if (!(await onlySettings(head, rules))) return true;
+		// Remembered once the remote is known to be clean too: a merge would bring its history here.
+		const theirs = await resolveRef(`refs/remotes/${REMOTE}/${branch}`);
+		if (theirs && (await onlySettings(theirs, rules)))
+			await git.setConfig({ ...base, path: FRESH, value: url ?? undefined });
+		return false;
+	}
+
+	/** Every file at `filepath`: itself, or all of a folder's. */
+	async function filesAt(filepath: string): Promise<string[]> {
+		const abs = `${dir}/${filepath}`;
+		if (!(await fs.promises.lstat(abs)).isDirectory()) return [filepath];
+		const out: string[] = [];
+		for (const name of (await fs.promises.readdir(abs)) as string[]) {
+			if (name === '.git')
+				throw new GitSyncError('git', `${filepath} is a git repository, and a file on the server.`);
+			out.push(...(await filesAt(`${filepath}/${name}`)));
+		}
+		return out;
+	}
+
+	/** Tree `oid` with `files` (path → blob) put in. */
+	async function treeWith(oid: string | null, files: Map<string, string>): Promise<string> {
+		const old = oid ? (await git.readTree({ ...base, oid })).tree : [];
+		const entries = new Map(old.map((e) => [e.path, e]));
+		const folders = new Map<string, Map<string, string>>();
+		for (const [p, blob] of files) {
+			const i = p.indexOf('/');
+			if (i < 0) {
+				const was = entries.get(p);
+				const mode = was?.type === 'blob' ? was.mode : '100644';
+				entries.set(p, { mode, path: p, oid: blob, type: 'blob' });
+			} else {
+				const name = p.slice(0, i);
+				folders.set(name, (folders.get(name) ?? new Map()).set(p.slice(i + 1), blob));
+			}
+		}
+		for (const [name, inside] of folders) {
+			const was = entries.get(name);
+			const sub = await treeWith(was?.type === 'tree' ? was.oid : null, inside);
+			entries.set(name, { mode: '040000', path: name, oid: sub, type: 'tree' });
+		}
+		return git.writeTree({ ...base, tree: [...entries.values()] });
+	}
+
+	/** What on disk writing `files` replaces: also a file where one of them needs a folder. */
+	async function replacedBy(files: string[]): Promise<string[]> {
+		const all = new Set(files);
+		const above = files.flatMap((f) => f.split('/').map((_, i, parts) => parts.slice(0, i + 1)));
+		const out: string[] = [];
+		for (const p of new Set(above.map((parts) => parts.join('/')))) {
+			const st = await fs.promises.lstat(`${dir}/${p}`).catch((err: { code?: string }) => {
+				if (err.code === 'ENOENT' || err.code === 'ENOTDIR') return null;
+				throw err;
+			});
+			if (st && (!st.isDirectory() || all.has(p))) out.push(p);
+		}
+		return out;
+	}
+
+	/** Keep `head` under `BEFORE`, with a commit on top when `replaced` holds what it doesn't have. */
+	async function keepHistory(head: string, replaced: string[]): Promise<void> {
+		const treeOf = async (oid: string) => (await git.readCommit({ ...base, oid })).commit.tree;
+		const blobs = new Map<string, string>();
+		for (const p of (await Promise.all(replaced.map(filesAt))).flat()) {
+			const blob = (await fs.promises.readFile(`${dir}/${p}`)) as Uint8Array;
+			blobs.set(p, await git.writeBlob({ ...base, blob }));
+		}
+		const was = await treeOf(head);
+		const tree = blobs.size ? await treeWith(was, blobs) : was;
+		let kept = head;
+		if (tree !== was)
+			kept = await git.commit({
+				...base,
+				message: `sync: ${new Date().toISOString()}`,
+				author: await author(),
+				tree,
+				parent: [head],
+				noUpdateBranch: true
+			});
+		for (let i = 1; ; i++) {
+			const ref = i === 1 ? BEFORE : `${BEFORE}-${i}`;
+			const there = await resolveRef(ref);
+			if (there === null) {
+				await git.writeRef({ ...base, ref, value: kept });
+				return;
+			}
+			// Kept already, by a start that stopped halfway.
+			if ((await treeOf(there)) === tree && (await contains(there, head))) return;
+		}
+	}
+
+	/**
+	 * Leave this branch's history and go on from the remote's. The notes on disk aren't touched,
+	 * git just no longer tracks them; of the agent's settings the remote's copy wins.
+	 *
+	 * The branch moves last: until then `HEAD` still holds notes (or shares nothing with the
+	 * remote), so after a stop anywhere before it the next pull does all of this again, and each
+	 * part may run twice. After it that pull only has the config left to set.
+	 */
+	async function startAgain(branch: string): Promise<void> {
+		const fetched = await fetchBranch(branch);
+		const rules = await policyNow();
+		const head = await resolveRef('HEAD');
+		const theirs = fetched ? await resolveRef(`refs/remotes/${REMOTE}/${branch}`) : null;
+		if (!rules || !head || !theirs || !(await onlySettings(theirs, rules)))
+			throw new GitSyncError('git', NOT_READY);
+		// Every one of them is `ai`: `onlySettings` looked. (Never `checkout`: it deletes notes.)
+		const files = (await changedFiles(null, theirs)).map(safePath);
+		await alone(async () => {
+			const replaced = await replacedBy(files);
+			await keepHistory(head, replaced);
+			for (const p of replaced) await rmrf(`${dir}/${p}`);
+			for (const p of files) await writeBlob(theirs, p);
+			const wanted = new Set(files);
+			for (const filepath of await git.listFiles({ ...base }))
+				if (!wanted.has(filepath)) await git.remove({ ...base, filepath });
+			for (const filepath of files) await git.resetIndex({ ...base, filepath, ref: theirs });
+			await git.writeRef({ ...base, ref: `refs/heads/${branch}`, value: theirs, force: true });
+		});
+		await git.setConfig({ ...base, path: FRESH, value: (await remoteUrl()) ?? undefined });
+		onReceive?.();
+	}
+
 	/** Stage everything (adds, edits, deletions) and commit; no-op on a clean tree. */
 	async function commitAll(): Promise<void> {
 		const rules = await policyNow();
@@ -594,6 +766,17 @@ export function createIsoGitSync({
 		} else await fs.promises.unlink(p);
 	}
 
+	/** Fetch `branch`; false when the remote (a brand-new empty one) doesn't have it yet. */
+	async function fetchBranch(branch: string): Promise<boolean> {
+		try {
+			await git.fetch({ ...base, ...net, remote: REMOTE, ref: branch, singleBranch: true });
+			return true;
+		} catch (err) {
+			if ((err as { code?: string }).code === Errors.NotFoundError.code) return false;
+			throw classify(err);
+		}
+	}
+
 	/**
 	 * Commit local edits, fetch, merge the upstream branch (never rebase). A `quiet` pull
 	 * gives up on a conflict before anything changes, so nothing waits half-merged.
@@ -609,19 +792,23 @@ export function createIsoGitSync({
 		}
 		await ensureRemote();
 		const branch = await currentBranch();
+		if (await mustStartAgain(branch)) await startAgain(branch);
 		await commitAll();
-		try {
-			await git.fetch({ ...base, ...net, remote: REMOTE, ref: branch, singleBranch: true });
-		} catch (err) {
-			// A brand-new empty remote has no branch to fetch yet.
-			if ((err as { code?: string }).code === Errors.NotFoundError.code) return { status: 'ok' };
-			throw classify(err);
-		}
+		if (!(await fetchBranch(branch))) return { status: 'ok' };
 		const theirs = await resolveRef(`refs/remotes/${REMOTE}/${branch}`);
 		if (!theirs) return { status: 'ok' };
 		const head = await resolveRef('HEAD');
 		// Nothing new: leave the tree alone.
 		if (head && (await contains(head, theirs))) return { status: 'ok' };
+		// A repo the server made anew: nothing to merge with, even when only settings were here.
+		if (head && (await policyNow())?.all) {
+			const common = await git.findMergeBase({ ...base, oids: [head, theirs] });
+			if (!common.length) {
+				await startAgain(branch);
+				await commitAll();
+				return { status: 'ok' };
+			}
+		}
 		return alone(() => mergeIn(branch, theirs, quiet));
 	}
 
