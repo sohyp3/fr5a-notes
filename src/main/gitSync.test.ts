@@ -549,3 +549,162 @@ describe('with a sync policy', () => {
 		expect(await readPolicy(a)).toBeNull();
 	});
 });
+
+describe('a history that starts again', () => {
+	const all: SyncPolicy = { schema: 1, default: 'private', folders: {}, all: true };
+	const AGENT = '.fr5a/agent/agent.yaml';
+	const BEFORE = 'refs/fr5a/before-private';
+	const sync = (dir: string) => createGitSync(dir, { policy: async () => all });
+	const put = (dir: string, file: string, body: string) => {
+		fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+		write(dir, file, body);
+	};
+	const notes = Array.from({ length: 20 }, (_, i) => `Folder ${i % 3}/ملاحظة ${i}.md`);
+	const snapshot = () => notes.map((f) => [f, read(a, f), mtime(a, f)]);
+	const ever = (dir: string, ...refs: string[]) =>
+		git(dir, 'log', '-m', '--format=', '--name-only', '-z', ...refs);
+	const refs = (dir: string) => git(dir, 'for-each-ref', BEFORE, `${BEFORE}*`);
+
+	/** A bare repo with only the agent's settings, as the server makes it. */
+	function freshRemote(at: string): void {
+		const src = path.join(tmp, `fresh-src${n}`);
+		git(tmp, 'init', '--quiet', src);
+		put(src, AGENT, 'server\n');
+		put(src, '.gitignore', '.fr5a_trash/\n');
+		git(src, 'add', '-A');
+		git(src, '-c', 'user.name=s', '-c', 'user.email=s@test', 'commit', '--quiet', '-m', 'fresh');
+		fs.rmSync(at, { recursive: true, force: true });
+		git(tmp, 'clone', '--quiet', '--bare', src, at);
+	}
+
+	beforeEach(() => {
+		for (let c = 0; c < 5; c++) {
+			for (const f of notes.slice(c * 4, c * 4 + 4)) put(a, f, `text ${f}\n`);
+			if (c === 0) put(a, AGENT, 'old\n');
+			git(a, 'add', '-A');
+			git(a, 'commit', '--quiet', '-m', `sync: ${c}`);
+		}
+		git(a, 'push', '--quiet');
+		for (const f of notes) age(a, f);
+	});
+
+	it('leaves the notes on disk, the remote without any, the old history here', async () => {
+		freshRemote(bare);
+		const old = head(a);
+		write(a, notes[3], 'not in git yet\n');
+		write(a, AGENT, 'edited here\n');
+		const before = snapshot();
+		expect(await sync(a).pull()).toEqual({ status: 'ok' });
+		expect(await sync(a).push()).toMatchObject({ status: 'ok' });
+		expect(snapshot()).toEqual(before);
+		expect(read(a, 'note.md')).toContain('line one');
+		expect(read(a, AGENT)).toBe('server\n');
+		expect([...new Set(ever(bare, '--all').split('\0').filter(Boolean))].sort()).toEqual([
+			AGENT,
+			'.gitignore'
+		]);
+		for (const f of notes) expect(ever(a, BEFORE)).toContain(f);
+		// What the server's copy replaced on disk is kept with it.
+		expect(git(a, 'show', `${BEFORE}:${AGENT}`)).toBe('edited here\n');
+		expect(git(a, 'rev-parse', `${BEFORE}~1`).trim()).toBe(old);
+
+		// Once: a second pull changes nothing, and the settings sync as before.
+		const now = [head(a), refs(a), mtime(a, AGENT)];
+		expect(await sync(a).pull()).toEqual({ status: 'ok' });
+		expect([head(a), refs(a), mtime(a, AGENT)]).toEqual(now);
+		write(a, AGENT, 'changed\n');
+		expect(await sync(a).push()).toEqual({ status: 'ok', sent: true });
+		expect(git(bare, 'show', `main:${AGENT}`)).toBe('changed\n');
+		expect(ever(bare, '--all')).not.toContain('.md');
+
+		await writePolicy(a, all);
+		expect(await workspaceChanges(a, [])).toEqual([]);
+	});
+
+	it('is refused while the remote still has notes, or no branch; nothing changes', async () => {
+		write(a, notes[0], 'not in git yet\n');
+		const state = () => [head(a), status(a), refs(a), snapshot(), read(a, AGENT)];
+		const before = state();
+		const refused = () =>
+			expect(sync(a).push()).rejects.toThrow('The server is still making this account private.');
+		await refused();
+		// Gone from its tree, but not from its history.
+		git(b, 'pull', '--quiet');
+		git(b, 'rm', '-r', '--quiet', 'note.md', 'Folder 0', 'Folder 1', 'Folder 2');
+		git(b, 'commit', '--quiet', '-m', 'gone');
+		git(b, 'push', '--quiet');
+		await refused();
+		const empty = path.join(tmp, `empty${n}.git`);
+		git(tmp, 'init', '--quiet', '--bare', empty);
+		await sync(a).connect(empty, true);
+		await refused();
+		expect(state()).toEqual(before);
+	});
+
+	it.each([
+		'fetch',
+		`update-ref ${BEFORE}`,
+		'read-tree',
+		'checkout-index',
+		'update-ref -m',
+		'config --unset',
+		'config fr5a.fresh'
+	])('a stop after `git %s` is finished by the next pull', async (part) => {
+		freshRemote(bare);
+		const old = head(a);
+		write(a, notes[3], 'not in git yet\n');
+		const before = snapshot();
+		// A git that does its work and then dies, as if the app had ended there (not on the spare index).
+		const bin = path.join(tmp, `bin${n}`);
+		const real = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
+		fs.mkdirSync(bin);
+		fs.writeFileSync(
+			path.join(bin, 'git'),
+			`#!/bin/sh\n"${real}" "$@" || exit\ncase "$GIT_INDEX_FILE$*" in "${part}"*) kill -9 $$;; esac\n`,
+			{ mode: 0o755 }
+		);
+		const PATH = process.env.PATH;
+		process.env.PATH = `${bin}:${PATH}`;
+		try {
+			// `--unset` may fail: there is mostly nothing to unset.
+			await sync(a)
+				.pull()
+				.catch(() => {});
+		} finally {
+			process.env.PATH = PATH;
+		}
+		expect(snapshot()).toEqual(before);
+		expect(await sync(a).pull()).toEqual({ status: 'ok' });
+		expect(await sync(a).push()).toMatchObject({ status: 'ok' });
+		expect(snapshot()).toEqual(before);
+		expect(read(a, AGENT)).toBe('server\n');
+		expect(ever(bare, '--all')).not.toContain('.md');
+		expect(head(a)).toBe(git(bare, 'rev-parse', 'main').trim());
+		expect(git(a, 'config', 'fr5a.fresh').trim()).toBe(bare);
+		git(a, 'merge-base', '--is-ancestor', old, BEFORE);
+		git(a, 'fsck', '--connectivity-only');
+	});
+
+	it('a repo that moves here from another remote', async () => {
+		const other = path.join(tmp, `other${n}.git`);
+		freshRemote(other);
+		const before = snapshot();
+		const theirs = git(a, 'rev-parse', 'refs/remotes/origin/main');
+		await sync(a).connect(other, true);
+		expect(await sync(a).push()).toMatchObject({ status: 'ok' });
+		expect(snapshot()).toEqual(before);
+		expect(ever(other, '--all')).not.toContain('.md');
+		expect(git(a, 'rev-parse', 'refs/remotes/origin/main')).toBe(theirs);
+		expect(git(a, 'config', '--default', '', 'fr5a.join').trim()).toBe('');
+		expect(ever(a, BEFORE)).toContain(notes[0]);
+	});
+
+	it('keeps an earlier kept history beside the new one', async () => {
+		git(a, 'update-ref', BEFORE, 'HEAD~2');
+		const [first, old] = [git(a, 'rev-parse', BEFORE), head(a)];
+		freshRemote(bare);
+		await sync(a).pull();
+		expect(git(a, 'rev-parse', BEFORE)).toBe(first);
+		git(a, 'merge-base', '--is-ancestor', old, `${BEFORE}-2`);
+	});
+});

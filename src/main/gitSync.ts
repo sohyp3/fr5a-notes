@@ -14,7 +14,8 @@ import {
 /**
  * Git sync for the workspace, driven through the system `git` CLI (no bundled
  * git library). It never rewrites pushed history: no rebase, no force push, no
- * hard reset — a pull is always commit-then-merge, so local edits end up in a
+ * hard reset (one exception, `startAgain`: the branch leaves its history, which stays on the
+ * device under a ref of its own) — a pull is always commit-then-merge, so local edits end up in a
  * commit before anything from the remote touches the working tree. A push
  * sends the notes as they are at that moment: the app's own unpushed commits
  * are folded into one first (`squashUnpushed`), so an earlier state, like a
@@ -47,6 +48,12 @@ const TIMES_FILE = 'fr5a-mtimes.json';
  * refused, as git does: a background sync must never send notes there.
  */
 export const JOIN = 'fr5a.join';
+
+/** Git config: the remote (its URL) this history was found to hold nothing but git's own files for. */
+const FRESH = 'fr5a.fresh';
+/** The history from before a fresh start: this device's own, never pushed. */
+const BEFORE = 'refs/fr5a/before-private';
+const NOT_READY = 'The server is still making this account private. Sync again in a moment.';
 
 interface RunResult {
 	code: number;
@@ -412,16 +419,110 @@ export function createGitSync(root: string, opts: GitSyncOptions = {}) {
 		}
 	}
 
+	/** Every file `commit` or its history holds (`without`: leaving out that commit's history). */
+	async function filesEver(commit: string, without: string | null = null): Promise<string[]> {
+		const log = ['log', '-m', '--format=', '--name-only', '--no-renames', '-z', '--root'];
+		const not = without ? ['--not', without] : [];
+		const added = split((await run([...log, '--diff-filter=AMT', commit, ...not])).stdout);
+		const tree = split((await run(['ls-tree', '-r', '-z', '--name-only', commit])).stdout);
+		return [...added, ...tree];
+	}
+
 	/** The last look before a push: no commit it sends may hold a file that isn't for git. */
 	async function checkSent(remoteHead: string | null): Promise<void> {
 		const ai = await sendable();
 		if (!ai) return;
-		const log = ['log', '-m', '--format=', '--name-only', '--no-renames', '-z', '--root'];
-		const not = remoteHead ? ['--not', remoteHead] : [];
-		const added = split((await run([...log, '--diff-filter=AMT', 'HEAD', ...not])).stdout);
-		const tree = split((await run(['ls-tree', '-r', '-z', '--name-only', 'HEAD'])).stdout);
-		const bad = [...added, ...tree].find((p) => !ai(p));
+		const bad = (await filesEver('HEAD', remoteHead)).find((p) => !ai(p));
 		if (bad !== undefined) throw new GitSyncError('git', notSent(bad));
+	}
+
+	// --- a history that starts again -------------------------------------------
+
+	const onlySettings = async (commit: string, policy: SyncPolicy) =>
+		(await filesEver(commit)).every((p) => modeOf(policy, p) === 'ai');
+
+	/** With `all`, this branch may not go on from a history that holds notes. */
+	async function mustStartAgain(remote: string, branch: string): Promise<boolean> {
+		const policy = await policyNow();
+		const head = policy?.all ? await revParse('HEAD') : null;
+		if (!policy || !head) return false;
+		const url = (await run(['remote', 'get-url', remote])).stdout.trim();
+		if ((await run(['config', FRESH], true)).stdout.trim() === url) return false;
+		if (!(await onlySettings(head, policy))) return true;
+		// Remembered once the remote is known to be clean too: a merge would bring its history here.
+		const theirs = await revParse(`refs/remotes/${remote}/${branch}`);
+		if (theirs && (await onlySettings(theirs, policy))) await run(['config', FRESH, url]);
+		return false;
+	}
+
+	/**
+	 * Keep `head` under `BEFORE`, with a commit on top when `files`, about to be written, would
+	 * replace something on disk that it doesn't have.
+	 */
+	async function keepHistory(head: string, files: string[]): Promise<void> {
+		// A file where one of `files` needs a folder goes too, and so does a folder in its place.
+		const above = files.flatMap((f) => f.split('/').map((_, i, all) => all.slice(0, i + 1)));
+		const replaced: string[] = [];
+		for (const p of new Set(above.map((parts) => parts.join('/')))) {
+			const st = await fs.lstat(absOf(p)).catch(() => null);
+			if (st && (!st.isDirectory() || files.includes(p))) replaced.push(p);
+		}
+		let kept = head;
+		if (replaced.length) {
+			const index = await gitPath('fr5a-index');
+			const env = { GIT_INDEX_FILE: index };
+			try {
+				await run(['read-tree', head], false, false, { env });
+				const add = ['--literal-pathspecs', 'add', '-A', '-f', ...byStdin];
+				await run(add, false, false, { env, input: replaced.join('\0') });
+				const tree = (await run(['write-tree'], false, false, { env })).stdout.trim();
+				if (tree !== (await run(['rev-parse', `${head}^{tree}`])).stdout.trim()) {
+					const args = ['commit-tree', '-p', head, '-m', `sync: ${new Date().toISOString()}`, tree];
+					kept = (await run([...(await identityArgs()), ...args])).stdout.trim();
+				}
+			} finally {
+				await fs.rm(index, { force: true });
+			}
+		}
+		for (let i = 1; ; i++) {
+			const ref = i === 1 ? BEFORE : `${BEFORE}-${i}`;
+			const there = await revParse(ref);
+			if (there === null) {
+				await run(['update-ref', ref, kept]);
+				return;
+			}
+			// Kept already, by a start that stopped halfway.
+			const same = (await run(['diff', '--quiet', there, kept], true)).code === 0;
+			if (same && (await isAncestor(head, there))) return;
+		}
+	}
+
+	/**
+	 * Leave this branch's history and go on from the remote's. The notes on disk aren't touched,
+	 * git just no longer tracks them; of the agent's settings the remote's copy wins.
+	 *
+	 * The branch moves last: until then `HEAD` still holds notes, so after a stop anywhere before
+	 * it the next pull does all of this again, and each part may run twice. After it the files and
+	 * the index are already in place, and that pull only has the config left to set.
+	 */
+	async function startAgain(remote: string, branch: string): Promise<void> {
+		await run(['fetch', '--quiet', remote], false, true);
+		const policy = await policyNow();
+		const head = await revParse('HEAD');
+		const theirs = await revParse(`refs/remotes/${remote}/${branch}`);
+		if (!policy || !head || !theirs || !(await onlySettings(theirs, policy)))
+			throw new GitSyncError('git', NOT_READY);
+		const files = await changedFiles(null, theirs);
+		await keepHistory(head, files);
+		await run(['read-tree', theirs]);
+		// Every one of them is `ai`: `onlySettings` looked.
+		await run(['checkout-index', '-f', '-u', '-z', '--stdin'], false, false, {
+			input: files.map((f) => `${f}\0`).join('')
+		});
+		await run(['update-ref', '-m', 'fr5a: start again', 'HEAD', theirs, head]);
+		await run(['config', '--unset', JOIN], true);
+		await run(['config', FRESH, (await run(['remote', 'get-url', remote])).stdout.trim()]);
+		opts.onReceive?.();
 	}
 
 	/** Stage everything and commit it as `sync: <timestamp>`; no-op on a clean tree. */
@@ -480,6 +581,7 @@ export function createGitSync(root: string, opts: GitSyncOptions = {}) {
 			await saveTimes(null);
 		}
 		const { remote, branch } = await upstream();
+		if (await mustStartAgain(remote, branch)) await startAgain(remote, branch);
 		await commitAll();
 		await run(['fetch', '--quiet', remote], false, true);
 		let theirs = `refs/remotes/${remote}/${branch}`;
